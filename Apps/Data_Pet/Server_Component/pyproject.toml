@@ -1,0 +1,29 @@
+[project]
+name = "data-pet"
+version = "0.1.0"
+description = "DataPet — Mission Control creature server (Proxmox companion)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "pydantic>=2.0",
+    "uvicorn[standard]>=0.30",
+    "protobuf>=6.31.1,<7",  # gencode is 6.31.1 so it also loads under HA (pins protobuf 6.32.0)
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=9.0",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+]
+dev = [
+    "grpcio-tools==1.75.1",  # scripts/gen_proto.py only; emits 6.31.1 gencode
+]
+
+[tool.setuptools]
+packages = ["data_pet", "data_pet.pb"]
+
+[tool.coverage.run]
+omit = ["tests/*", "data_pet/pb/*"]

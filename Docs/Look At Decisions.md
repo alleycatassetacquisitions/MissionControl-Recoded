@@ -78,7 +78,9 @@ Mission Control uses **both**. The split is by shape of the hop, not by preferen
 
 ### What stays HTTP on purpose
 
-Companion services are authoritative file/HTTP adapters. Home Assistant is the **client** (`async_get_clientsession` / shared helpers). The AlleycatTV **content** LXC stays HTTP-only and must **not** open an MQTT client — HA alone publishes TV commands on the fabric.
+Companion services are authoritative file/HTTP adapters. Home Assistant is the **client** (`async_get_clientsession` / shared helpers).
+
+**HTTP wire: plain protobuf (decided 2026-11).** Mission Control HTTP calls move from JSON to plain protobuf over HTTP, the convention firmware already uses with Central: bare proto3 bodies, `Content-Type` / `Accept: application/protobuf`, HTTP status for success or failure, plain-text error detail. No `MC\x01` prefix (that is only for MQTT, where messages carry no content type) and no envelope. Each server keeps its `.proto` as source of truth (MCS: `Apps/Master_Control_Server/docs/mcs.proto`). Python code is generated with `grpcio-tools==1.75.1`, whose 6.31.1 gencode loads under HA's pinned `protobuf`. Migration is endpoint by endpoint: MCS answers protobuf when asked and JSON otherwise, until every caller has moved. Done so far: MCS event and player endpoints, and Game Master's event calls. Still JSON: Registration, Bug Buster, AlleycatTV, GBN and Data Node Nexus calls to MCS, and MCS game-state / teams / affiliations / device-logs / config. The AlleycatTV **content** LXC stays HTTP-only and must **not** open an MQTT client — HA alone publishes TV commands on the fabric.
 
 Topic ownership and command shapes: [`MQTT Communication Principles.md`](MQTT%20Communication%20Principles.md).
 

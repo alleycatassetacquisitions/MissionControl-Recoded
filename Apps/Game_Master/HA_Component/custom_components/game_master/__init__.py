@@ -40,11 +40,13 @@ from .const import (
     EVENT_CACHE_KEY,
     KEY_MCS,
     WS_GET_AFFILIATION_CATALOG,
+    WS_GET_EVENT_DETAILS,
     WS_GET_EVENTS,
     WS_GET_GAME_STATE,
     WS_SET_DELAYED_SCORES,
     WS_SET_SCORING,
 )
+from . import mcs_events
 from .events import (
     cache_event as _cache_event,
     event_cache as _event_cache,
@@ -97,6 +99,10 @@ _EVENT_CREATE_SCHEMA = vol.Schema(
         vol.Required("name"): cv.string,
         vol.Optional("venue_name", default=""): cv.string,
         vol.Optional("set_active", default=False): cv.boolean,
+        # alleycat.mcs.v1.EventDetails as a dict (MCS-owned schedule / timezone / app_settings).
+        vol.Optional("details"): dict,
+        # Start the details from an earlier event, moved to details.starts_on.
+        vol.Optional("copy_details_from", default=""): cv.string,
     }
 )
 _EVENT_UPDATE_SCHEMA = vol.Schema(
@@ -104,6 +110,8 @@ _EVENT_UPDATE_SCHEMA = vol.Schema(
         vol.Required("event_id"): cv.string,
         vol.Optional("name"): cv.string,
         vol.Optional("venue_name"): vol.Any(cv.string, None),
+        # alleycat.mcs.v1.EventDetailsPatch as a dict; `schedule` may be a plain list.
+        vol.Optional("details"): dict,
     }
 )
 _EVENT_SET_ACTIVE_SCHEMA = vol.Schema({vol.Required("event_id"): cv.string})
@@ -245,12 +253,14 @@ def _register_services(hass: HomeAssistant) -> None:
         name = call.data["name"].strip()
         venue = (call.data.get("venue_name") or "").strip()
         set_active = bool(call.data.get("set_active"))
-        body: dict[str, Any] = {"name": name}
-        if venue:
-            body["venue_name"] = venue
-        # Create first, then set-active with name hint for MCS display memory.
-        event = await _mcs_request(
-            hass, "POST", "/events", json_body=body, action="create_event"
+        # Create first (protobuf, details stored by MCS), then set-active with
+        # name hint for MCS display memory.
+        event = await mcs_events.create_event(
+            hass,
+            name=name,
+            venue_name=venue,
+            details=call.data.get("details"),
+            copy_details_from=(call.data.get("copy_details_from") or "").strip(),
         )
         merged: dict[str, Any] = {"name": name}
         if venue:
@@ -288,14 +298,11 @@ def _register_services(hass: HomeAssistant) -> None:
             body["name"] = call.data["name"]
         if "venue_name" in call.data:
             body["venue_name"] = call.data["venue_name"]
-        if not body:
-            raise HomeAssistantError("Supply at least one of name or venue_name.")
-        event = await _mcs_request(
-            hass,
-            "PATCH",
-            f"/events/{event_id}",
-            json_body=body,
-            action="update_event",
+        details = call.data.get("details")
+        if not body and details is None:
+            raise HomeAssistantError("Supply at least one of name, venue_name or details.")
+        event = await mcs_events.update_event(
+            hass, event_id, fields={**body, "details": details}
         )
         merged: dict[str, Any] = {"id": event_id, **body}
         if isinstance(event, dict):
@@ -535,6 +542,26 @@ async def ws_get_events(hass: HomeAssistant, connection, msg) -> None:
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): WS_GET_EVENT_DETAILS,
+        vol.Required("event_id"): cv.string,
+        vol.Optional("starts_on", default=""): cv.string,
+    }
+)
+@websocket_api.async_response
+async def ws_get_event_details(hass: HomeAssistant, connection, msg) -> None:
+    """MCS details for an event; with starts_on, moved there (the "Start from" preview)."""
+    try:
+        details = await mcs_events.get_event_details(
+            hass, msg["event_id"], (msg.get("starts_on") or "").strip()
+        )
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "mcs_error", str(err))
+        return
+    connection.send_result(msg["id"], {"details": details})
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): WS_SET_SCORING,
         vol.Required("enabled"): cv.boolean,
         vol.Optional("event_id"): cv.string,
@@ -630,6 +657,7 @@ def _register_ws(hass: HomeAssistant) -> None:
         return
     websocket_api.async_register_command(hass, ws_get_game_state)
     websocket_api.async_register_command(hass, ws_get_events)
+    websocket_api.async_register_command(hass, ws_get_event_details)
     websocket_api.async_register_command(hass, ws_set_scoring)
     websocket_api.async_register_command(hass, ws_set_delayed_scores)
     websocket_api.async_register_command(hass, ws_get_affiliation_catalog)

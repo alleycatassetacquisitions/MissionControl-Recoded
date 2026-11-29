@@ -6,7 +6,97 @@
   }
 
   // src/panels/game-master-panel.ts
+  var DEFAULT_OPENS = "10:00";
+  var DEFAULT_CLOSES = "22:00";
+  var MAX_EVENT_DAYS = 14;
+  function addDays(iso, n) {
+    const [y, m, d] = iso.split("-").map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + n));
+    return dt.toISOString().slice(0, 10);
+  }
+  function emptyDraft(timezone) {
+    return {
+      starts_on: "",
+      days: [{ open: true, opens_at: DEFAULT_OPENS, closes_at: DEFAULT_CLOSES }],
+      timezone,
+      notes: "",
+      settings: [],
+      copied_from_event_id: ""
+    };
+  }
+  function draftFromDetails(d, timezone) {
+    if (!d) return emptyDraft(timezone);
+    const start = d.starts_on || d.schedule?.[0]?.date || "";
+    const count = Math.max(1, Math.min(MAX_EVENT_DAYS, d.day_count || d.schedule?.length || 1));
+    const byDate = new Map((d.schedule || []).map((s) => [s.date, s]));
+    const days = [];
+    for (let i = 0; i < count; i++) {
+      const hit = start ? byDate.get(addDays(start, i)) : d.schedule?.[i];
+      days.push(
+        hit ? { open: true, opens_at: hit.opens_at, closes_at: hit.closes_at } : { open: false, opens_at: DEFAULT_OPENS, closes_at: DEFAULT_CLOSES }
+      );
+    }
+    return {
+      starts_on: start,
+      days,
+      timezone: d.timezone || timezone,
+      notes: d.notes || "",
+      settings: Object.entries(d.app_settings || {}).map(([key, value]) => ({ key, value })),
+      copied_from_event_id: d.copied_from_event_id || ""
+    };
+  }
+  function scheduleFromDraft(draft) {
+    if (!draft.starts_on) return [];
+    return draft.days.map((day, i) => ({ day, date: addDays(draft.starts_on, i) })).filter(({ day }) => day.open).map(({ day, date }) => ({ date, opens_at: day.opens_at, closes_at: day.closes_at }));
+  }
+  function settingsFromDraft(draft) {
+    const out = {};
+    for (const { key, value } of draft.settings) {
+      if (key.trim()) out[key.trim()] = value;
+    }
+    return out;
+  }
+  function detailsFromDraft(draft) {
+    const out = {
+      schedule: scheduleFromDraft(draft),
+      day_count: draft.days.length,
+      timezone: draft.timezone.trim(),
+      notes: draft.notes,
+      app_settings: settingsFromDraft(draft)
+    };
+    if (draft.starts_on) out.starts_on = draft.starts_on;
+    if (draft.copied_from_event_id) out.copied_from_event_id = draft.copied_from_event_id;
+    return out;
+  }
   var GameMasterPanel = class extends window.McPanel.Base {
+    constructor() {
+      super();
+      this._evEditSettingKeys = [];
+      this._state = null;
+      this._busy = false;
+      this._events = [];
+      this._eventsReady = false;
+      this._eventsDetail = "";
+      this._evMode = "create";
+      this._evCreateName = "";
+      this._evCreateVenue = "";
+      this._evCreateSetActive = true;
+      this._evCreateFrom = "";
+      this._defaultTz = "";
+      this._evCreateDetails = emptyDraft("");
+      this._evEditDetails = null;
+      this._evEditId = "";
+      this._evEditName = "";
+      this._evEditVenue = "";
+      this._evSetActiveId = "";
+      this._catalog = emptyCatalog();
+      this._catCreateName = "";
+      this._choiceDrafts = {};
+      this._renameCatId = "";
+      this._renameCatName = "";
+      this._renameChoiceKey = "";
+      this._renameChoiceName = "";
+    }
     static get properties() {
       return {
         ...super.properties,
@@ -20,6 +110,10 @@
         _evCreateName: { state: true },
         _evCreateVenue: { state: true },
         _evCreateSetActive: { state: true },
+        _evCreateFrom: { state: true },
+        _evCreateDetails: { state: true },
+        _evEditDetails: { state: true },
+        _defaultTz: { state: true },
         _evEditId: { state: true },
         _evEditName: { state: true },
         _evEditVenue: { state: true },
@@ -33,29 +127,6 @@
         _renameChoiceKey: { state: true },
         _renameChoiceName: { state: true }
       };
-    }
-    constructor() {
-      super();
-      this._state = null;
-      this._busy = false;
-      this._events = [];
-      this._eventsReady = false;
-      this._eventsDetail = "";
-      this._evMode = "create";
-      this._evCreateName = "";
-      this._evCreateVenue = "";
-      this._evCreateSetActive = true;
-      this._evEditId = "";
-      this._evEditName = "";
-      this._evEditVenue = "";
-      this._evSetActiveId = "";
-      this._catalog = emptyCatalog();
-      this._catCreateName = "";
-      this._choiceDrafts = {};
-      this._renameCatId = "";
-      this._renameCatName = "";
-      this._renameChoiceKey = "";
-      this._renameChoiceName = "";
     }
     static get styles() {
       const base = super.styles;
@@ -184,6 +255,60 @@
         .events-block .btn-ghost {
           margin-top: 12px;
           width: 100%;
+        }
+        .events-block textarea {
+          width: 100%;
+          box-sizing: border-box;
+          min-height: 56px;
+          padding: 8px 10px;
+          background: var(--secondary-background-color, #0d1418);
+          color: var(--primary-text-color, #e8f6ff);
+          border: 1px solid var(--divider-color, #1f3a44);
+          border-radius: 6px;
+          font: inherit;
+        }
+        .details-box {
+          margin-top: 14px;
+          padding: 10px 12px 12px;
+          border: 1px solid var(--divider-color, #1f3a44);
+          border-radius: 8px;
+        }
+        .details-box h3 {
+          margin: 0 0 4px;
+          font-size: 13px;
+          letter-spacing: 0.06em;
+          text-transform: uppercase;
+        }
+        .details-pair,
+        .day-row,
+        .setting-row {
+          display: grid;
+          gap: 8px;
+          align-items: center;
+        }
+        .details-pair {
+          grid-template-columns: 1fr 1fr;
+        }
+        .day-row {
+          grid-template-columns: 7.5em auto 1fr 1fr;
+          margin-top: 6px;
+          font-size: 13px;
+        }
+        .events-block .day-row input[type="checkbox"] {
+          width: auto;
+        }
+        .day-row.closed .hours {
+          opacity: 0.4;
+        }
+        .setting-row {
+          grid-template-columns: 1fr 1fr auto;
+          margin-top: 6px;
+        }
+        .events-block .setting-row .btn-ghost,
+        .events-block .btn-small {
+          margin-top: 6px;
+          width: auto;
+          padding: 6px 10px;
         }
         /* ------------------------------------------------------------------ */
         /* Shared button / layout                                               */
@@ -433,7 +558,48 @@
       return e.message || e.code || JSON.stringify(err);
     }
     async _boot() {
-      await this._refresh();
+      await Promise.all([this._refresh(), this._loadDefaultTimezone()]);
+    }
+    /** Net Time's timezone setting is the default for new events. */
+    async _loadDefaultTimezone() {
+      try {
+        const status = await this.hass.callWS({ type: "net_time/status" });
+        this._defaultTz = status?.timezone || "";
+      } catch {
+        this._defaultTz = "";
+      }
+      if (!this._evCreateDetails.timezone) {
+        this._evCreateDetails = { ...this._evCreateDetails, timezone: this._defaultTz };
+      }
+    }
+    async _fetchDetails(eventId, startsOn = "") {
+      const result = await this.hass.callWS({
+        type: "game_master/get_event_details",
+        event_id: eventId,
+        ...startsOn ? { starts_on: startsOn } : {}
+      });
+      return result?.details ?? null;
+    }
+    /** "Start from": MCS moves the earlier event's pattern to our start date. */
+    async _applyStartFrom() {
+      const from = this._evCreateFrom;
+      const startsOn = this._evCreateDetails.starts_on;
+      if (!from) {
+        this._evCreateDetails = { ...emptyDraft(this._defaultTz), starts_on: startsOn };
+        return;
+      }
+      try {
+        const details = await this._fetchDetails(from, startsOn);
+        if (!details) {
+          this._feedback("That event has no details stored; starting blank", "warn");
+          this._evCreateDetails = { ...emptyDraft(this._defaultTz), starts_on: startsOn };
+          return;
+        }
+        const draft = draftFromDetails(details, this._defaultTz);
+        this._evCreateDetails = { ...draft, copied_from_event_id: from };
+      } catch (err) {
+        this._feedback("Could not load event details: " + this._formatErr(err), "err");
+      }
     }
     async _refresh() {
       this._busy = true;
@@ -470,11 +636,22 @@
         this._eventsDetail = this._formatErr(err);
       }
     }
-    _onEditEventPick(eventId) {
+    async _onEditEventPick(eventId) {
       this._evEditId = eventId;
       const ev = this._events.find((e) => String(e.id) === String(eventId));
       this._evEditName = ev?.name || "";
       this._evEditVenue = ev?.venue_name || "";
+      this._evEditDetails = null;
+      this._evEditSettingKeys = [];
+      if (!eventId) return;
+      try {
+        const details = await this._fetchDetails(eventId);
+        if (this._evEditId !== eventId) return;
+        this._evEditDetails = draftFromDetails(details, this._defaultTz);
+        this._evEditSettingKeys = Object.keys(details?.app_settings || {});
+      } catch (err) {
+        this._feedback("Could not load event details: " + this._formatErr(err), "err");
+      }
     }
     async _createEvent() {
       const name = this._evCreateName.trim();
@@ -489,7 +666,8 @@
         await this.hass.callService("game_master", "create_event", {
           name,
           venue_name: venue,
-          set_active: setActive
+          set_active: setActive,
+          details: detailsFromDraft(this._evCreateDetails)
         });
         this._feedback(
           setActive ? `Created and activated "${name}"` : `Created event "${name}"`,
@@ -497,6 +675,8 @@
         );
         this._evCreateName = "";
         this._evCreateVenue = "";
+        this._evCreateFrom = "";
+        this._evCreateDetails = emptyDraft(this._defaultTz);
         await this._refresh();
       } catch (err) {
         this._feedback("Create event failed: " + this._formatErr(err), "err");
@@ -512,11 +692,27 @@
       const payload = { event_id: this._evEditId };
       if (this._evEditName.trim()) payload.name = this._evEditName.trim();
       payload.venue_name = this._evEditVenue.trim() || "";
+      if (this._evEditDetails) {
+        const d = this._evEditDetails;
+        const settings = settingsFromDraft(d);
+        for (const key of this._evEditSettingKeys) {
+          if (!(key in settings)) settings[key] = "";
+        }
+        payload.details = {
+          starts_on: d.starts_on,
+          day_count: d.days.length,
+          schedule: scheduleFromDraft(d),
+          timezone: d.timezone.trim(),
+          notes: d.notes,
+          app_settings: settings
+        };
+      }
       this._busy = true;
       try {
         await this.hass.callService("game_master", "update_event", payload);
         this._feedback("Event updated", "ok");
         await this._loadEvents();
+        await this._onEditEventPick(this._evEditId);
       } catch (err) {
         this._feedback("Update event failed: " + this._formatErr(err), "err");
       } finally {
@@ -540,6 +736,96 @@
       } finally {
         this._busy = false;
       }
+    }
+    /** Event details form. `set` receives a new draft (the old one is never mutated). */
+    _detailsForm(draft, set, prefix) {
+      const html = window.McPanel.html;
+      const update = (fn) => {
+        const next = {
+          ...draft,
+          days: draft.days.map((x) => ({ ...x })),
+          settings: draft.settings.map((x) => ({ ...x }))
+        };
+        fn(next);
+        set(next);
+      };
+      const val = (e) => e.target.value;
+      return html`
+      <div class="details-box">
+        <h3>Event details</h3>
+        <div class="details-pair">
+          <div>
+            <label for="${prefix}-start">Start date</label>
+            <input id="${prefix}-start" type="date" ?disabled=${this._busy}
+              .value=${draft.starts_on}
+              @change=${(e) => update((d) => {
+        d.starts_on = val(e);
+      })} />
+          </div>
+          <div>
+            <label for="${prefix}-days">Days</label>
+            <input id="${prefix}-days" type="number" min="1" max=${MAX_EVENT_DAYS} ?disabled=${this._busy}
+              .value=${String(draft.days.length)}
+              @change=${(e) => update((d) => {
+        const n = Math.max(1, Math.min(MAX_EVENT_DAYS, Number(val(e)) || 1));
+        const last = d.days[d.days.length - 1];
+        while (d.days.length < n) d.days.push({ ...last, open: true });
+        d.days.length = n;
+      })} />
+          </div>
+        </div>
+        ${draft.days.map((day, i) => html`
+          <div class="day-row ${day.open ? "" : "closed"}">
+            <span>Day ${i + 1}${draft.starts_on ? ` \xB7 ${addDays(draft.starts_on, i).slice(5)}` : ""}</span>
+            <input type="checkbox" title="Open this day" .checked=${day.open} ?disabled=${this._busy}
+              @change=${(e) => update((d) => {
+        d.days[i].open = e.target.checked;
+      })} />
+            <input class="hours" type="time" aria-label="Day ${i + 1} opens" .value=${day.opens_at}
+              ?disabled=${this._busy || !day.open}
+              @change=${(e) => update((d) => {
+        d.days[i].opens_at = val(e);
+      })} />
+            <input class="hours" type="time" aria-label="Day ${i + 1} closes" .value=${day.closes_at}
+              ?disabled=${this._busy || !day.open}
+              @change=${(e) => update((d) => {
+        d.days[i].closes_at = val(e);
+      })} />
+          </div>`)}
+        ${draft.days.some((d) => d.open) && !draft.starts_on ? html`<p class="hint">Set a start date to save the hours.</p>` : ""}
+        <label for="${prefix}-tz">Timezone</label>
+        <input id="${prefix}-tz" type="text" placeholder="America/Los_Angeles" ?disabled=${this._busy}
+          .value=${draft.timezone}
+          @change=${(e) => update((d) => {
+        d.timezone = val(e);
+      })} />
+        <label for="${prefix}-notes">Notes</label>
+        <textarea id="${prefix}-notes" ?disabled=${this._busy} .value=${draft.notes}
+          @change=${(e) => update((d) => {
+        d.notes = e.target.value;
+      })}></textarea>
+        <label>App settings</label>
+        ${draft.settings.map((row, i) => html`
+          <div class="setting-row">
+            <input type="text" placeholder="app.key" aria-label="Setting key" .value=${row.key} ?disabled=${this._busy}
+              @change=${(e) => update((d) => {
+        d.settings[i].key = val(e);
+      })} />
+            <input type="text" placeholder="value" aria-label="Setting value" .value=${row.value} ?disabled=${this._busy}
+              @change=${(e) => update((d) => {
+        d.settings[i].value = val(e);
+      })} />
+            <button class="btn-ghost" type="button" ?disabled=${this._busy}
+              @click=${() => update((d) => {
+        d.settings.splice(i, 1);
+      })}>Remove</button>
+          </div>`)}
+        <button class="btn-ghost btn-small" type="button" ?disabled=${this._busy}
+          @click=${() => update((d) => {
+        d.settings.push({ key: "", value: "" });
+      })}>Add setting</button>
+      </div>
+    `;
     }
     _eventsSection() {
       const html = window.McPanel.html;
@@ -608,6 +894,30 @@
         this._evCreateVenue = e.target.value;
       }}
                 />
+                <label for="ev-create-from">Start from</label>
+                <select
+                  id="ev-create-from"
+                  .value=${this._evCreateFrom}
+                  ?disabled=${this._busy}
+                  @change=${(e) => {
+        this._evCreateFrom = e.target.value;
+        void this._applyStartFrom();
+      }}
+                >
+                  <option value="">Blank</option>
+                  ${eventOptions.map(
+        (ev) => html`<option value=${ev.id ?? ""}>${ev.name || ev.id}</option>`
+      )}
+                </select>
+                ${this._detailsForm(
+        this._evCreateDetails,
+        (d) => {
+          const moved = d.starts_on !== this._evCreateDetails.starts_on;
+          this._evCreateDetails = d;
+          if (moved && this._evCreateFrom && d.starts_on) void this._applyStartFrom();
+        },
+        "ev-create"
+      )}
                 <label class="check-row">
                   <input
                     type="checkbox"
@@ -665,6 +975,13 @@
         this._evEditVenue = e.target.value;
       }}
                   />
+                  ${this._evEditId && this._evEditDetails ? this._detailsForm(
+        this._evEditDetails,
+        (d) => {
+          this._evEditDetails = d;
+        },
+        "ev-edit"
+      ) : ""}
                   <button
                     class="btn-ghost"
                     ?disabled=${this._busy || !this._evEditId}
@@ -1170,10 +1487,12 @@
 
         ${this._catalogSection()}
 
-        <section class="section gated">
+        <section class="section">
           <h2>Hours of operation</h2>
-          <p class="hint">Waiting on Central — venue open/close windows.</p>
-          <button class="btn-ghost" disabled>Configure hours</button>
+          <p class="hint">
+            Set the open hours for each day in <strong>Event details</strong> (Events → Create or Edit).
+            MCS stores them with the event.
+          </p>
         </section>
 
         <section class="section gated">

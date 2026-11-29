@@ -19,6 +19,8 @@ Modules other integrations import directly:
 | `mqtt.py` | `mc_topic`, `resolve_cmd_segments`, `async_subscribe` / `async_publish` / `async_subscribe_presence` |
 | `fabric.py` | Presence tracking: `mc/{kind}/status/#` → device_registry + `online`/`offline`/`unknown` sensor; `async_forget_device` clears tracker + retained status |
 | `mc_codec.py` | MQTT payload encode/decode — `.proto` field numbers SoR; default wire UTF-8 JSON; dual-read `MC\x01` + proto3 |
+| `protobuf.py` | `async_request_pb` + `PbResponse`: plain protobuf over HTTP (bare proto3 bodies, `application/protobuf` both ways) through the same session as `async_request` |
+| `mcs_pb2.py` | Generated MCS contract (`alleycat.mcs.v1`, source `Apps/Master_Control_Server/docs/mcs.proto`). Do not edit; regenerate with MCS `scripts/gen_proto.py` |
 | `www/shared_libraries/mc-panel.js` | Lit + TypeScript McPanel kit (`window.McPanel`) — build from `panel_kit/` |
 
 **Codec sync:** `HA_Component/custom_components/shared_libraries/mc_codec.py` and the Pi mirror `Apps/AlleycatTV/Client_Component/alleycattv_player/mc_codec.py` must stay **byte-identical**. Change one → copy to the other in the same PR.
@@ -77,6 +79,32 @@ async def async_request(
 ```
 
 **Fail-closed contract:** returns `None` when Core Configurator has no URL stored for `service_key`. Never falls back to a hardcoded IP. Never opens a bare `aiohttp.ClientSession`.
+
+### 2b. Protobuf over HTTP
+
+Mission Control HTTP calls are moving to plain protobuf (the firmware ↔ Central convention): bare proto3 bytes, `Content-Type` / `Accept: application/protobuf`, HTTP status for success or failure, plain-text error detail. MCS answers protobuf on its event and player endpoints (see [`Apps/Master_Control_Server/docs/README.md`](../../Apps/Master_Control_Server/docs/README.md)).
+
+```python
+from custom_components.shared_libraries import mcs_pb2 as pb
+from custom_components.shared_libraries.http import get_mcs_token
+from custom_components.shared_libraries.protobuf import async_request_pb
+
+resp = await async_request_pb(
+    hass, "master_control_server", "GET", "/events/active", token=get_mcs_token(hass),
+)
+if resp.status == 0:
+    ...  # no URL configured or transport failure (fail-closed, like async_request)
+elif not resp.ok:
+    raise HomeAssistantError(resp.error_detail())  # plain text; FastAPI JSON detail unwrapped
+else:
+    state = resp.decode(pb.ActiveEventState)       # ValueError on a non-protobuf or bad body
+
+# Requests send a message; the helper sets Content-Type and serializes it.
+await async_request_pb(hass, "master_control_server", "POST", "/events",
+                       token=get_mcs_token(hass), message=pb.EventCreate(name="Neo"))
+```
+
+Convert to the panel's websocket shape with `google.protobuf.json_format.MessageToDict(msg, preserving_proto_field_name=True)`. The manifest declares `protobuf>=6.31.1`. Generated code is 6.31.1 gencode (`grpcio-tools==1.75.1`), so it loads under HA's pinned protobuf (6.32.0 on HA 2026.7.2).
 
 ### 3. MQTT
 
@@ -200,10 +228,12 @@ www/shared_libraries/   ← Libraries/Shared_HA_Helpers/HA_Component/www/shared_
 Libraries/Shared_HA_Helpers/HA_Component/
 ├── pyproject.toml
 ├── custom_components/shared_libraries/
-│   ├── manifest.json      domain shared_libraries, deps: http, mqtt, core_configurator
+│   ├── manifest.json      domain shared_libraries, deps: http, mqtt, core_configurator; requirements: protobuf
 │   ├── __init__.py        async_setup only — no config flow
 │   ├── const.py           DOMAIN, MC_TOPIC_ROOT = "mc"
 │   ├── http.py            async_request
+│   ├── protobuf.py        async_request_pb, PbResponse (plain protobuf over HTTP)
+│   ├── mcs_pb2.py(i)      generated from Apps/Master_Control_Server/docs/mcs.proto
 │   ├── mqtt.py            mc_topic, async_subscribe, async_publish, async_subscribe_presence
 │   └── fabric.py          status/# → device_registry + presence sensors
 ├── www/shared_libraries/
@@ -212,6 +242,7 @@ Libraries/Shared_HA_Helpers/HA_Component/
 └── tests/
     ├── conftest.py
     ├── test_http.py        fail-closed, URL assembly, bearer auth, errors
+    ├── test_protobuf.py    protobuf headers, decode / error detail, fail-closed
     ├── test_mqtt.py        mc_topic pure unit + subscribe/publish/presence
     └── test_fabric.py      presence parse + device/entity creation
 ```

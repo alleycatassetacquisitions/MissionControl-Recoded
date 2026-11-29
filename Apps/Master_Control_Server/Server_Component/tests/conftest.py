@@ -17,6 +17,7 @@ if str(_root) not in sys.path:
 import pytest
 from fastapi.testclient import TestClient
 
+import event_details
 from main import app, _active_event, _config, _last_fanout, _peers
 
 # Token used in every test that needs auth.
@@ -46,6 +47,15 @@ def reset_config():
     _active_event.update(
         {"id": None, "name": None, "venue_name": None, "created_at": None, "set_at": None}
     )
+
+
+@pytest.fixture(autouse=True)
+def details_store():
+    """Fresh in-memory event-details store per test (never touches /opt/mcs)."""
+    store = event_details.DetailsStore(":memory:")
+    event_details.set_store(store)
+    yield store
+    event_details.set_store(None)
 
 
 @pytest.fixture

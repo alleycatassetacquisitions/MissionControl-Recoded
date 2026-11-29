@@ -39,7 +39,7 @@ Set **Core Configurator → Galactic Bounty Network** to `http://<gbn-ip>:8100`.
 
 When the CT gets a new LAN IP, update Core Configurator to that URL — poster “live” links and API `poster_url` / `video_url` follow the request Host (no LXC rebuild). Optionally refresh `GBN_PUBLIC_BASE` in `/etc/gbn.env` as a fallback; `GBN_MCS_BASE` / `GBN_MCS_TOKEN` still live there.
 
-Env file on the guest: `/etc/gbn.env` (`GBN_PUBLIC_BASE`, `GBN_MCS_BASE`, `GBN_MCS_TOKEN`, optional `GBN_TEMPLATES`).
+Env file on the guest: `/etc/gbn.env` (`GBN_HOST`, `GBN_PORT`, `GBN_PUBLIC_BASE`, `GBN_MCS_BASE`, `GBN_MCS_TOKEN`, optional `GBN_TEMPLATES`). `GBN_HOST` and `GBN_PORT` must stay in that file: the systemd unit reads them as plain `${VAR}`. If `systemctl status gbn` shows a restart loop with `Invalid value for '--port'`, the unit is the old one that used `${GBN_PORT:-8100}`. Copy the current `gbn-server.service` to `/etc/systemd/system/gbn.service`, then `systemctl daemon-reload && systemctl restart gbn`.
 
 Data on the guest:
 

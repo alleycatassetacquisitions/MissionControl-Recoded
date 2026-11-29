@@ -100,8 +100,14 @@ MissionControl\
 │   │   │   ├── models.py
 │   │   │   ├── player_normalize.py  ← Central mode/pdn/email → MCS Player (role alias)
 │   │   │   ├── central_client.py
+│   │   │   ├── event_details.py     ← MCS-owned event details (SQLite /opt/mcs/event_details.db)
+│   │   │   ├── mcs_wire.py          ← protobuf content negotiation
+│   │   │   ├── mcs_pb\              ← generated from docs\mcs.proto
+│   │   │   ├── scripts\gen_proto.py
 │   │   │   └── tests\
 │   │   └── docs\
+│   │       ├── README.md
+│   │       └── mcs.proto            ← MCS wire contract (alleycat.mcs.v1)
 │   ├── Meru\
 │   │   ├── HA_Component\
 │   │   │   ├── www\
@@ -283,7 +289,7 @@ Home Assistant face of Master Control Server for **players**: roster sensor, ser
 
 ### Game Master
 
-Home Assistant gameplay panel: event create/edit/set-active (Phase 1c), active-event status from MCS `GET /game-state`, toggle scoring (“game live”) and delayed scores, affiliation catalog CRUD. **set_active_event** (and restore-on-start) pushes the active Event to GBN (`PUT /api/events/active`) so AlleycatTV `/poster-cycle` stays in sync. Hours of operation / specials gated until Central APIs exist.
+Home Assistant gameplay panel: event create/edit/set-active (Phase 1c), active-event status from MCS `GET /game-state`, toggle scoring (“game live”) and delayed scores, affiliation catalog CRUD. **set_active_event** (and restore-on-start) pushes the active Event to GBN (`PUT /api/events/active`) so AlleycatTV `/poster-cycle` stays in sync. Create / Edit include an **Event details** box (start date, per-day open hours, timezone, notes, app settings) stored by MCS, with a **Start from** picker that copies an earlier event's details moved to the new dates. Event calls to MCS are protobuf. Specials stay gated until Central APIs exist.
 
 **Path:** `Apps\Game_Master\`  
 **On HA:** `/config/custom_components/game_master/` + `/config/www/game_master/`  
@@ -291,7 +297,7 @@ Home Assistant gameplay panel: event create/edit/set-active (Phase 1c), active-e
 
 ### Master Control Server
 
-Proxmox companion FastAPI service. The only Central HTTP adapter. Players (JSON create/PATCH; soft-deactivate), events list + game-state active, teams, scoring/delayed-scores, device logs (`GET /device-logs`). Venue peer-config hub: `POST /config` (Central + peer snapshot; soft-fail fan-out to GBN/Net Time) and Bearer `GET /config/status`. Not a Home Assistant process.
+Proxmox companion FastAPI service. The only Central HTTP adapter. Players (JSON create/PATCH; soft-deactivate), events list + game-state active, MCS-owned event details (schedule, timezone, notes, `app_settings`; SQLite `/opt/mcs/event_details.db`; copy from an earlier event), teams, scoring/delayed-scores, device logs (`GET /device-logs`). Venue peer-config hub: `POST /config` (Central + peer snapshot; soft-fail fan-out to GBN/Net Time) and Bearer `GET /config/status`. Not a Home Assistant process. Event and player endpoints answer plain protobuf (`alleycat.mcs.v1`, [`docs/mcs.proto`](../Apps/Master_Control_Server/docs/mcs.proto)) when asked with `Accept: application/protobuf`, JSON otherwise.
 
 **Path:** `Apps\Master_Control_Server\`  
 **On LXC:** `/opt/mcs/` (uvicorn via systemd `mcs`)  
@@ -335,7 +341,7 @@ The same `HA_Component\` layout applies. Tests live in `HA_Component\tests\`.
 
 #### Shared HA Helpers
 
-Bearer-auth HTTP helper, MQTT fabric helpers (topic builder, subscribe/publish/presence wrappers, status/# → device + presence entity, `async_forget_device` to clear retained status), and a panel CSS/JS kit loaded via `extra_module_url`. Other integrations import helpers directly after declaring `"shared_libraries"` as a manifest dependency.
+Bearer-auth HTTP helper, plain-protobuf HTTP helper (`protobuf.py`) plus the generated MCS contract (`mcs_pb2.py`), MQTT fabric helpers (topic builder, subscribe/publish/presence wrappers, status/# → device + presence entity, `async_forget_device` to clear retained status), and a panel CSS/JS kit loaded via `extra_module_url`. Other integrations import helpers directly after declaring `"shared_libraries"` as a manifest dependency.
 
 - **Code:** `shared_libraries`
 - **Path:** `Libraries\Shared_HA_Helpers\`

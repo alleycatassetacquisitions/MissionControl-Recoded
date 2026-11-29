@@ -2,7 +2,7 @@
   "domain": "shared_libraries",
   "name": "Shared HA Helpers",
   "documentation": "https://github.com/DLightmedia/MissionControl",
-  "requirements": [],
+  "requirements": ["protobuf>=6.31.1"],
   "dependencies": ["http", "mqtt", "core_configurator"],
   "codeowners": [],
   "version": "1.0.0",

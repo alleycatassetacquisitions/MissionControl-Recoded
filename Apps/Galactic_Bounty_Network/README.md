@@ -87,8 +87,10 @@ API:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `GBN_HOST` | `0.0.0.0` | Bind address |
-| `GBN_PORT` | `8100` | Bind port |
+| `GBN_HOST` | `0.0.0.0` | Bind address (**required** in `/etc/gbn.env`; the systemd unit passes it to uvicorn) |
+| `GBN_PORT` | `8100` | Bind port (**required** in `/etc/gbn.env`; the systemd unit passes it to uvicorn) |
+
+`gbn-server.service` runs `uvicorn ... --host ${GBN_HOST} --port ${GBN_PORT}`. systemd only expands plain `${VAR}` from `EnvironmentFile`; it does not understand shell defaults such as `${GBN_PORT:-8100}`, and that form made the unit crash-loop with `Invalid value for '--port'`. `setup/install-server.sh` writes both variables. If you hand-edit `/etc/gbn.env`, keep them.
 | `GBN_PUBLIC_BASE` | `http://127.0.0.1:8100` | Fallback public URL only — live poster/media links use the request Host (so a new CT IP via Core Configurator is picked up without rewriting this env) |
 | `GBN_MEDIA` | `./media` | Videos + NeoCorp SVG assets (`events/{id}/videos/` for new captures) |
 | `GBN_DATA` | `./data` | Data directory (`events/{id}/posters.json` per event) |

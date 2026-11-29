@@ -154,6 +154,8 @@ Data Node Nexus and AlleycatTV own payloads (LED, haptic, playback). They do not
 
 A venue session on Central Server. Players register into the **active** event. Mission Control creates/edits/activates events via Master Control Server (`POST` / `PATCH` / `PUT …/active`) from **Game Master**. Active event is read from Central `GET /game-state` (MCS `GET /events/active`). Game Master also pushes the active Event to GBN so poster capture and `/poster-cycle` stay scoped to that session’s clips and posters.
 
+Central owns an event's name, venue and which event is active. **MCS owns the event details**: start date, per-day open hours (`schedule`), timezone, notes and `app_settings` (an opaque `<app>.<key>` → value map apps read their own settings from). Details are merged into every MCS event response, and a new event can **start from** an earlier one (hours pattern moved to the new dates; the earlier event is never changed). See [`Apps/Master_Control_Server/docs/README.md`](../Apps/Master_Control_Server/docs/README.md#event-details-mcs-owned).
+
 ### Player
 
 A person playing the game. A Player is a Central Server record, served locally by Master Control Server.
@@ -164,7 +166,7 @@ Players are **not** Home Assistant devices. Registration exposes connectivity an
 
 ### Game Master
 
-The Mission Control dashboard for **gameplay** controls on the active event: scoring on/off (“game live”), accept delayed scores, and (later) hours of operation / special-event triggers. It also owns the **affiliation catalog** (create/rename categories and choices) and **HA-only default choice per category** (prefill Registration create; never written to Central), with an event-keyed HA cache cleared when the active event changes. Panels (Game Master, Registration, GBN) poll `game_master/get_affiliation_catalog`. It owns event create / edit / set-active (Phase 1c) so registration-desk staff cannot mis-click set-active. It talks to MCS only.
+The Mission Control dashboard for **gameplay** controls on the active event: scoring on/off (“game live”), accept delayed scores, event details (per-day hours of operation, timezone, notes, app settings; stored by MCS), and (later) special-event triggers. It also owns the **affiliation catalog** (create/rename categories and choices) and **HA-only default choice per category** (prefill Registration create; never written to Central), with an event-keyed HA cache cleared when the active event changes. Panels (Game Master, Registration, GBN) poll `game_master/get_affiliation_catalog`. It owns event create / edit / set-active (Phase 1c) so registration-desk staff cannot mis-click set-active. It talks to MCS only.
 
 ### Affiliation
 

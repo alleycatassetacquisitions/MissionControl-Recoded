@@ -1,0 +1,122 @@
+// Master Control Server wire contract — SOURCE OF TRUTH for MCS protobuf.
+//
+// Plain proto3 over HTTP: bare bytes, Content-Type/Accept application/protobuf.
+// An MCS endpoint answers in protobuf when the request sends
+// `Accept: application/protobuf`, and accepts protobuf bodies when it is sent
+// `Content-Type: application/protobuf`. JSON stays available for callers that
+// have not moved yet.
+//
+// Rules: only add fields; never reuse a field number (retire with `reserved`).
+// IDs are Central's id strings. Dates are "YYYY-MM-DD", times "HH:MM" (24h, venue
+// local), timezones IANA names.
+syntax = "proto3";
+
+package alleycat.mcs.v1;
+
+// ---- Event details (owned by MCS, keyed by event id) ---------------------
+
+message ScheduleDay {
+  string date = 1;       // YYYY-MM-DD
+  string opens_at = 2;   // HH:MM
+  string closes_at = 3;  // HH:MM; <= opens_at means it closes after midnight
+}
+
+message EventDetails {
+  string starts_on = 1;                 // YYYY-MM-DD; derived from schedule when empty
+  uint32 day_count = 2;                 // derived from schedule when 0
+  repeated ScheduleDay schedule = 3;    // one entry per open day; gaps are closed days
+  string timezone = 4;                  // IANA name
+  string notes = 5;
+  map<string, string> app_settings = 6; // opaque per-app settings, "<app>.<key>" -> value
+  string copied_from_event_id = 7;
+  // 8+ reserved for later extras (expected_players, game_windows).
+}
+
+// Wrapper so a patch can tell "replace schedule with []" from "leave it".
+message ScheduleDays {
+  repeated ScheduleDay days = 1;
+}
+
+// Partial update for EventDetails. Unset fields are left alone.
+message EventDetailsPatch {
+  optional string starts_on = 1;
+  optional uint32 day_count = 2;
+  ScheduleDays schedule = 3;              // present = replace the whole schedule
+  optional string timezone = 4;
+  optional string notes = 5;
+  map<string, string> app_settings = 6;   // merged; an empty value removes that key
+}
+
+// ---- Events --------------------------------------------------------------
+
+message Event {
+  string id = 1;
+  string name = 2;
+  optional string venue_name = 3;
+  string created_at = 4;
+  EventDetails details = 5;  // unset when MCS has no details for this event
+}
+
+message EventList {
+  repeated Event events = 1;
+  bool ready = 2;
+}
+
+message ActiveEventState {
+  bool ready = 1;
+  string active_event_id = 2;  // empty = no active event
+  Event event = 3;
+  string source = 4;           // "central" | "mcs_memory"
+}
+
+// POST /events[?set_active=true][&copy_details_from=<event id>]
+message EventCreate {
+  string name = 1;
+  optional string venue_name = 2;
+  EventDetails details = 3;
+}
+
+// PATCH /events/{id}
+message EventUpdate {
+  optional string name = 1;
+  optional string venue_name = 2;
+  EventDetailsPatch details = 3;
+}
+
+// ---- Players -------------------------------------------------------------
+
+message PlayerAffiliation {
+  string category_id = 1;
+  string category_name = 2;
+  string affiliation_id = 3;
+  string affiliation_name = 4;
+}
+
+message Player {
+  string id = 1;
+  string name = 2;
+  string pdn_code = 3;
+  string mode = 4;
+  string role = 5;
+  string created_at = 6;
+  string email = 7;
+  optional string event_id = 8;
+  optional string team_id = 9;
+  string team_name = 10;
+  bool active = 11;
+  repeated PlayerAffiliation affiliations = 12;
+  string neocorp = 13;
+  string faction = 14;
+  string neo_id = 15;
+}
+
+message Pagination {
+  uint32 page = 1;
+  uint32 per_page = 2;
+}
+
+message Roster {
+  repeated Player players = 1;
+  uint32 count = 2;
+  Pagination pagination = 3;
+}

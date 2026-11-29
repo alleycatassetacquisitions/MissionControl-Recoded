@@ -107,17 +107,20 @@ class Roster(BaseModel):
 
 
 class EventCreate(BaseModel):
-    """POST /events body."""
+    """POST /events body. ``details`` follows alleycat.mcs.v1.EventDetails (MCS-owned)."""
 
     name: str
     venue_name: str | None = None
+    details: dict[str, Any] | None = None
 
 
 class EventUpdate(BaseModel):
-    """PATCH /events/{id} body — at least one field required by Central."""
+    """PATCH /events/{id} body. name/venue go to Central; ``details`` is an
+    alleycat.mcs.v1.EventDetailsPatch kept by MCS (``schedule`` may be a plain list)."""
 
     name: str | None = None
     venue_name: str | None = None
+    details: dict[str, Any] | None = None
 
 
 class ActiveEventMemory(BaseModel):
@@ -131,12 +134,13 @@ class ActiveEventMemory(BaseModel):
 
 
 class Event(BaseModel):
-    """Central EventResponse."""
+    """Central EventResponse, plus the MCS-owned ``details`` block when MCS has one."""
 
     id: str
     name: str
     venue_name: str | None = None
     created_at: str = ""
+    details: dict[str, Any] | None = None
 
 
 class ActiveEventState(BaseModel):

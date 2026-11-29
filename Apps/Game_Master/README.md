@@ -1,6 +1,6 @@
 # Game Master
 
-Sidebar panel for **event management** and **gameplay** controls: create / edit / set-active events, live scoring, delayed scores, affiliation catalog, and (later) hours of operation / special events.
+Sidebar panel for **event management** and **gameplay** controls: create / edit / set-active events, live scoring, delayed scores, affiliation catalog, event details (hours of operation per day, timezone, notes, app settings, start from an earlier event), and (later) special events.
 
 **Registration** is read-only for the active event (roster-gating only). Game Master owns event CRUD so registration-desk staff cannot accidentally change the active event.
 
@@ -25,8 +25,8 @@ Game Master panel → HA websocket/services → MCS → Alleycat Central
 
 | Service | Purpose |
 |---|---|
-| `game_master.create_event` | `POST /events` (+ optional set-active) |
-| `game_master.update_event` | `PATCH /events/{event_id}` |
+| `game_master.create_event` | `POST /events` in protobuf (+ optional set-active). Optional `details` (schedule, timezone, notes, app_settings) and `copy_details_from` (start from an earlier event) |
+| `game_master.update_event` | `PATCH /events/{event_id}` in protobuf: name / venue and/or a partial `details` update |
 | `game_master.set_active_event` | `PUT /events/{event_id}/active` on MCS, then `PUT /api/events/active` on GBN; clears/refetches affiliation catalog |
 | `game_master.create_affiliation_category` | Create a new affiliation category on the active event |
 | `game_master.rename_affiliation_category` | Rename a category |
@@ -43,6 +43,11 @@ Game Master panel → HA websocket/services → MCS → Alleycat Central
 | `game_master/set_scoring` | Toggle scoring on/off |
 | `game_master/set_delayed_scores` | Toggle delayed-scores acceptance |
 | `game_master/get_affiliation_catalog` | Event-keyed catalog with HA-only defaults |
+| `game_master/get_event_details` | MCS event details (protobuf `GET /events/{id}/details`); with `starts_on`, moved there for the "Start from" preview. `details: null` when none |
+
+## Event details
+
+The Create and Edit tabs have an **Event details** box: start date, number of days, open hours per day (untick a day to close it), timezone (defaults to Net Time's timezone), notes and app settings (`<app>.<key>` → value, opaque to MCS). **Start from** on Create lists earlier events plus Blank: picking one loads its details moved to the new start date (MCS does the date moving), and everything stays editable before saving. Event create / update / details calls go to MCS in protobuf (`alleycat.mcs.v1`, `shared_libraries/mcs_pb2.py`).
 
 ## Install
 
@@ -65,8 +70,9 @@ panel_custom:
 
 ## Gated until Central ships
 
-- Hours of operation
 - Special-event triggers
+
+Hours of operation are no longer gated: they live in the MCS-owned **Event details** (see above), so they don't wait on Central.
 
 ---
 
@@ -99,5 +105,6 @@ When you rename an identity string, update this section and `const.py` in the sa
 | WS (events list) | `game_master/get_events` | `WS_GET_EVENTS` in `const.py` — **moved from Registration** |
 | WS (game state) | `game_master/get_game_state` | `WS_GET_GAME_STATE` in `const.py` |
 | WS (affiliation catalog) | `game_master/get_affiliation_catalog` | `WS_GET_AFFILIATION_CATALOG` in `const.py` |
+| WS (event details) | `game_master/get_event_details` | `WS_GET_EVENT_DETAILS` in `const.py` |
 | Panel url_path | `game-master` | bare literal in `HomeAssist/configuration.yaml` |
 | Event ownership | Game Master owns event CRUD | Registration is read-only for the active event |

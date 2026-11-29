@@ -1,0 +1,65 @@
+# Fallback ruleset: used when the active event names none, or names one that is missing or invalid.
+ruleset_version: 1
+name: default
+species: blob
+
+time:
+  basis: event_open_hours        # event_open_hours | wall_clock
+  time_scale: 1.0                # 60.0 = one open hour per real minute, for playtests
+
+stats:
+  - { id: fullness, label: FOOD, start: 80, max: 100, floor: 20, decay_per_hour: 5, show: true }
+  - { id: mood,     label: JOY,  start: 70, max: 100, floor: 20, decay_per_hour: 4, show: true }
+  - { id: bond,     label: BOND, start: 0,  max: 999, floor: 0,  decay_per_hour: 0, show: false }
+
+stages:
+  - { id: egg,   label: EGG,   sprite: blob_egg,   next: [{ to: baby, when: { hatched: true } }] }
+  - { id: baby,  label: BABY,  sprite: blob_baby,  next: [{ to: teen, when: { min_age_hours: 6, min_visits: 2 } }] }
+  - id: teen
+    label: TEEN
+    sprite: blob_teen
+    next:                                   # first match wins
+      - { to: adult_chonk,  when: { min_age_hours: 22, min_visits: 5, min: { bond: 25 }, care_bias: feed } }
+      - { to: adult_zoomer, when: { min_age_hours: 22, min_visits: 5, min: { bond: 25 } } }
+  - { id: adult_chonk,  label: CHONK,  sprite: blob_adult_chonk,  next: [] }
+  - { id: adult_zoomer, label: ZOOMER, sprite: blob_adult_zoomer, next: [] }
+
+actions:
+  - id: feed
+    label: FEED
+    kind: INSTANT
+    stages: [baby, teen, adult_*]
+    effects: { fullness: 25, bond: 1 }
+    refuse_if: { fullness_gt: 90 }   # a gag, not a punishment: changes nothing
+    refuse_reaction: too_full
+    reaction: yum
+  - id: play
+    label: PLAY
+    kind: TIMING_GAME
+    stages: [baby, teen, adult_*]
+    timing: { zone_start: 50, zone_width: 18, speed: 3, rounds: 1 }
+    results:
+      hit:  { effects: { mood: 20, bond: 2 }, reaction: win }
+      miss: { effects: { mood: 8 },           reaction: miss }
+    diminish_after_per_visit: 3      # after 3 plays in one visit, effects are halved
+  - { id: pet, label: PET, kind: INSTANT, stages: [baby, teen, adult_*],
+      effects: { mood: 5, bond: 1 }, per_visit_cap: { bond: 3 }, reaction: love }
+
+visit_bonus: { min_gap_hours: 0.5, effects: { bond: 3 }, reaction: greet }
+
+moods:                               # checked in order; the first match sets mood_key
+  - { key: sleeping, when: { event_closed: true } }
+  - { key: hungry,   when: { lt: { fullness: 40 } } }
+  - { key: bored,    when: { lt: { mood: 40 } } }
+  - { key: happy,    when: { gt: { fullness: 70, mood: 70 } } }
+  - { key: neutral }
+
+reactions:
+  hatch: "It hatched!"
+  greet: "You came back!"
+  evolve: "Whoa, it changed!"
+  yum: "Yum!"
+  too_full: "Too full... *burp*"
+  win: "Nailed it!"
+  miss: "So close!"
+  love: "<3"

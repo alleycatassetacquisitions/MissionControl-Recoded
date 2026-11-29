@@ -18,6 +18,8 @@ WS_GET_AFFILIATION_CATALOG = f"{DOMAIN}/get_affiliation_catalog"
 
 # Event list websocket (moved from Registration; Registration is read-only for events).
 WS_GET_EVENTS = f"{DOMAIN}/get_events"
+# MCS event details (schedule, timezone, app_settings); optional starts_on = "Start from" preview.
+WS_GET_EVENT_DETAILS = f"{DOMAIN}/get_event_details"
 
 # Event-keyed affiliation catalog cache (Game Master owns CRUD).
 AFFILIATION_CATALOG_KEY = "affiliation_catalog"
