@@ -46,7 +46,24 @@ def picture(posters: int, full_at: int, step: int = 0) -> Picture:
     return out
 
 
-def burst(base: Picture, frames: int = 5) -> list[Picture]:
+def twinkle(posters: int, full_at: int, step: int = 0, frames: int = 3,
+            share: float | None = None) -> list[Picture]:
+    """The growth picture as a loop where random bulbs go dark or white. More posters, more sparkle."""
+    base = picture(posters, full_at, step)
+    lit = [i for i, px in enumerate(base) if px != (0, 0, 0)]
+    if share is None:
+        share = 0.10 + 0.20 * min(1.0, posters / full_at)
+    rng = random.Random(step)
+    out = []
+    for _ in range(frames):
+        frame = list(base)
+        for i in rng.sample(lit, max(1, round(len(lit) * share))):
+            frame[i] = (255, 255, 255) if rng.random() < 0.35 else (0, 0, 0)
+        out.append(frame)
+    return out
+
+
+def burst(base: Picture, frames: int = 3) -> list[Picture]:
     """White rings travelling from the middle to both ends, over the current picture."""
     out = []
     for f in range(frames):

@@ -10,13 +10,20 @@ import urllib.request
 from typing import Callable
 from urllib.parse import urlsplit
 
-from curtain import COLS, ROWS, Curtain, Picture, discover, encode_png
-from growth import burst, picture
+from curtain import COLS, ROWS, Curtain, Picture, claim, discover, encode_png
+from growth import burst, picture, twinkle
+from midnight import FINALE_S, next_new_year, play
 
 _LOGGER = logging.getLogger("meru")
 POLL_S = 2.0
-BURST_GAP_S = 0.35  # an H70B1 keeps up with about 4 pictures a second
+BURST_GAP_S = 0.6
+MIN_GAP_S = 6.0  # posters that land closer together share one burst
+DEMO_EVERY_S = 8
+HEALTH_EVERY_S = 60
 DROP_POLLS = 5
+HOLD_S = 30  # stop checking posters this long before midnight, so a slow check can't delay the countdown
+REHEARSAL_LEAD_S, REHEARSAL_FINALE_S = 15, 30
+REFRESH_S = 300  # turns the rainbow, and repairs the picture if an upload got lost
 
 
 def fetch_count(server: str) -> int:
@@ -24,13 +31,8 @@ def fetch_count(server: str) -> int:
         return len(json.load(resp))
 
 
-def idle_seconds(posters: int, full_at: int) -> float:
-    """More posters, more motion: the rainbow turns every 60 s at first, every 12 s when full."""
-    return 60 - 48 * min(1.0, posters / full_at)
-
-
 class Visualizer:
-    def __init__(self, show: Callable[[Picture], None], full_at: int,
+    def __init__(self, show: Callable[..., None], full_at: int,
                  clock: Callable[[], float] = time.monotonic,
                  sleep: Callable[[float], None] = time.sleep) -> None:
         self._show, self._full_at, self._clock, self._sleep = show, full_at, clock, sleep
@@ -40,14 +42,20 @@ class Visualizer:
         self._drawn_at = 0.0
 
     def _draw(self) -> None:
-        self._show(picture(self.count or 0, self._full_at, self._step))
+        self._show(*twinkle(self.count or 0, self._full_at, self._step))
         self._drawn_at = self._clock()
+
+    def redraw(self) -> None:
+        if self.count is not None:
+            self._draw()
 
     def update(self, count: int) -> None:
         if self.count is None:
             self.count = count
             self._draw()
         elif count > self.count:
+            if self._clock() - self._drawn_at < MIN_GAP_S:
+                return
             _LOGGER.info("Posters: %d -> %d", self.count, count)
             for frame in burst(picture(self.count, self._full_at, self._step)):
                 self._show(frame)
@@ -58,7 +66,7 @@ class Visualizer:
             _LOGGER.info("Posters: %d -> %d", self.count, count)
             self.count = count
             self._draw()
-        elif self._clock() - self._drawn_at >= idle_seconds(self.count, self._full_at):
+        elif self._clock() - self._drawn_at >= REFRESH_S:
             self._step += 1
             self._draw()
         # GBN answers [] when it can't resolve the active event, so don't trust one low reading.
@@ -94,7 +102,8 @@ def main() -> None:
     ap.add_argument("--server", help="GBN base URL, e.g. http://<gbn-ip>:8100")
     ap.add_argument("--ip", help="curtain IP (default: find it on the network)")
     ap.add_argument("--full-at", type=int, default=50, help="posters needed to light every bulb")
-    ap.add_argument("--demo", action="store_true", help="pretend a poster arrives every 5 s")
+    ap.add_argument("--demo", action="store_true", help="pretend posters arrive until the curtain is full, then stop")
+    ap.add_argument("--rehearse", action="store_true", help="play a short midnight show now")
     ap.add_argument("--preview", metavar="PNG", help="write a picture of the growth stages and exit")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
@@ -103,9 +112,10 @@ def main() -> None:
     if args.preview:
         save_preview(args.preview, args.full_at, [0, 1, 5, 10, 20, 35, 50])
         return
-    if not args.server and not args.demo:
-        ap.error("give --server, or --demo to run without one")
+    if not (args.server or args.demo or args.rehearse):
+        ap.error("give --server, or --demo or --rehearse to run without one")
 
+    lock = claim()  # noqa: F841 - held until exit
     ip = args.ip
     if not ip:
         host = (urlsplit(args.server).hostname if args.server else None) or "239.255.255.250"
@@ -116,13 +126,42 @@ def main() -> None:
     curtain = Curtain(ip)
     curtain.turn_on()
     viz = Visualizer(curtain.show, args.full_at)
-    start = time.monotonic()
-    while True:
+    start = checked_at = time.monotonic()
+    healthy = True
+    midnight, finale_s = next_new_year(time.time()), FINALE_S
+    if args.rehearse:
+        midnight, finale_s = time.time() + REHEARSAL_LEAD_S, REHEARSAL_FINALE_S
+
+    def show_safely(*frames: Picture) -> None:
         try:
-            count = int((time.monotonic() - start) / 5) if args.demo else fetch_count(args.server)
+            curtain.show(*frames)
+        except (OSError, ValueError) as exc:
+            _LOGGER.warning("Skipped a picture: %s", exc)
+
+    while True:
+        if time.time() >= midnight - HOLD_S:
+            _LOGGER.info("Midnight show: posters paused")
+            play(show_safely, midnight, finale_s)
+            _LOGGER.info("Midnight show finished")
+            if not (args.server or args.demo):
+                return
+            midnight, finale_s = next_new_year(time.time()), FINALE_S
+            viz.redraw()
+        try:
+            count = int((time.monotonic() - start) / DEMO_EVERY_S) if args.demo else fetch_count(args.server)
             viz.update(count)
         except (OSError, ValueError) as exc:
             _LOGGER.warning("Skipped a check: %s", exc)
+        if args.demo and (viz.count or 0) >= args.full_at:
+            _LOGGER.info("Demo finished")
+            return
+        if time.monotonic() - checked_at >= HEALTH_EVERY_S:
+            checked_at = time.monotonic()
+            answered = any(curtain.brightness() is not None for _ in range(3))
+            if answered != healthy:
+                _LOGGER.warning("Curtain is answering again" if answered else
+                                "Curtain stopped answering. If it looks frozen, unplug it for 10 seconds")
+            healthy = answered
         time.sleep(POLL_S)
 
 

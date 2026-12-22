@@ -1,6 +1,9 @@
+from datetime import datetime
+
 from curtain import COLS, ROWS, packets
-from growth import lit_bulbs, picture
-from visualizer import DROP_POLLS, Visualizer
+from growth import lit_bulbs, picture, twinkle
+from midnight import COUNT_FROM, FINALE_SHARE, next_new_year, number, play
+from visualizer import DROP_POLLS, MIN_GAP_S, REFRESH_S, Visualizer
 
 BLACK = (0, 0, 0)
 
@@ -11,7 +14,7 @@ def lit(pic):
 
 def make(full_at=50):
     shown, now = [], [0.0]
-    viz = Visualizer(shown.append, full_at, clock=lambda: now[0], sleep=lambda s: None)
+    viz = Visualizer(lambda *frames: shown.append(frames), full_at, clock=lambda: now[0], sleep=lambda s: None)
     return viz, shown, now
 
 
@@ -34,12 +37,15 @@ def test_growth_starts_in_the_middle_and_reaches_both_ends():
 
 
 def test_new_poster_bursts_then_settles():
-    viz, shown, _ = make()
+    viz, shown, now = make()
     viz.update(3)
-    assert len(shown) == 1
     viz.update(4)
-    assert len(shown) == 7
-    assert lit(shown[-1]) == lit(picture(4, 50))
+    assert len(shown) == 1  # too soon after the last picture
+    now[0] = MIN_GAP_S
+    viz.update(4)
+    assert len(shown) == 5
+    assert [len(frames) for frames in shown] == [3, 1, 1, 1, 3]
+    assert set.union(*map(lit, shown[-1])) == lit(picture(4, 50))
 
 
 def test_brief_empty_reply_is_ignored_but_a_real_drop_is_not():
@@ -54,13 +60,68 @@ def test_brief_empty_reply_is_ignored_but_a_real_drop_is_not():
     assert viz.count == 0
 
 
-def test_idle_motion_speeds_up_with_posters():
-    for count, wait in ((0, 60), (50, 12)):
-        viz, shown, now = make()
-        viz.update(count)
-        now[0] = wait - 1
-        viz.update(count)
-        assert len(shown) == 1
-        now[0] = wait
-        viz.update(count)
-        assert len(shown) == 2
+def test_picture_refreshes_only_occasionally():
+    viz, shown, now = make()
+    viz.update(5)
+    now[0] = REFRESH_S - 1
+    viz.update(5)
+    assert len(shown) == 1
+    now[0] = REFRESH_S
+    viz.update(5)
+    assert len(shown) == 2
+
+
+def test_twinkle_stays_inside_the_growth_and_always_fits():
+    for n in range(0, 81):
+        for step in range(12):
+            frames = twinkle(n, 50, step)
+            assert len({tuple(f) for f in frames}) > 1
+            assert all(lit(f) <= lit(picture(n, 50)) for f in frames)
+            packets(*frames)
+
+
+def run_show(start, midnight=1000.0, finale_s=300):
+    now, shown = [start], []
+
+    def sleep(s):
+        now[0] += s
+
+    play(lambda *frames: shown.append((now[0], frames)), midnight, finale_s, clock=lambda: now[0], sleep=sleep)
+    return shown, now[0]
+
+
+def test_countdown_hits_each_second_then_midnight():
+    shown, ended = run_show(970.0)
+    assert [(t, f[0]) for t, f in shown[:10]] == [(1000.0 - n, number(n)) for n in range(10, 0, -1)]
+    assert shown[10][0] == 1000.0 and set(shown[10][1][0]) == {(255, 255, 255)}
+    assert ended == 1300.0
+
+
+def test_late_start_skips_missed_numbers():
+    shown, _ = run_show(995.5)
+    assert shown[0][1][0] == number(5) and shown[1] == (996.0, (number(4),))
+    assert run_show(1010.0)[0][0][0] == 1010.0
+
+
+def test_numbers_repeat_on_both_halves_and_differ():
+    pics = [number(n) for n in range(1, COUNT_FROM + 1)]
+    assert len({frozenset(lit(p)) for p in pics}) == COUNT_FROM
+    for p in pics:
+        assert all(p[y * COLS:y * COLS + 10] == p[y * COLS + 10:(y + 1) * COLS] for y in range(ROWS))
+
+
+def test_finale_fits_and_new_year_is_next_january_first():
+    for step in range(12):
+        packets(*twinkle(1, 1, step, share=FINALE_SHARE))
+    assert next_new_year(datetime(2026, 12, 31, 23, 59).timestamp()) == datetime(2027, 1, 1).timestamp()
+
+
+def test_posters_made_during_the_show_appear_afterwards():
+    viz, shown, now = make()
+    viz.update(12)
+    now[0] = 400.0
+    viz.redraw()
+    viz.update(15)
+    now[0] += MIN_GAP_S
+    viz.update(15)
+    assert viz.count == 15 and [len(frames) for frames in shown] == [3, 3, 1, 1, 1, 3]

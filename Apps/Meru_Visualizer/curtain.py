@@ -16,6 +16,8 @@ COLS, ROWS = 20, 26
 SKU = "H70B1"
 SCAN_ADDR = ("239.255.255.250", 4001)
 REPLY_PORT, CMD_PORT = 4002, 4003
+LOCK_PORT = 48270
+SEND_GAP_S = 0.2  # at 0.05 the curtain silently dropped 56-packet uploads; 104 packets got through at 0.15
 
 RGB = tuple[int, int, int]
 Picture = list[RGB]  # COLS * ROWS colours, row by row from the top-left
@@ -47,16 +49,35 @@ def _seal(data: bytes) -> bytes:
     return data + bytes([check])
 
 
-def packets(picture: Picture, brightness: int = 100) -> list[bytes]:
-    png = encode_png(picture, COLS, ROWS)
-    layer = struct.pack("<BH", 0, len(png)) + png + struct.pack("<BBBBH", 0, 0, 100, 1, 500)
-    body = struct.pack("<6BH", 0, 0, 0, brightness, 0, 1, len(layer)) + layer
+def packets(*frames: Picture) -> list[bytes]:
+    """One still picture, or several that the curtain then loops through by itself without blinking.
+
+    Looping needs show type 1 and rising priorities. A duration of 50 instead of 500 was ignored.
+    """
+    body = struct.pack("<6B", 0, 0, 0, 100, 1 if len(frames) > 1 else 0, len(frames))
+    for priority, frame in enumerate(frames, 1):
+        png = encode_png(frame, COLS, ROWS)
+        layer = struct.pack("<BH", 0, len(png)) + png + struct.pack("<BBBBH", 0, 0, 100, priority, 500)
+        body += struct.pack("<H", len(layer)) + layer
     rest = [body[i:i + 17] for i in range(14, len(body), 17)]
+    if len(rest) > 254:
+        raise ValueError("Too much detail for one upload")
     out = [_seal(bytes([0xA3, 0, 1, len(rest) + 1, 0x53]) + body[:14])]
     for i, part in enumerate(rest, 1):
         out.append(_seal(bytes([0xA3, 0xFF if i == len(rest) else i]) + part))
     out.append(_seal(bytes.fromhex("33050ad301")))
     return out
+
+
+def claim() -> socket.socket:
+    """Hold the returned socket while driving the curtain, so two scripts can't draw at once."""
+    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        lock.bind(("127.0.0.1", LOCK_PORT))
+    except OSError:
+        lock.close()
+        raise SystemExit("Another curtain script is already running on this computer. Stop it first.") from None
+    return lock
 
 
 class Curtain:
@@ -70,11 +91,28 @@ class Curtain:
     def turn_on(self) -> None:
         self._send("turn", {"value": 1})
 
-    def show(self, picture: Picture, brightness: int = 100) -> None:
-        pk = [base64.b64encode(p).decode() for p in packets(picture, brightness)]
+    def set_brightness(self, percent: int) -> None:
+        self._send("brightness", {"value": percent})
+
+    def brightness(self, timeout: float = 2.0) -> int | None:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.bind(("", REPLY_PORT))
+            sock.settimeout(timeout)
+            # Ask from the reply port so a firewall sees the answer as solicited.
+            sock.sendto(b'{"msg":{"cmd":"devStatus","data":{}}}', (self.ip, CMD_PORT))
+            try:
+                while True:
+                    data, addr = sock.recvfrom(4096)
+                    if addr[0] == self.ip:
+                        return json.loads(data)["msg"]["data"]["brightness"]
+            except (TimeoutError, ValueError, KeyError):
+                return None
+
+    def show(self, *frames: Picture) -> None:
+        pk = [base64.b64encode(p).decode() for p in packets(*frames)]
         for i in range(0, len(pk), 12):
             self._send("ptReal", {"command": pk[i:i + 12]})
-            time.sleep(0.03)
+            time.sleep(SEND_GAP_S)
 
 
 def discover(local_ip: str, timeout: float = 5.0) -> str | None:
