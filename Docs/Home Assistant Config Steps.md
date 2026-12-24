@@ -333,7 +333,7 @@ Merge from [`HomeAssist/configuration.yaml`](../HomeAssist/configuration.yaml): 
 
 1. Settings → Devices & services → Add **Broadcast Group Controller**.
 2. In **AlleycatTV Content**, create the playlist bucket(s) you need (e.g. `lobby`) if they do not exist yet.
-3. Sidebar **Broadcast Groups**: select a TV Pi or FDN → Set area → pick a Broadcast Group from the dropdown → **Set broadcast group**.
+3. Sidebar **Broadcast Groups**: select a TV Pi or FDN → pick its Area and Broadcast Group → **Save**.
 4. Pi receives `mc/tv/cmd/device/{id}/membership` and resubscribes to `cmd/broadcast/{id}/#`.
 5. AlleycatTV Content owns playlist buckets for that id; Player panel owns play/stop/interrupt.
 6. To drop an unused device id: power it off (or wait until presence is not online) → **Remove from fabric** (or service `broadcast_group_controller.remove_device`). That clears the HA device and retained MQTT status/membership so the name can be reused or retired.
@@ -356,7 +356,7 @@ Merge from [`HomeAssist/configuration.yaml`](../HomeAssist/configuration.yaml): 
 
 1. Settings → Devices & services → Add **Galactic Bounty Network**.
 2. Sidebar **Galactic Bounty Network**: roster pick → Generate → record/upload → create poster.
-3. Hunter/Bounty auto-select built-in poster templates; other roles pick from the dropdown. **Manage templates** creates/edits/deletes customs (Create poster does not auto-save templates). Affiliation control is labeled **Allegiance/NeoCorp**.
+3. Hunter/Bounty auto-select built-in poster templates; other roles pick from the dropdown. **Poster templates** creates/edits/deletes customs (Create poster does not auto-save templates). Affiliation control is labeled **Allegiance/NeoCorp**.
 4. Poster HTML overlays live MCS name/role/neocorp/faction on every read; chrome comes from the poster snapshot (or role built-in).
 5. Registration **Poster** column shows thumb + open link via `/api/gbn/proxy`.
 6. Smoke: `GET http://<gbn-ip>:8100/api/poster-templates` returns hunter + bounty (not 404).

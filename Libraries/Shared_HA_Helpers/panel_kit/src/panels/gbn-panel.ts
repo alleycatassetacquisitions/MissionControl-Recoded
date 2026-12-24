@@ -19,6 +19,7 @@ import {
   neocorpSlugFromName,
   playerAssignmentForCategory,
 } from "../shared/affiliations";
+import { navHtml, withLayout } from "../shared/layout";
 
 const ACCENT_OPTIONS = [
   ["blue", "Blue"],
@@ -74,9 +75,8 @@ class GbnPanel extends window.McPanel.Base {
     this._recordTimer = null;
     this._countdownTimer = null;
     this._captureBusy = false;
-    this._cameraPermitted = false;
     this._existingPoster = null;
-    this._comboOpen = false;
+    this._page = "welcome"; // welcome | player | media
     this._templates = [];
     this._activeTemplateId = "";
     this._activeChrome = _emptyChrome();
@@ -86,7 +86,99 @@ class GbnPanel extends window.McPanel.Base {
     this._eventMedia = [];
     this._catalog = emptyCatalog();
     this._affValues = {};
-    this._affOpen = "";
+  }
+
+  static get styles() {
+    return withLayout(
+      super.styles,
+      window.McPanel.css`
+        #player-list {
+          margin-top: 4px;
+        }
+        textarea {
+          min-height: 5.5rem;
+          resize: vertical;
+        }
+        .preview {
+          margin-top: 12px;
+          aspect-ratio: 16 / 9;
+          overflow: hidden;
+          border: 1px solid var(--mc-border-input);
+          border-radius: var(--mc-radius-input);
+          background: #000;
+        }
+        .preview video {
+          display: block;
+          width: 100%;
+          height: 100%;
+          object-fit: cover;
+        }
+        .preview video.hidden {
+          display: none;
+        }
+        #rec-status {
+          min-height: 1.3em;
+          margin: 8px 0 0;
+          font-size: 14px;
+          color: var(--mc-accent);
+        }
+        .event-note.warn {
+          color: var(--mc-color-warn);
+        }
+        .three {
+          display: grid;
+          grid-template-columns: repeat(3, 1fr);
+          gap: 0 12px;
+        }
+        #tmpl-preview {
+          --tmpl-accent: #5ec8ff;
+          min-height: 280px;
+          padding: 12px;
+          text-align: center;
+          border: 2px solid var(--tmpl-accent);
+          border-radius: 4px;
+          background: #0a0e12;
+        }
+        .tmpl-preview-headline {
+          font-size: 1.35rem;
+          font-weight: 700;
+          letter-spacing: 0.12em;
+          text-transform: uppercase;
+          color: var(--tmpl-accent);
+        }
+        .tmpl-preview-sub {
+          margin-top: 0.2rem;
+          font-size: 0.75rem;
+          letter-spacing: 0.16em;
+          text-transform: uppercase;
+        }
+        .tmpl-preview-photo {
+          width: 60%;
+          margin: 0.75rem auto;
+          aspect-ratio: 3 / 4;
+          border: 1px solid color-mix(in srgb, var(--tmpl-accent) 45%, transparent);
+          background: linear-gradient(160deg, #1a2430, #0d1218);
+        }
+        .tmpl-preview-amount-label,
+        .tmpl-preview-list-label {
+          display: block;
+          margin-top: 0.5rem;
+          font-size: 0.65rem;
+          letter-spacing: 0.14em;
+          text-transform: uppercase;
+          color: var(--tmpl-accent);
+        }
+        .tmpl-preview-amount-val {
+          font-weight: 600;
+          color: #ffe15e;
+        }
+        .tmpl-preview-list-empty {
+          margin-top: 0.25rem;
+          font-size: 0.8rem;
+          opacity: 0.7;
+        }
+      `
+    );
   }
 
   set panel(p) {
@@ -142,7 +234,7 @@ class GbnPanel extends window.McPanel.Base {
     const cats = this._catalog.categories || [];
     if (!cats.length) {
       host.innerHTML =
-        `<p class="hint">No affiliation categories for this event yet — add categories in Game Master.</p>`;
+        `<p class="hint">No affiliation categories for this event yet. Add them in Game Master.</p>`;
       return;
     }
     // Select-only: choices come from the Game Master catalog.
@@ -158,7 +250,7 @@ class GbnPanel extends window.McPanel.Base {
         return `
           <label for="aff-${cat.id}">${this._escHtml(cat.name || "Affiliation")}</label>
           <select id="aff-${cat.id}" class="aff-select" data-cat="${cat.id}">
-            <option value="">— Unassigned —</option>
+            <option value="">Unassigned</option>
             ${options}
           </select>`;
       })
@@ -204,13 +296,6 @@ class GbnPanel extends window.McPanel.Base {
     }
     await this._loadCatalog();
     return { snaps, neocorp, faction };
-  }
-
-  _feedback(msg, kind = "ok") {
-    const el = this.shadowRoot.getElementById("feedback");
-    if (!el) return;
-    el.textContent = msg;
-    el.className = `feedback ${kind}`;
   }
 
   _errText(err) {
@@ -263,7 +348,7 @@ class GbnPanel extends window.McPanel.Base {
     const sel = this.shadowRoot?.getElementById("fld-template");
     if (!sel) return;
     const prev = this._activeTemplateId || sel.value;
-    sel.innerHTML = `<option value="">— Select template —</option>`;
+    sel.innerHTML = `<option value="">Select a template</option>`;
     for (const t of this._templates) {
       const opt = document.createElement("option");
       opt.value = t.id;
@@ -364,7 +449,7 @@ class GbnPanel extends window.McPanel.Base {
     const sel = this.shadowRoot.getElementById("fld-template");
     if (sel) sel.value = "";
     this._applyChromeToForm(_emptyChrome());
-    this._feedback("Player is neither Hunter nor Bounty — pick a poster template", "warn");
+    this._feedback("This player is neither Hunter nor Bounty. Pick a poster template", "warn");
   }
 
   _mergeTemplateIntoList(tmpl) {
@@ -395,7 +480,7 @@ class GbnPanel extends window.McPanel.Base {
     const sel = this.shadowRoot?.getElementById("tmpl-edit-select");
     if (!sel) return;
     const prev = this._tmplEditId;
-    sel.innerHTML = `<option value="">— New template —</option>`;
+    sel.innerHTML = `<option value="">New template</option>`;
     for (const t of this._templates) {
       const opt = document.createElement("option");
       opt.value = t.id;
@@ -461,7 +546,7 @@ class GbnPanel extends window.McPanel.Base {
     if (note) {
       note.hidden = !builtin;
       note.textContent = builtin
-        ? "Built-in templates cannot be overwritten or deleted — use Duplicate to fork."
+        ? "Built-in templates cannot be changed or deleted. Duplicate this one to make your own version."
         : "";
     }
   }
@@ -506,12 +591,12 @@ class GbnPanel extends window.McPanel.Base {
     this._fillPopupTemplateSelect();
     const startId = this._activeTemplateId || "";
     this._loadTemplateIntoPopup(startId);
-    root.getElementById("template-dialog").style.display = "flex";
+    root.getElementById("template-dialog").hidden = false;
   }
 
   _closeTemplateManager() {
     const dlg = this.shadowRoot?.getElementById("template-dialog");
-    if (dlg) dlg.style.display = "none";
+    if (dlg) dlg.hidden = true;
   }
 
   /**
@@ -671,18 +756,6 @@ class GbnPanel extends window.McPanel.Base {
     }
   }
 
-  _updateLookSummary() {
-    const root = this.shadowRoot;
-    const summary = root?.getElementById("look-summary");
-    if (!summary) return;
-    const chrome = this._readChromeFromForm();
-    const tmpl = this._templateById(chrome.template_id);
-    const name = tmpl?.name || chrome.template_id || "none";
-    const headline = chrome.headline || "—";
-    const accent = chrome.accent || "blue";
-    summary.textContent = `Using: ${name} · ${headline} · ${accent}`;
-  }
-
   _updateRoleUi() {
     const root = this.shadowRoot;
     const chrome = this._readChromeFromForm();
@@ -706,14 +779,11 @@ class GbnPanel extends window.McPanel.Base {
     }
     const hint = root.getElementById("template-hint");
     if (hint) {
-      if (role === "neither") {
-        hint.textContent =
-          "Neither Hunter nor Bounty — select a template (manage templates to create or edit).";
-      } else {
-        hint.textContent = `Auto-selected ${role} template — use Manage templates to fork or edit customs.`;
-      }
+      hint.textContent =
+        role === "neither"
+          ? "Pick the look for this poster."
+          : `Chosen for you because this player is a ${role === "hunter" ? "Hunter" : "Bounty"}.`;
     }
-    this._updateLookSummary();
   }
 
   _posterUrlForPlayer(playerId) {
@@ -735,59 +805,98 @@ class GbnPanel extends window.McPanel.Base {
         type: "registration/get_roster",
       });
       this._players = result.players || [];
-      this._renderComboList("");
+      this._renderPlayerList();
       this._feedback(`Loaded ${this._players.length} player(s)`, "ok");
     } catch (err) {
       this._players = [];
-      this._renderComboList("");
+      this._renderPlayerList();
       this._feedback(
-        `Roster fetch failed: ${this._errText(err)} — enter name manually`,
+        `Could not load the roster: ${this._errText(err)}`,
         "warn"
       );
     }
   }
 
-  _renderComboList(term) {
-    const list = this.shadowRoot.getElementById("player-combo-list");
+  _renderPlayerList() {
+    const root = this.shadowRoot;
+    const list = root.getElementById("player-list");
     if (!list) return;
-    const q = (term || "").trim().toLowerCase();
-    const filtered = q
-      ? this._players.filter((p) => String(p.name || "").toLowerCase().includes(q))
-      : this._players;
-    list.innerHTML = "";
-    if (!filtered.length) {
-      list.innerHTML = `<div class="combo-empty">No matches</div>`;
-      return;
-    }
-    for (const p of filtered) {
-      const alleg = p.neocorp || p.allegiance || "";
-      const row = document.createElement("button");
-      row.type = "button";
-      row.className = "combo-item";
-      row.dataset.id = String(p.id);
-      row.textContent = `${p.name}${alleg ? ` (${alleg})` : ""}`;
-      row.onclick = () => this._selectPlayerById(String(p.id));
-      list.appendChild(row);
-    }
+    const q = root.getElementById("player-search").value.trim().toLowerCase();
+    const shown = this._players.filter(
+      (p) => !q || String(p.name || "").toLowerCase().includes(q)
+    );
+    root.getElementById("player-count").textContent = q
+      ? `${shown.length} of ${this._players.length}`
+      : String(this._players.length);
+    const current = this._page === "player" ? String(this._selected?.id ?? "") : "";
+    list.innerHTML = shown.length
+      ? shown.map((p) =>
+          navHtml(`player:${p.id}`, p.name || String(p.id), String(p.id) === current, {
+            note: p.neocorp || p.allegiance || "",
+          })
+        ).join("")
+      : `<p class="hint">${this._players.length ? "No match" : "No players yet. Add them in Registration."}</p>`;
+    root.getElementById("nav-pages").innerHTML = navHtml(
+      "media", "Event media", this._page === "media"
+    );
   }
 
-  _setComboOpen(open) {
-    this._comboOpen = open;
-    const list = this.shadowRoot.getElementById("player-combo-list");
-    if (list) list.hidden = !open;
+  _showPage(page) {
+    this._page = page;
+    for (const p of ["welcome", "player", "media"]) {
+      this.shadowRoot.getElementById(`page-${p}`).hidden = p !== page;
+    }
+    this._renderPlayerList();
+  }
+
+  /** Drop the last player's text and clip so neither lands on this poster. */
+  _resetPosterForm() {
+    const root = this.shadowRoot;
+    this._clearCaptureTimers();
+    this._captureBusy = false;
+    const recorder = this._recorder;
+    this._recorder = null; // onstop ignores a recorder that is no longer current
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch (_) {}
+    }
+    this._clearClip();
+    this._existingPoster = null;
+    for (const id of ["fld-crimes", "fld-height", "fld-weight", "fld-age", "fld-flavor"]) {
+      root.getElementById(id).value = "";
+    }
+    root.getElementById("fld-bounty").value = "1000000";
+    root.getElementById("success-box").hidden = true;
+    this._setRecStatus(this._stream ? "Ready" : "");
+    this._syncSubmitButton();
+  }
+
+  /** Forget the local clip and show the camera view again. */
+  _clearClip() {
+    const root = this.shadowRoot;
+    const review = root.getElementById("review-video");
+    if (review.src && review.src.startsWith("blob:")) URL.revokeObjectURL(review.src);
+    review.removeAttribute("src");
+    review.load();
+    review.classList.add("hidden");
+    root.getElementById("live-video").classList.remove("hidden");
+    root.getElementById("fld-upload").value = "";
+    this._blob = null;
+    this._chunks = [];
   }
 
   async _selectPlayerById(id) {
     const player = this._players.find((p) => String(p.id) === id) || null;
-    this._selected = player;
-    this._setComboOpen(false);
+    if (!player) return;
     const root = this.shadowRoot;
-    const input = root.getElementById("player-combo-input");
-    if (!player) {
-      if (input) input.value = "";
-      return;
-    }
-    if (input) input.value = player.name || "";
+    this._selected = player;
+    this._showPage("player");
+    this._resetPosterForm();
+    const role = this._getRole();
+    root.getElementById("player-title").textContent = player.name || id;
+    root.getElementById("player-role").textContent =
+      role === "hunter" ? "Hunter" : role === "bounty" ? "Bounty" : "";
     root.getElementById("fld-name").value = player.name || "";
     const vals = {};
     for (const cat of this._catalog.categories || []) {
@@ -806,6 +915,10 @@ class GbnPanel extends window.McPanel.Base {
     await this._loadExistingPoster(String(player.id));
   }
 
+  _isSelected(playerId) {
+    return String(this._selected?.id ?? "") === playerId;
+  }
+
   async _loadExistingPoster(playerId) {
     this._existingPoster = null;
     const root = this.shadowRoot;
@@ -816,11 +929,11 @@ class GbnPanel extends window.McPanel.Base {
       const { ok, status, body } = await this._api(
         `/api/posters/by-player/${encodeURIComponent(playerId)}${evQ}`
       );
+      if (!this._isSelected(playerId)) return; // another player was picked meanwhile
       if (status === 404 || !ok) {
         this._existingPoster = null;
         root.getElementById("success-box").hidden = true;
         this._syncSubmitButton();
-        this._feedback("No existing poster — capture or upload a new clip", "ok");
         return;
       }
       this._existingPoster = body;
@@ -875,6 +988,7 @@ class GbnPanel extends window.McPanel.Base {
       }
       const link = root.getElementById("poster-link");
       const url = await this._livePosterUrl(playerId, body.poster_url);
+      if (!this._isSelected(playerId)) return;
       link.href = url;
       link.textContent = url;
       root.getElementById("success-box").hidden = false;
@@ -887,7 +1001,7 @@ class GbnPanel extends window.McPanel.Base {
         live.classList.add("hidden");
         this._blob = null;
         this._setRecStatus(
-          "Existing clip loaded — edit text and Update, or retake/upload to replace"
+          "Saved clip. Record or upload a new one to replace it."
         );
       }
       this._syncSubmitButton();
@@ -906,6 +1020,11 @@ class GbnPanel extends window.McPanel.Base {
     if (!btn) return;
     const updating = this._canKeepExistingVideo() || !!this._existingPoster;
     btn.textContent = updating ? "Update poster" : "Create poster";
+    this.shadowRoot.getElementById("submit-hint").textContent = this._blob
+      ? "Uses the new clip."
+      : this._canKeepExistingVideo()
+        ? "Keeps the saved clip unless you record or upload a new one."
+        : "Needs a clip first.";
   }
 
   _token() {
@@ -996,16 +1115,10 @@ class GbnPanel extends window.McPanel.Base {
   _paintActiveEvent() {
     const el = this.shadowRoot?.getElementById("active-event-chip");
     if (!el) return;
-    if (this._activeEventId) {
-      const label = this._activeEventName
-        ? `${this._activeEventName} (${this._activeEventId})`
-        : this._activeEventId;
-      el.textContent = `Active event: ${label}`;
-      el.className = "event-chip ok";
-    } else {
-      el.textContent = "No active event — set one in Game Master before capture";
-      el.className = "event-chip warn";
-    }
+    el.textContent = this._activeEventId
+      ? this._activeEventName || this._activeEventId
+      : "None. Set one in Game Master before creating posters.";
+    el.className = `event-note ${this._activeEventId ? "" : "warn"}`;
   }
 
   _formatBytes(n) {
@@ -1053,15 +1166,14 @@ class GbnPanel extends window.McPanel.Base {
     if (!body) return;
     if (!this._eventMedia.length) {
       const hint = this._activeEventId
-        ? "No folders on the GBN server yet — Refresh again after redeploy, or create a poster"
-        : "No event media folders yet — set an active event in Game Master";
-      body.innerHTML = `<tr><td colspan="4" class="muted">${hint}</td></tr>`;
+        ? "Nothing stored yet. Create a poster to start."
+        : "Nothing stored yet. Set an active event in Game Master first.";
+      body.innerHTML = `<tr><td colspan="4"><span class="hint">${hint}</span></td></tr>`;
       return;
     }
     body.innerHTML = "";
     for (const row of this._eventMedia) {
       const tr = document.createElement("tr");
-      if (row.is_active) tr.className = "is-active";
       const name =
         row.event_name ||
         (row.is_active && this._activeEventName ? this._activeEventName : "") ||
@@ -1069,24 +1181,23 @@ class GbnPanel extends window.McPanel.Base {
       const title = name || row.event_id;
       const idLine =
         name && name !== row.event_id
-          ? `<div class="muted"><code>${row.event_id}</code></div>`
+          ? `<div class="nav-note">${this._esc(row.event_id)}</div>`
           : "";
       tr.innerHTML = `
-        <td><strong>${title}</strong>${idLine}${
-          row.is_active ? `<div class="badge">active</div>` : ""
-        }</td>
+        <td>${this._esc(title)}${row.is_active ? ` <span class="badge">Active</span>` : ""}${idLine}</td>
         <td>${row.clip_count}</td>
         <td>${this._formatBytes(row.bytes_total)}</td>
-        <td class="actions-cell"></td>
+        <td><div class="inline"></div></td>
       `;
-      const actions = tr.querySelector(".actions-cell");
+      const actions = tr.querySelector(".inline");
       const btnExport = document.createElement("button");
       btnExport.type = "button";
+      btnExport.className = "btn-ghost";
       btnExport.textContent = "Export clips";
       btnExport.onclick = () => this._exportEventClips(row.event_id);
       const btnDel = document.createElement("button");
       btnDel.type = "button";
-      btnDel.className = "danger";
+      btnDel.className = "btn-danger";
       btnDel.textContent = "Delete";
       btnDel.onclick = () => this._deleteEventMedia(row.event_id);
       actions.appendChild(btnExport);
@@ -1237,7 +1348,7 @@ class GbnPanel extends window.McPanel.Base {
       const prev = sel.value;
       sel.innerHTML = "";
       if (!cams.length) {
-        sel.innerHTML = `<option value="">No cameras found — Start camera first</option>`;
+        sel.innerHTML = `<option value="">No cameras found</option>`;
         return;
       }
       cams.forEach((d, i) => {
@@ -1247,15 +1358,6 @@ class GbnPanel extends window.McPanel.Base {
         sel.appendChild(opt);
       });
       if (prev) sel.value = prev;
-      if (!this._cameraPermitted) {
-        const hint = this._cameraHttpHint();
-        this._feedback(
-          hint
-            ? `Camera list loaded — Start camera to grant access. ${hint}`
-            : "Camera list loaded — Start camera if needed",
-          "ok"
-        );
-      }
     } catch (err) {
       this._feedback(`Camera list failed: ${this._errText(err)}`, "err");
     }
@@ -1278,7 +1380,6 @@ class GbnPanel extends window.McPanel.Base {
     };
     try {
       this._stream = await md.getUserMedia(constraints);
-      this._cameraPermitted = true;
       const live = this.shadowRoot.getElementById("live-video");
       const review = this.shadowRoot.getElementById("review-video");
       live.srcObject = this._stream;
@@ -1365,7 +1466,7 @@ class GbnPanel extends window.McPanel.Base {
       review.play?.().catch(() => {});
       this._setRecStatus(`Captured ${(this._blob.size / 1024).toFixed(0)} KB`);
       this._syncSubmitButton();
-      this._feedback("Clip ready — review, retake, or create poster", "ok");
+      this._feedback("Clip ready. Review it, then create the poster", "ok");
     };
 
     let left = 3;
@@ -1409,14 +1510,7 @@ class GbnPanel extends window.McPanel.Base {
   _retake() {
     this._clearCaptureTimers();
     this._captureBusy = false;
-    const review = this.shadowRoot.getElementById("review-video");
-    if (review.src && review.src.startsWith("blob:")) URL.revokeObjectURL(review.src);
-    review.removeAttribute("src");
-    review.classList.add("hidden");
-    this._blob = null;
-    this._chunks = [];
-    const upload = this.shadowRoot.getElementById("fld-upload");
-    if (upload) upload.value = "";
+    this._clearClip();
     this._syncSubmitButton();
     this._startCamera();
   }
@@ -1433,7 +1527,7 @@ class GbnPanel extends window.McPanel.Base {
     live.classList.add("hidden");
     this._setRecStatus(`Upload ready: ${file.name} (${(file.size / 1024).toFixed(0)} KB)`);
     this._syncSubmitButton();
-    this._feedback("Upload loaded — create/update poster to save", "ok");
+    this._feedback("Video ready. Create or update the poster to save it", "ok");
   }
 
   async _submit() {
@@ -1463,7 +1557,7 @@ class GbnPanel extends window.McPanel.Base {
       await this._loadActiveEvent();
       if (!this._activeEventId) {
         return this._feedback(
-          "No active event — set one in Game Master before creating a poster",
+          "No active event. Set one in Game Master before creating a poster",
           "warn"
         );
       }
@@ -1474,7 +1568,7 @@ class GbnPanel extends window.McPanel.Base {
     if (this._getRole() === "neither") {
       if (!chrome.template_id || !selectedTmpl) {
         return this._feedback(
-          "Select a poster template before Create (or manage templates to make one)",
+          "Select a poster template first",
           "warn"
         );
       }
@@ -1527,6 +1621,10 @@ class GbnPanel extends window.McPanel.Base {
       if (!resp.ok) {
         return this._feedback(`Upload failed (${resp.status}): ${JSON.stringify(body)}`, "err");
       }
+      if (!this._isSelected(playerId)) {
+        this._feedback(`Poster saved for ${name}`, "ok");
+        return void (await this._loadEventMedia());
+      }
       this._existingPoster = body;
       this._blob = null;
       this._syncSubmitButton();
@@ -1537,7 +1635,7 @@ class GbnPanel extends window.McPanel.Base {
         review.classList.remove("hidden");
         live.classList.add("hidden");
         this._setRecStatus(
-          "Existing clip loaded — edit text and Update, or retake/upload to replace"
+          "Saved clip. Record or upload a new one to replace it."
         );
       }
       const link = root.getElementById("poster-link");
@@ -1547,8 +1645,8 @@ class GbnPanel extends window.McPanel.Base {
       root.getElementById("success-box").hidden = false;
       this._feedback(
         keepVideo
-          ? `Poster text updated for player ${playerId} (clip kept)`
-          : `Poster saved for player ${playerId}`,
+          ? `Poster text updated for ${name}`
+          : `Poster saved for ${name}`,
         "ok"
       );
       await this._loadEventMedia();
@@ -1572,7 +1670,7 @@ class GbnPanel extends window.McPanel.Base {
         });
       }
       this._serverUrl = url;
-      this.shadowRoot.getElementById("server-url-dialog").style.display = "none";
+      this.shadowRoot.getElementById("server-url-dialog").hidden = true;
       this._feedback(`GBN server saved in Core Configurator: ${url}`, "ok");
     } catch (err) {
       this._feedback(`Save failed: ${this._errText(err)}`, "err");
@@ -1581,339 +1679,174 @@ class GbnPanel extends window.McPanel.Base {
 
   _render() {
     this.shadowRoot.innerHTML = `
-      <style>
-        :host {
-          display: block; height: 100%; overflow: auto;
-          background: var(--primary-background-color);
-          color: var(--primary-text-color);
-        }
-        .wrap { max-width: 1200px; margin: 0 auto; padding: 1rem 1.25rem 2rem; }
-        .page-header {
-          display: flex; justify-content: space-between; align-items: center;
-          padding-bottom: 0.75rem; margin-bottom: 1rem;
-        }
-        .page-header h1 { margin: 0; font-size: 1.25rem; }
-        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
-        @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
-        .card {
-          background: var(--card-background-color, #111);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 4px; padding: 1rem;
-        }
-        .card h2 {
-          margin: 0 0 0.75rem; font-size: 0.95rem;
-          letter-spacing: 0.12em; text-transform: uppercase;
-          color: var(--ac-cyan, #00e5ff);
-        }
-        label {
-          display: block; font-size: 0.7rem; letter-spacing: 0.1em;
-          margin: 0.55rem 0 0.2rem; opacity: 0.75;
-        }
-        input, select, textarea, button {
-          font: inherit; width: 100%; box-sizing: border-box;
-          background: rgba(0,0,0,0.35); color: inherit;
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 3px; padding: 0.45rem 0.55rem;
-        }
-        textarea { min-height: 5.5rem; resize: vertical; }
-        .row { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.5rem; }
-        .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.75rem; }
-        .actions button { width: auto; cursor: pointer; }
-        button.primary { border-color: var(--ac-cyan, #00e5ff); color: var(--ac-cyan, #00e5ff); }
-        button.danger { border-color: #ff4d5a; color: #ff4d5a; }
-        .preview {
-          position: relative; background: #000; aspect-ratio: 16/9;
-          border: 1px solid var(--divider-color, #1f3a44); overflow: hidden;
-          margin-top: 0.75rem;
-        }
-        .preview video { width: 100%; height: 100%; object-fit: cover; display: block; }
-        .preview video.hidden { display: none; }
-        .rec-status {
-          margin-top: 0.4rem; font-size: 0.8rem; min-height: 1.2em;
-          color: var(--ac-cyan, #00e5ff);
-        }
-        .feedback { margin-top: 0.75rem; font-size: 0.85rem; min-height: 1.2em; }
-        .feedback.ok { color: #6dffb0; }
-        .feedback.warn { color: #ffd166; }
-        .feedback.err { color: #ff6b7a; }
-        #success-box {
-          margin-top: 0.75rem; padding: 0.75rem;
-          border: 1px solid var(--ac-cyan, #00e5ff);
-        }
-        #success-box a { color: var(--ac-cyan, #00e5ff); word-break: break-all; }
-        .dialog {
-          display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.55);
-          align-items: center; justify-content: center; z-index: 20;
-        }
-        .dialog-inner {
-          background: var(--card-background-color, #111); padding: 1rem;
-          width: min(420px, 90vw); border: 1px solid var(--divider-color);
-        }
-        .dialog-inner.wide {
-          width: min(720px, 94vw); max-height: 90vh; overflow: auto;
-        }
-        .hint { font-size: 0.7rem; opacity: 0.65; margin-top: 0.35rem; }
-        .event-chip {
-          font-size: 0.8rem; margin: 0 0 0.75rem; padding: 0.4rem 0.6rem;
-          border: 1px solid var(--divider-color, #1f3a44); border-radius: 3px;
-        }
-        .event-chip.ok { border-color: #6dffb0; color: #6dffb0; }
-        .event-chip.warn { border-color: #ffd166; color: #ffd166; }
-        .tmpl-row {
-          display: grid; grid-template-columns: 1fr auto; gap: 0.5rem;
-          align-items: end; margin-bottom: 0.35rem;
-        }
-        .tmpl-row button { width: auto; white-space: nowrap; }
-        #look-summary { font-size: 0.75rem; opacity: 0.75; margin: 0 0 0.35rem; }
-        .tmpl-dialog-grid {
-          display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;
-          margin-top: 0.5rem;
-        }
-        @media (max-width: 640px) {
-          .tmpl-dialog-grid { grid-template-columns: 1fr; }
-        }
-        #tmpl-preview {
-          --tmpl-accent: #5ec8ff;
-          background: #0a0e12;
-          border: 2px solid var(--tmpl-accent);
-          border-radius: 3px;
-          min-height: 280px;
-          padding: 0.75rem;
-        }
-        .tmpl-preview-inner { text-align: center; }
-        .tmpl-preview-headline {
-          font-size: 1.35rem; font-weight: 700; letter-spacing: 0.12em;
-          color: var(--tmpl-accent); text-transform: uppercase;
-        }
-        .tmpl-preview-sub {
-          font-size: 0.75rem; letter-spacing: 0.16em; opacity: 0.85;
-          margin-top: 0.2rem; text-transform: uppercase;
-        }
-        .tmpl-preview-photo {
-          margin: 0.75rem auto; width: 70%; aspect-ratio: 3/4;
-          background: linear-gradient(160deg, #1a2430, #0d1218);
-          border: 1px solid color-mix(in srgb, var(--tmpl-accent) 45%, transparent);
-        }
-        .tmpl-preview-amount { margin-top: 0.55rem; }
-        .tmpl-preview-amount-label {
-          display: block; font-size: 0.65rem; letter-spacing: 0.14em;
-          color: var(--tmpl-accent); text-transform: uppercase;
-        }
-        .tmpl-preview-amount-val {
-          font-size: 1.05rem; font-weight: 600; color: #ffe15e;
-        }
-        .tmpl-preview-list-label {
-          margin-top: 0.55rem; font-size: 0.65rem; letter-spacing: 0.12em;
-          color: var(--tmpl-accent); text-transform: uppercase;
-        }
-        .tmpl-preview-list-empty {
-          font-size: 0.8rem; opacity: 0.7; margin-top: 0.25rem;
-        }
-        #tmpl-builtin-note { color: #ffd166; margin-top: 0.5rem; }
-        button:disabled { opacity: 0.45; cursor: not-allowed; }
-        .media-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
-        .media-table th, .media-table td {
-          text-align: left; padding: 0.4rem 0.35rem;
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
-          vertical-align: top;
-        }
-        .media-table tr.is-active { background: rgba(0, 229, 255, 0.06); }
-        .media-table .actions-cell { display: flex; flex-wrap: wrap; gap: 0.35rem; }
-        .media-table .actions-cell button { width: auto; }
-        .media-table .muted { opacity: 0.65; font-size: 0.75rem; }
-        .media-table .badge {
-          display: inline-block; margin-top: 0.2rem; font-size: 0.65rem;
-          letter-spacing: 0.08em; text-transform: uppercase; color: var(--ac-cyan, #00e5ff);
-        }
-        .cam-row {
-          display: grid;
-          grid-template-columns: 2fr 1fr auto auto;
-          gap: 0.5rem;
-          align-items: end;
-        }
-        @media (max-width: 700px) {
-          .cam-row { grid-template-columns: 1fr 1fr; }
-        }
-        .combo { position: relative; }
-        .combo-list {
-          position: absolute; left: 0; right: 0; top: 100%; z-index: 5;
-          max-height: 220px; overflow: auto;
-          background: var(--card-background-color, #111);
-          border: 1px solid var(--divider-color, #1f3a44);
-        }
-        .combo-item {
-          display: block; width: 100%; text-align: left; cursor: pointer;
-          border: 0; border-bottom: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 0; background: transparent;
-        }
-        .combo-item:hover { background: rgba(0, 229, 255, 0.08); }
-        .combo-empty { padding: 0.5rem; opacity: 0.6; font-size: 0.8rem; }
-        .upload-row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
-        .upload-row input[type=file] { flex: 1; min-width: 180px; }
-      </style>
       <div class="wrap">
         <header class="page-header">
           <h1>Galactic Bounty Network</h1>
-          <div class="actions">
-            <button type="button" id="btn-reload">Reload roster</button>
-            <button type="button" id="btn-server">Server URL</button>
+          <div class="header-actions">
+            <span id="feedback" class="feedback"></span>
+            <button type="button" class="btn btn-secondary" id="btn-reload">Refresh</button>
           </div>
         </header>
-        <div id="active-event-chip" class="event-chip warn">Loading active event…</div>
+        <div class="layout">
+          <nav class="card side" id="side" aria-label="Players">
+            <div class="side-title"><span>Active event</span></div>
+            <p class="hint"><span id="active-event-chip" class="event-note">Loading…</span></p>
+            <div id="nav-pages"></div>
+            <button type="button" class="nav" id="btn-manage-templates">Poster templates</button>
+            <button type="button" class="nav" id="btn-server">Server address</button>
+            <div class="side-title"><span>Players</span><span id="player-count"></span></div>
+            <input id="player-search" type="search" autocomplete="off" placeholder="Search players" aria-label="Search players" />
+            <div id="player-list"><p class="hint">Loading…</p></div>
+          </nav>
 
-        <div class="grid">
-          <section class="card">
-            <h2>Subject</h2>
-            <label for="player-combo-input">Registration roster</label>
-            <div class="combo">
-              <input id="player-combo-input" autocomplete="off" placeholder="Type a name or open the list…" />
-              <div id="player-combo-list" class="combo-list" hidden></div>
+          <main class="main">
+            <div class="page" id="page-welcome">
+              <div class="title"><h2>Make a poster</h2></div>
+              <section class="card">
+                <div class="card-header">How it works</div>
+                <ol style="margin:10px 0 0;padding-left:20px;line-height:1.8;font-size:14px">
+                  <li>Select a player on the left.</li>
+                  <li>Record a short clip, or upload a video.</li>
+                  <li>Generate or write the poster text.</li>
+                  <li>Create the poster.</li>
+                </ol>
+              </section>
             </div>
-            <label for="fld-name">Name</label>
-            <input id="fld-name" autocomplete="off" />
-            <div id="aff-fields"></div>
-          </section>
 
-          <section class="card">
-            <h2>Poster copy</h2>
-            <p id="look-summary">Using: —</p>
-            <label for="fld-template">Poster template</label>
-            <div class="tmpl-row">
-              <select id="fld-template">
-                <option value="">— Select template —</option>
-              </select>
-              <button type="button" id="btn-manage-templates">Manage templates</button>
-            </div>
-            <p class="hint" id="template-hint">Hunter/Bounty auto-select; other roles pick a template.</p>
-            <label id="lbl-amount-field" for="fld-bounty">REWARD (₩)</label>
-            <input id="fld-bounty" type="number" min="0" step="10000" value="1000000" />
-            <label id="lbl-list-field" for="fld-crimes">WANTED FOR (one per line)</label>
-            <textarea id="fld-crimes"></textarea>
-            <div class="row">
-              <div>
-                <label for="fld-height">Height</label>
-                <input id="fld-height" />
+            <div class="page" id="page-player" hidden>
+              <div class="title">
+                <h2 id="player-title"></h2>
+                <span class="nav-note" id="player-role"></span>
               </div>
-              <div>
-                <label for="fld-weight">Weight</label>
-                <input id="fld-weight" />
-              </div>
-              <div>
-                <label for="fld-age">Age</label>
-                <input id="fld-age" />
-              </div>
-            </div>
-            <label for="fld-flavor">Flavor text</label>
-            <textarea id="fld-flavor"></textarea>
-            <div class="actions">
-              <button type="button" class="primary" id="btn-generate">Generate</button>
-            </div>
-            <p class="hint">Templates now; later this can poll the on-site AI model.</p>
-          </section>
+              <section class="card" id="success-box" hidden>
+                <div class="card-header">Poster is live</div>
+                <div class="card-body"><a id="poster-link" href="#" target="_blank" rel="noopener"></a></div>
+              </section>
+              <div class="cols">
+                <section class="card">
+                  <div class="card-header">1. Clip</div>
+                  <div class="card-body">
+                    <div class="preview">
+                      <video id="live-video" autoplay muted playsinline></video>
+                      <video id="review-video" class="hidden" controls playsinline></video>
+                    </div>
+                    <p id="rec-status" role="status"></p>
+                    <div class="actions">
+                      <button type="button" class="btn-ghost" id="btn-cam-start">Start camera</button>
+                      <button type="button" class="btn-primary" id="btn-record">Record</button>
+                      <button type="button" class="btn-ghost" id="btn-retake">Retake</button>
+                    </div>
+                    <div class="form">
+                      <div>
+                        <label for="camera-select">Camera</label>
+                        <div class="inline">
+                          <select id="camera-select"></select>
+                          <button type="button" class="btn-ghost" id="btn-cam-refresh" title="Look for cameras again">Rescan</button>
+                        </div>
+                      </div>
+                      <div>
+                        <label for="fld-seconds">Length (3–5 seconds)</label>
+                        <input id="fld-seconds" type="number" min="3" max="5" value="4" />
+                      </div>
+                    </div>
+                    <label for="fld-upload">Or upload a video</label>
+                    <input type="file" id="fld-upload" accept="video/*" />
+                  </div>
+                </section>
 
-          <section class="card" style="grid-column: 1 / -1">
-            <h2>Capture (3–5s)</h2>
-            <div class="cam-row">
-              <div>
-                <label for="camera-select">Camera</label>
-                <select id="camera-select"></select>
+                <section class="card">
+                  <div class="card-top">
+                    <div class="card-header">2. Poster text</div>
+                    <button type="button" class="btn-ghost" id="btn-generate">Generate text</button>
+                  </div>
+                  <div class="card-body">
+                    <label for="fld-template">Poster template</label>
+                    <select id="fld-template"><option value="">Select a template</option></select>
+                    <p class="hint" id="template-hint" style="margin:4px 0 0"></p>
+                    <label id="lbl-amount-field" for="fld-bounty">REWARD (₩)</label>
+                    <input id="fld-bounty" type="number" min="0" step="10000" value="1000000" />
+                    <label id="lbl-list-field" for="fld-crimes">WANTED FOR (one per line)</label>
+                    <textarea id="fld-crimes"></textarea>
+                    <div class="three">
+                      <div><label for="fld-height">Height</label><input id="fld-height" /></div>
+                      <div><label for="fld-weight">Weight</label><input id="fld-weight" /></div>
+                      <div><label for="fld-age">Age</label><input id="fld-age" /></div>
+                    </div>
+                    <label for="fld-flavor">Flavor text</label>
+                    <textarea id="fld-flavor"></textarea>
+                  </div>
+                </section>
               </div>
-              <div>
-                <label for="fld-seconds">Seconds</label>
-                <input id="fld-seconds" type="number" min="3" max="5" value="4" />
-              </div>
-              <button type="button" id="btn-cam-refresh">Refresh cams</button>
-              <button type="button" id="btn-cam-start">Start camera</button>
+              <section class="card">
+                <div class="card-header">3. Name and affiliations</div>
+                <div class="card-body">
+                  <label for="fld-name">Name on the poster</label>
+                  <input id="fld-name" autocomplete="off" />
+                  <div id="aff-fields"></div>
+                  <div class="row">
+                    <button type="button" class="btn-primary" id="btn-submit">Create poster</button>
+                    <span class="hint" id="submit-hint"></span>
+                  </div>
+                </div>
+              </section>
             </div>
-            <div class="preview">
-              <video id="live-video" autoplay muted playsinline></video>
-              <video id="review-video" class="hidden" controls playsinline></video>
-            </div>
-            <div class="rec-status" id="rec-status"></div>
-            <div class="actions">
-              <button type="button" class="danger" id="btn-record">Record</button>
-              <button type="button" id="btn-retake">Retake</button>
-              <label class="upload-row" style="width:auto;margin:0">
-                <input type="file" id="fld-upload" accept="video/*" />
-              </label>
-              <button type="button" class="primary" id="btn-submit">Create poster</button>
-            </div>
-            <p class="hint">Upload a video instead of recording. With an existing poster, edit text and Update without re-recording. Retake clears the local clip and returns to camera (server clip stays until you Update with a new one).</p>
-            <div id="success-box" hidden>
-              <strong>Poster live</strong>
-              <div><a id="poster-link" href="#" target="_blank" rel="noopener"></a></div>
-            </div>
-          </section>
 
-          <section class="card" style="grid-column: 1 / -1">
-            <h2>Event media</h2>
-            <div class="actions" style="margin-top:0">
-              <button type="button" id="btn-media-refresh">Refresh</button>
+            <div class="page" id="page-media" hidden>
+              <div class="title">
+                <h2>Event media</h2>
+                <div class="title-actions">
+                  <button type="button" class="btn-ghost" id="btn-media-refresh">Refresh media</button>
+                </div>
+              </div>
+              <section class="card scroll">
+                <table>
+                  <thead><tr><th>Event</th><th>Clips</th><th>Size</th><th></th></tr></thead>
+                  <tbody id="event-media-body"></tbody>
+                </table>
+              </section>
+              <p class="hint" style="margin:0">Export downloads a zip of the event's videos. Delete removes its clips and posters.</p>
             </div>
-            <p class="hint">Clips are stored per event as {player_id}.ext. Export downloads a zip of videos only.</p>
-            <table class="media-table">
-              <thead>
-                <tr>
-                  <th>Event</th>
-                  <th>Clips</th>
-                  <th>Size</th>
-                  <th>Actions</th>
-                </tr>
-              </thead>
-              <tbody id="event-media-body">
-                <tr><td colspan="4" class="muted">Loading…</td></tr>
-              </tbody>
-            </table>
-          </section>
+          </main>
         </div>
-
-        <div class="feedback" id="feedback"></div>
       </div>
 
-      <div class="dialog" id="server-url-dialog">
-        <div class="dialog-inner">
-          <h2 style="margin-top:0">Bounty server URL</h2>
+      <div class="backdrop" id="server-url-dialog" hidden>
+        <div class="dialog" role="dialog" aria-modal="true" aria-label="Server address">
+          <div class="card-header">Server address</div>
+          <label for="server-url-input">Galactic Bounty Network URL</label>
           <input id="server-url-input" />
+          <p class="hint">Saved in Core Configurator.</p>
           <div class="actions">
-            <button type="button" class="primary" id="btn-server-save">Save</button>
-            <button type="button" id="btn-server-cancel">Cancel</button>
+            <button type="button" class="btn-primary" id="btn-server-save">Save</button>
+            <button type="button" class="btn-ghost" id="btn-server-cancel">Cancel</button>
           </div>
         </div>
       </div>
 
-      <div class="dialog" id="template-dialog">
-        <div class="dialog-inner wide">
-          <h2 style="margin-top:0">Manage poster templates</h2>
+      <div class="backdrop" id="template-dialog" hidden>
+        <div class="dialog wide" role="dialog" aria-modal="true" aria-label="Poster templates">
+          <div class="card-header">Poster templates</div>
           <label for="tmpl-edit-select">Template</label>
-          <select id="tmpl-edit-select">
-            <option value="">— New template —</option>
-          </select>
+          <select id="tmpl-edit-select"><option value="">New template</option></select>
           <p class="hint" id="tmpl-builtin-note" hidden></p>
-          <div class="tmpl-dialog-grid">
+          <div class="cols">
             <div>
               <label for="tmpl-name">Name</label>
               <input id="tmpl-name" placeholder="Custom poster" />
-              <label for="tmpl-headline">Headline title</label>
-              <input id="tmpl-headline" placeholder="WANTED / GUN FOR HIRE / …" />
+              <label for="tmpl-headline">Headline</label>
+              <input id="tmpl-headline" placeholder="e.g. WANTED" />
               <label for="tmpl-subtitle">Subtitle (optional)</label>
-              <input id="tmpl-subtitle" placeholder="DEAD OR ALIVE" />
-              <div class="row" style="grid-template-columns:1fr 1fr">
-                <div>
-                  <label for="tmpl-amount-label">Amount label</label>
-                  <input id="tmpl-amount-label" placeholder="REWARD / RATE" />
-                </div>
-                <div>
-                  <label for="tmpl-list-label">List label</label>
-                  <input id="tmpl-list-label" placeholder="WANTED FOR / REASONS TO HIRE" />
-                </div>
-              </div>
-              <label for="tmpl-list-empty">Empty-list placeholder</label>
-              <input id="tmpl-list-empty" placeholder="Charges pending" />
-              <label for="tmpl-accent">Accent color (titles &amp; borders)</label>
+              <input id="tmpl-subtitle" placeholder="e.g. DEAD OR ALIVE" />
+              <label for="tmpl-amount-label">Amount label</label>
+              <input id="tmpl-amount-label" placeholder="e.g. REWARD" />
+              <label for="tmpl-list-label">List label</label>
+              <input id="tmpl-list-label" placeholder="e.g. WANTED FOR" />
+              <label for="tmpl-list-empty">Text when the list is empty</label>
+              <input id="tmpl-list-empty" placeholder="e.g. Charges pending" />
+              <label for="tmpl-accent">Accent color</label>
               <select id="tmpl-accent">
                 ${ACCENT_OPTIONS.map(
-                  ([slug, label]) =>
-                    `<option value="${slug}"${slug === "blue" ? " selected" : ""}>${label}</option>`
+                  ([slug, label]) => `<option value="${slug}">${label}</option>`
                 ).join("")}
               </select>
             </div>
@@ -1923,10 +1856,10 @@ class GbnPanel extends window.McPanel.Base {
             </div>
           </div>
           <div class="actions">
-            <button type="button" class="primary" id="btn-tmpl-save">Create template</button>
-            <button type="button" id="btn-tmpl-duplicate" hidden>Duplicate</button>
-            <button type="button" class="danger" id="btn-tmpl-delete" hidden>Delete</button>
-            <button type="button" id="btn-tmpl-close">Close</button>
+            <button type="button" class="btn-primary" id="btn-tmpl-save">Create template</button>
+            <button type="button" class="btn-ghost" id="btn-tmpl-duplicate" hidden>Duplicate</button>
+            <button type="button" class="btn-danger" id="btn-tmpl-delete" hidden>Delete</button>
+            <button type="button" class="btn-ghost" id="btn-tmpl-close">Close</button>
           </div>
         </div>
       </div>
@@ -1980,36 +1913,21 @@ class GbnPanel extends window.McPanel.Base {
     this._paintActiveEvent();
     this._paintEventMedia();
 
-    const combo = root.getElementById("player-combo-input");
-    combo.onfocus = () => {
-      this._renderComboList(combo.value);
-      this._setComboOpen(true);
-    };
-    combo.oninput = () => {
-      this._renderComboList(combo.value);
-      this._setComboOpen(true);
-    };
-    combo.onkeydown = (ev) => {
-      if (ev.key === "Escape") this._setComboOpen(false);
-      if (ev.key === "ArrowDown") {
-        this._renderComboList(combo.value);
-        this._setComboOpen(true);
-      }
-    };
-    root.addEventListener("click", (ev) => {
-      const path = ev.composedPath();
-      if (!path.includes(combo) && !path.includes(root.getElementById("player-combo-list"))) {
-        this._setComboOpen(false);
-      }
+    root.getElementById("side").addEventListener("click", (ev) => {
+      const key = ev.target.closest("[data-nav]")?.dataset.nav;
+      if (!key) return;
+      if (key.startsWith("player:")) this._selectPlayerById(key.slice(7));
+      else this._showPage(key);
     });
+    root.getElementById("player-search").oninput = () => this._renderPlayerList();
 
     root.getElementById("btn-server").onclick = () => {
       root.getElementById("server-url-input").value = this._serverUrl || "";
-      root.getElementById("server-url-dialog").style.display = "flex";
+      root.getElementById("server-url-dialog").hidden = false;
     };
     root.getElementById("btn-server-save").onclick = () => this._saveServerUrl();
     root.getElementById("btn-server-cancel").onclick = () => {
-      root.getElementById("server-url-dialog").style.display = "none";
+      root.getElementById("server-url-dialog").hidden = true;
     };
     this._updateRoleUi();
   }

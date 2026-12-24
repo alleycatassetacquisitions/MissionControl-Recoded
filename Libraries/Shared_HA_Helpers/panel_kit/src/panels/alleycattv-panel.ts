@@ -1,6 +1,6 @@
 /// <reference path="../mc-panel/globals.d.ts" />
 // @ts-nocheck — legacyPaint port preserves imperative panel logic
-﻿/**
+/**
  * AlleycatTV Player Panel — live playback via HA services + proxy reads.
  * Placement/membership: Broadcast Group Controller.
  *
@@ -9,6 +9,8 @@
  *
  * Register in configuration.yaml — see docs/setup.md
  */
+
+import { navHtml, withLayout } from "../shared/layout";
 
 class AlleycatTVPanel extends window.McPanel.Base {
   constructor() {
@@ -20,6 +22,35 @@ class AlleycatTVPanel extends window.McPanel.Base {
     this._eventUnsubscribe = null;
     this._contentFiles = [];
     this._areas = [];
+  }
+
+  static get styles() {
+    return withLayout(
+      super.styles,
+      window.McPanel.css`
+        #pi-cards {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+          gap: 12px;
+        }
+        .screen {
+          padding: 14px;
+          border: 1px solid var(--mc-border-input);
+          border-radius: var(--mc-radius-card);
+        }
+        .screen .inline b {
+          flex: 1;
+          overflow-wrap: anywhere;
+        }
+        .screen dl {
+          margin-top: 12px;
+          font-size: 13px;
+        }
+        .new-group {
+          margin: 6px 8px 10px;
+        }
+      `
+    );
   }
 
   set panel(p) {
@@ -126,9 +157,9 @@ class AlleycatTVPanel extends window.McPanel.Base {
         area_id: areaId || "",
       });
       if (this._devices[piId]) this._devices[piId].area_id = areaId;
-      this._showFeedback("Location saved", "success");
+      this._showFeedback("Area saved", "success");
     } catch (err) {
-      this._showFeedback(`Location failed: ${err.message || err}`, "error");
+      this._showFeedback(`Area failed: ${err.message || err}`, "error");
     }
   }
 
@@ -207,7 +238,7 @@ class AlleycatTVPanel extends window.McPanel.Base {
         if (!id) return;
         this._serverBroadcastGroups[id] = { ...z, zone_id: id, broadcast_group_id: id };
       });
-      console.info("[AlleycatTV] Loaded", zones.length, "broadcast group(s)");
+      console.info("[AlleycatTV] Loaded", groups.length, "broadcast group(s)");
     } catch (err) {
       console.warn("[AlleycatTV] Could not fetch broadcast groups:", err);
     }
@@ -248,11 +279,11 @@ class AlleycatTVPanel extends window.McPanel.Base {
   _missingPiHint(broadcastGroupId) {
     const reports = Object.values(this._devices)
       .filter((d) => d?.pi_id)
-      .map((d) => `${d.pi_id} (MQTT group: ${d.zone || d.broadcast_zone || "none"})`);
+      .map((d) => `${d.pi_id} (group: ${d.zone || d.broadcast_zone || "none"})`);
     if (!reports.length) {
-      return "No Pis have reported in via MQTT yet. Play/Stop still publishes on the broadcast-group topic.";
+      return "No screens have reported in yet. Play and Stop still reach any screen in this group.";
     }
-    return `No Pi matched broadcast group id "${broadcastGroupId}". Reporting: ${reports.join("; ")}`;
+    return `No screens are in "${broadcastGroupId}". Assign them in the Broadcast Groups panel. Reporting now: ${reports.join("; ")}`;
   }
 
   async _createBroadcastGroup(broadcastGroupId, broadcastGroupName) {
@@ -283,8 +314,7 @@ class AlleycatTVPanel extends window.McPanel.Base {
       delete this._broadcastGroups[broadcastGroupId];
       if (this._selectedBroadcastGroup === broadcastGroupId) {
         this._selectedBroadcastGroup = null;
-        this.shadowRoot.getElementById("zone-detail").style.display = "none";
-        this.shadowRoot.getElementById("main-placeholder").style.display = "block";
+        this._showSelection();
       }
       this._renderBroadcastGroupList();
       this._showFeedback(`Broadcast group "${broadcastGroupId}" deleted`, "success");
@@ -299,9 +329,9 @@ class AlleycatTVPanel extends window.McPanel.Base {
     if (!this.hass) return;
     try {
       await this.hass.callService("alleycattv", service, data);
-      this._showFeedback(`✓ ${service.replace(/_/g, " ")}`, "success");
+      this._showFeedback(`Sent: ${service.replace(/_/g, " ")}`, "success");
     } catch (err) {
-      this._showFeedback(`✗ ${err.message}`, "error");
+      this._showFeedback(`Failed: ${err.message}`, "error");
     }
   }
 
@@ -315,7 +345,7 @@ class AlleycatTVPanel extends window.McPanel.Base {
 
   _interruptBroadcastGroup(broadcast_group_id) {
     const url = this._buildInterruptUrl(this._getSelectedFileUrl(), "file-picker");
-    if (!url) return this._showFeedback("Select an announcement file first", "warn");
+    if (!url) return this._showFeedback("Select an announcement first", "warn");
     this._callService("interrupt_broadcast_group", { broadcast_group_id, file_url: url });
   }
 
@@ -332,7 +362,7 @@ class AlleycatTVPanel extends window.McPanel.Base {
 
   _interruptPi(pi_id) {
     const url = this._buildInterruptUrl(this._getSelectedFileUrl(), "file-picker");
-    if (!url) return this._showFeedback("Select an announcement file first", "warn");
+    if (!url) return this._showFeedback("Select an announcement first", "warn");
     this._callService("interrupt_pi", { pi_id, file_url: url });
   }
 
@@ -421,9 +451,9 @@ class AlleycatTVPanel extends window.McPanel.Base {
 
   _populateFilePicker() {
     const announcements = this._announcementItems();
-    const options = `<option value="">-- select announcement --</option>` +
+    const options = `<option value="">Select an announcement</option>` +
       announcements.map(f =>
-        `<option value="${this._announcementOptionValue(f)}" data-media-type="${f.media_type || ""}">${this._escHtml(this._announcementOptionLabel(f))}</option>`
+        `<option value="${this._esc(this._announcementOptionValue(f))}">${this._esc(this._announcementOptionLabel(f))}</option>`
       ).join("");
     ["file-picker", "file-picker-global"].forEach(id => {
       const sel = this.shadowRoot.getElementById(id);
@@ -433,45 +463,30 @@ class AlleycatTVPanel extends window.McPanel.Base {
     this._syncInterruptUi("file-picker-global");
   }
 
-  _escHtml(v) {
-    return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
-  }
-
+  /** Live streams get Start / Stop; files get a duration and Play. */
   _syncInterruptUi(pickerId) {
     const root = this.shadowRoot;
     const sel = root.getElementById(pickerId);
     if (!sel) return;
     const isRtsp = this._isRtspSelection(sel.value);
-    const isGlobal = pickerId === "file-picker-global";
-
-    const durationEl = root.getElementById(`${pickerId}-duration`);
-    const durationWrap = root.getElementById(`${pickerId}-duration-wrap`);
-    if (durationEl) durationEl.style.display = isRtsp ? "none" : "";
-    if (durationWrap) durationWrap.style.display = isRtsp ? "none" : "";
-
-    if (isGlobal) {
-      const volWrap = root.getElementById("bcast-rtsp-volume-wrap");
-      const startBtn = root.getElementById("bcast-start");
-      const stopBtn = root.getElementById("bcast-stop");
-      const interruptBtn = root.getElementById("bcast-interrupt");
-      if (volWrap) volWrap.style.display = isRtsp ? "flex" : "none";
-      if (startBtn) startBtn.style.display = isRtsp ? "" : "none";
-      if (stopBtn) stopBtn.style.display = isRtsp ? "" : "none";
-      if (interruptBtn) interruptBtn.style.display = isRtsp ? "none" : "";
-    } else {
-      const startBtn = root.getElementById("btn-rtsp-start");
-      const stopBtn = root.getElementById("btn-rtsp-stop");
-      const interruptBtn = root.getElementById("btn-interrupt");
-      const hint = root.getElementById("interrupt-hint");
-      if (startBtn) startBtn.style.display = isRtsp ? "" : "none";
-      if (stopBtn) stopBtn.style.display = isRtsp ? "" : "none";
-      if (interruptBtn) interruptBtn.style.display = isRtsp ? "none" : "";
-      if (hint) {
-        hint.textContent = isRtsp
-          ? "Live RTSP plays until you press Stop broadcasting (resumes the playlist)."
-          : "Photos and scoreboards use the duration above (default 30s). Videos play in full. \"Until stopped\" stays on screen until you press Play or Stop.";
-      }
+    const show = (id, on) => {
+      const el = root.getElementById(id);
+      if (el) el.hidden = !on;
+    };
+    show(`${pickerId}-duration-wrap`, !isRtsp);
+    if (pickerId === "file-picker-global") {
+      show("bcast-rtsp-volume-wrap", isRtsp);
+      show("bcast-start", isRtsp);
+      show("bcast-stop", isRtsp);
+      show("bcast-interrupt", !isRtsp);
+      return;
     }
+    show("btn-rtsp-start", isRtsp);
+    show("btn-rtsp-stop", isRtsp);
+    show("btn-interrupt", !isRtsp);
+    root.getElementById("interrupt-hint").textContent = isRtsp
+      ? "The live stream plays until you press Stop broadcasting. The playlist then resumes."
+      : "Photos and scoreboards show for the time above. Videos play in full. “Until stopped” stays on screen until you press Play or Stop.";
   }
 
   async _broadcastStartRtsp() {
@@ -494,20 +509,13 @@ class AlleycatTVPanel extends window.McPanel.Base {
     for (const zid of zones) {
       await this.hass?.callService("alleycattv", "play_broadcast_group", { broadcast_group_id: zid });
     }
-    this._showFeedback("Broadcasting stopped — playlists resumed", "success");
+    this._showFeedback("Broadcasting stopped, playlists resumed", "success");
   }
 
   // ── Feedback ──────────────────────────────────────────────────────────────
 
   _showFeedback(msg, type = "info") {
-    const el = this.shadowRoot.getElementById("feedback");
-    if (!el) return;
-    const colors = { success: "#1d9e75", error: "#e24b4a", warn: "#ef9f27", info: "#378add" };
-    el.textContent = msg;
-    el.style.color = colors[type] || colors.info;
-    el.style.opacity = "1";
-    clearTimeout(this._feedbackTimer);
-    this._feedbackTimer = setTimeout(() => { el.style.opacity = "0"; }, 3500);
+    this._feedback(msg, { error: "err", warn: "warn" }[type] || "ok");
   }
 
   // ── Render ────────────────────────────────────────────────────────────────
@@ -515,459 +523,255 @@ class AlleycatTVPanel extends window.McPanel.Base {
   _renderBroadcastGroupList() {
     const container = this.shadowRoot.getElementById("zone-list");
     if (!container) return;
-    const zoneIds = Object.keys(this._broadcastGroups);
-    if (zoneIds.length === 0) {
-      container.innerHTML = `<p class="empty-hint">Waiting for devices…<br><span>Pis publish to <code>alleycattv/pi/{id}/status</code></span></p>`;
-      return;
-    }
-    container.innerHTML = zoneIds.map(zid => {
-      const z = this._broadcastGroups[zid];
-      const total = z.pis.length;
-      const onlineCount = z.pis.filter(p => p.online !== false).length;
-      const allPlaying = total > 0 && z.pis.every(p => p.state === "playing");
-      const isEmpty = total === 0;
-      const dotClass = allPlaying ? "playing" : onlineCount > 0 ? "online" : "offline";
-      const subLabel = isEmpty ? "no devices" : `${onlineCount}/${total} online`;
-      return `
-        <div class="zone-chip ${this._selectedBroadcastGroup === zid ? "active" : ""} ${isEmpty ? "zone-empty" : ""}" data-zone="${zid}">
-          <span class="zone-dot ${isEmpty ? "empty" : dotClass}"></span>
-          <div class="zone-info">
-            <span class="zone-name">${z.name || zid}</span>
-            <span class="zone-sub">${subLabel}</span>
-          </div>
-        </div>`;
-    }).join("");
-    container.querySelectorAll(".zone-chip").forEach(chip => {
-      chip.addEventListener("click", () => {
-        this._selectedBroadcastGroup = chip.dataset.zone;
-        this._renderBroadcastGroupList();
-        this._renderBroadcastGroupDetail(chip.dataset.zone);
-        this.shadowRoot.getElementById("main-placeholder").style.display = "none";
-        this.shadowRoot.getElementById("zone-detail").style.display = "block";
+    const ids = Object.keys(this._broadcastGroups);
+    const rows = ids.map((id) => {
+      const g = this._broadcastGroups[id];
+      const total = g.pis.length;
+      const online = g.pis.filter((p) => p.online !== false).length;
+      return navHtml(id, g.name || id, this._selectedBroadcastGroup === id, {
+        presence: !total ? "unknown" : online ? "online" : "offline",
+        note: total ? `${online} of ${total} online` : "No screens",
       });
     });
+    this.shadowRoot.getElementById("all-nav").innerHTML = navHtml(
+      "", "All groups", !this._selectedBroadcastGroup
+    );
+    container.innerHTML = rows.length
+      ? rows.join("")
+      : `<p class="hint">None yet. Create one below.</p>`;
+  }
+
+  _selectGroup(id) {
+    this._selectedBroadcastGroup = id || null;
+    this._renderBroadcastGroupList();
+    this._showSelection();
+  }
+
+  /** Show the selected group's page, or the all-groups page. */
+  _showSelection() {
+    const root = this.shadowRoot;
+    const id = this._selectedBroadcastGroup;
+    root.getElementById("main-placeholder").hidden = !!id;
+    root.getElementById("zone-detail").hidden = !id;
+    if (id) this._renderBroadcastGroupDetail(id);
   }
 
   _renderBroadcastGroupDetail(broadcast_group_id) {
-    const detail = this.shadowRoot.getElementById("zone-detail");
-    if (!detail) return;
+    const root = this.shadowRoot;
     const zone = this._broadcastGroups[broadcast_group_id];
     if (!zone) return;
+    const pis = zone.pis || [];
+    const online = pis.filter((p) => p.online !== false);
 
-    const serverZone = (this._serverBroadcastGroups || {})[broadcast_group_id];
-    detail.querySelector("#zone-title").textContent = serverZone?.name || broadcast_group_id;
+    root.getElementById("zone-title").textContent =
+      this._serverBroadcastGroups?.[broadcast_group_id]?.name || broadcast_group_id;
 
-    const playingPis = (zone.pis || []).filter(p => p.online !== false && p.state === "playing");
-    const summaryPi = playingPis[0] || (zone.pis || []).find(p => p.online !== false);
-    const nowEl = detail.querySelector("#now-playing-summary");
-    const noPis = !(zone.pis || []).length;
-    const hint = noPis ? this._missingPiHint(broadcast_group_id) : "";
-    if (nowEl) {
-      if (noPis) {
-        nowEl.innerHTML = `<p class="playback-idle">${hint}</p>`;
-      } else if (summaryPi && summaryPi.current_file) {
-        nowEl.innerHTML = `
-          <div class="playback-row"><span class="playback-label">Now Playing</span><span class="playback-value">${summaryPi.current_file}</span></div>
-          <div class="playback-row"><span class="playback-label">Up Next</span><span class="playback-value">${summaryPi.next_file || "—"}</span></div>`;
-      } else {
-        nowEl.innerHTML = `<p class="playback-idle">${summaryPi ? "Nothing playing" : "No devices online in this broadcast group"}</p>`;
-      }
-    }
+    const summary = online.find((p) => p.state === "playing") || online[0];
+    root.getElementById("now-playing-summary").innerHTML = summary?.current_file
+      ? `<dl>
+          <dt>Now playing</dt><dd>${this._esc(summary.current_file)}</dd>
+          <dt>Up next</dt><dd>${this._esc(summary.next_file || "—")}</dd>
+        </dl>`
+      : `<span class="hint">${
+          !pis.length
+            ? this._esc(this._missingPiHint(broadcast_group_id))
+            : summary
+              ? "Nothing playing"
+              : "No screens online in this group"
+        }</span>`;
 
-    const pis = this.shadowRoot.getElementById("pi-cards");
-    if (!pis) return;
-    if (noPis) {
-      pis.classList.add("is-empty");
-      pis.innerHTML = `<div class="empty-hint">${hint}</div>`;
-      return;
-    }
-    pis.classList.remove("is-empty");
-    pis.innerHTML = (zone.pis || []).map(d => {
-      const online  = d.online !== false;
-      const stateLabel = d.state || "unknown";
-      const stateClass = stateLabel === "playing" ? "state-playing"
-                       : stateLabel === "interrupted" ? "state-interrupted"
-                       : "state-stopped";
+    root.getElementById("screens-card").hidden = !pis.length;
+    const cards = root.getElementById("pi-cards");
+    cards.innerHTML = pis.map((d) => {
+      const id = this._esc(d.pi_id);
+      const isOnline = d.online !== false;
+      const facts = [["IP address", d.ip], ["Now playing", d.current_file], ["Up next", d.next_file]]
+        .filter(([, v]) => v)
+        .map(([k, v]) => `<dt>${k}</dt><dd>${this._esc(v)}</dd>`)
+        .join("");
       return `
-        <div class="pi-card ${online ? "" : "pi-offline"}">
-          <div class="pi-header">
-            <span class="status-dot ${online ? "online" : "offline"}"></span>
-            <strong>${d.pi_id}</strong>
-            <span class="pi-state ${stateClass}">${stateLabel}</span>
+        <div class="screen">
+          <div class="inline">
+            <span class="dot ${isOnline ? "online" : "offline"}"></span>
+            <b>${id}</b>
+            <span class="nav-note">${isOnline ? this._esc(d.state || "unknown") : "offline"}</span>
           </div>
-          <div class="pi-meta">
-            ${d.ip ? `<span>IP: ${d.ip}</span>` : ""}
-            ${d.current_file ? `<span><strong>Now:</strong> ${d.current_file}</span>` : ""}
-            ${d.next_file ? `<span><strong>Next:</strong> ${d.next_file}</span>` : ""}
-            <label class="pi-area">Location
-              <select class="pi-area-select" data-pi="${d.pi_id}">
-                <option value="">— none —</option>
-                ${(this._areas || []).map((a) =>
-                  `<option value="${a.area_id}" ${d.area_id === a.area_id ? "selected" : ""}>${a.name}</option>`
-                ).join("")}
-              </select>
-            </label>
-          </div>
-          <div class="pi-actions">
-            <button class="btn btn-sm btn-warning pi-interrupt" data-pi="${d.pi_id}" title="Play an announcement on this display">Interrupt</button>
+          ${facts ? `<dl>${facts}</dl>` : ""}
+          <label>Area
+            <select class="pi-area-select" data-pi="${id}">
+              <option value="">No area</option>
+              ${(this._areas || []).map((a) =>
+                `<option value="${this._esc(a.area_id)}" ${d.area_id === a.area_id ? "selected" : ""}>${this._esc(a.name)}</option>`
+              ).join("")}
+            </select>
+          </label>
+          <div class="actions">
+            <button type="button" class="btn-ghost pi-interrupt" data-pi="${id}"
+              title="Play the announcement chosen above on this screen only">Announce here</button>
           </div>
         </div>`;
     }).join("");
-
-    pis.querySelectorAll(".pi-interrupt").forEach(btn => {
+    cards.querySelectorAll(".pi-interrupt").forEach((btn) => {
       btn.addEventListener("click", () => this._interruptPi(btn.dataset.pi));
     });
-    pis.querySelectorAll(".pi-area-select").forEach(sel => {
+    cards.querySelectorAll(".pi-area-select").forEach((sel) => {
       sel.addEventListener("change", () => this._setPiArea(sel.dataset.pi, sel.value));
     });
-
-    const volInput = this.shadowRoot.getElementById("vol-slider");
-    if (volInput) {
-      volInput.dataset.zone = broadcast_group_id;
-    }
   }
 
   _render() {
     this.shadowRoot.innerHTML = `
-      <link rel="stylesheet" href="/local/alleycattv/alleycat-panel.css">
-      <style>
-        :host {
-          display: block;
-          font-family: var(--primary-font-family, sans-serif);
-          background: var(--primary-background-color, #f5f5f5);
-          min-height: 100vh;
-          color: var(--primary-text-color, #212121);
-        }
-        .page-header {
-          background: var(--card-background-color, #fff);
-          border-bottom: 1px solid var(--divider-color, #e0e0e0);
-          padding: 16px 24px;
-          display: flex;
-          align-items: center;
-          gap: 12px;
-        }
-        .page-header h1 { margin: 0; font-size: 20px; font-weight: 500; }
-        .page-header .subtitle { font-size: 13px; color: var(--secondary-text-color, #727272); margin: 0; }
-        .brand-icon {
-          width: 36px; height: 36px;
-          background: linear-gradient(135deg, #1d5fa8, #1d9e75);
-          border-radius: 8px;
-          display: flex; align-items: center; justify-content: center;
-        }
-        .brand-icon svg { width: 22px; height: 22px; fill: #fff; }
-        #feedback {
-          font-size: 13px; font-weight: 500;
-          transition: opacity 0.5s; min-height: 20px; margin-left: auto;
-        }
-
-        .layout {
-          display: grid;
-          grid-template-columns: 260px 1fr;
-          height: calc(100vh - 70px);
-        }
-
-        /* ── Sidebar ── */
-        .sidebar {
-          background: var(--card-background-color, #fff);
-          border-right: 1px solid var(--divider-color, #e0e0e0);
-          overflow-y: auto;
-          padding: 16px;
-        }
-        .sidebar-header {
-          display: flex; align-items: center; justify-content: space-between;
-          margin-bottom: 12px;
-        }
-        .sidebar-title {
-          font-size: 11px; font-weight: 600; letter-spacing: 0.08em;
-          text-transform: uppercase; color: var(--secondary-text-color, #727272);
-          margin: 0;
-        }
-        .btn-icon {
-          width: 26px; height: 26px; border-radius: 6px; border: none;
-          background: #1d5fa8; color: #fff; font-size: 18px; line-height: 1;
-          cursor: pointer; display: flex; align-items: center; justify-content: center;
-          padding: 0;
-        }
-        .btn-icon:hover { opacity: 0.85; }
-        #new-zone-form input {
-          width: 100%; padding: 8px 10px; border-radius: 6px;
-          border: 1px solid var(--divider-color, #e0e0e0);
-          font-size: 13px; font-family: inherit;
-          background: var(--primary-background-color, #fff);
-          color: var(--primary-text-color, #212121);
-          box-sizing: border-box; display: block;
-        }
-        #zone-list { display: flex; flex-direction: column; gap: 6px; }
-        .zone-chip {
-          display: flex; align-items: center; gap: 10px;
-          padding: 10px 12px; border-radius: 8px;
-          border: 1px solid var(--divider-color, #e0e0e0);
-          border-left: 3px solid transparent;
-          cursor: pointer; transition: border-color 0.15s;
-          background: var(--secondary-background-color, #f5f5f5);
-        }
-        .zone-chip:hover { border-left-color: var(--secondary-text-color, #727272); }
-        .zone-chip.active {
-          border-color: var(--divider-color, #e0e0e0);
-          border-left: 3px solid #1d5fa8;
-          background: var(--secondary-background-color, #f5f5f5);
-        }
-        .zone-chip.active .zone-name { font-weight: 600; color: var(--primary-text-color, #212121); }
-        .zone-dot {
-          width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
-        }
-        .zone-dot.playing { background: #1d9e75; }
-        .zone-dot.online  { background: #ef9f27; }
-        .zone-dot.offline { background: #9e9e9e; }
-        .zone-dot.empty   { background: transparent; border: 2px solid #9e9e9e; }
-        .zone-chip.zone-empty { opacity: 0.5; }
-        .zone-chip.zone-empty:hover { opacity: 0.75; }
-        .zone-info { display: flex; flex-direction: column; }
-        .zone-name { font-size: 14px; font-weight: 500; }
-        .zone-sub  { font-size: 11px; color: var(--secondary-text-color, #727272); }
-        .empty-hint {
-          font-size: 14px; color: var(--primary-text-color, #e8f6ff);
-          text-align: left; padding: 16px; line-height: 1.6;
-          border: 1px dashed var(--divider-color, #1f3a44); border-radius: 8px;
-        }
-        .empty-hint code {
-          background: var(--secondary-background-color, #0d1418);
-          padding: 2px 6px; border-radius: 4px; font-size: 12px;
-        }
-        #pi-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
-        #pi-cards.is-empty { display: block; }
-
-        /* ── Main area ── */
-        .main { padding: 24px; overflow-y: auto; }
-
-        /* ── Placeholder ── */
-        #main-placeholder { text-align: center; padding: 80px 32px; color: var(--secondary-text-color, #727272); }
-        #main-placeholder svg { opacity: 0.2; margin-bottom: 16px; }
-
-        /* ── Zone detail ── */
-        #zone-detail { display: none; }
-        .zone-detail-header {
-          display: flex; align-items: center; gap: 16px; margin-bottom: 20px; flex-wrap: wrap;
-        }
-        .zone-detail-header h2 { margin: 0; font-size: 18px; font-weight: 500; flex: 1; }
-        .now-playing-box {
-          background: var(--card-background-color, #fff);
-          border: 1px solid var(--divider-color, #e0e0e0);
-          border-radius: 12px; padding: 16px 20px; margin-bottom: 16px;
-        }
-        .playback-row { display: flex; gap: 12px; margin-bottom: 8px; font-size: 14px; }
-        .playback-row:last-child { margin-bottom: 0; }
-        .playback-label { min-width: 90px; color: var(--secondary-text-color, #727272); font-weight: 500; }
-        .playback-value { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .playback-idle { margin: 0; color: var(--secondary-text-color, #727272); font-size: 13px; }
-
-        /* ── Cards ── */
-        .card {
-          background: var(--card-background-color, #fff);
-          border: 1px solid var(--divider-color, #e0e0e0);
-          border-radius: 12px; padding: 20px; margin-bottom: 16px;
-        }
-        .card-title {
-          font-size: 11px; font-weight: 600; letter-spacing: 0.06em;
-          text-transform: uppercase; color: var(--secondary-text-color, #727272);
-          margin: 0 0 16px;
-        }
-
-        /* ── Zone controls ── */
-        .zone-controls { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 16px; }
-        label { display: block; font-size: 13px; margin-bottom: 4px; color: var(--secondary-text-color, #727272); }
-        select, input[type="range"] {
-          width: 100%; padding: 9px 12px;
-          border: 1px solid var(--divider-color, #e0e0e0); border-radius: 8px;
-          font-size: 14px; font-family: inherit;
-          background: var(--primary-background-color, #fff);
-          color: var(--primary-text-color, #212121); box-sizing: border-box;
-        }
-        input[type="range"] { padding: 4px 0; accent-color: #1d5fa8; }
-        .slider-row { display: flex; align-items: center; gap: 10px; }
-        .slider-row input { flex: 1; }
-        .slider-val { min-width: 36px; text-align: right; font-size: 13px; font-weight: 500; }
-
-        /* ── Pi cards ── */
-        .pi-card {
-          background: var(--card-background-color, #fff);
-          border: 1px solid var(--divider-color, #e0e0e0); border-radius: 10px; padding: 14px;
-        }
-        .pi-card.pi-offline { opacity: 0.55; }
-        .pi-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-        .pi-header strong { flex: 1; font-size: 14px; }
-        .status-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-        .status-dot.online  { background: #1d9e75; }
-        .status-dot.offline { background: #e24b4a; }
-        .pi-state { font-size: 11px; padding: 2px 7px; border-radius: 10px; font-weight: 500; }
-        .state-playing     { background: #e1f5ee; color: #0f6e56; }
-        .state-interrupted { background: #fff3e0; color: #e65100; }
-        .state-stopped     { background: #f5f5f5; color: #757575; }
-        .pi-meta { font-size: 12px; color: var(--secondary-text-color, #727272); margin-bottom: 10px; display: flex; flex-direction: column; gap: 2px; }
-        .pi-meta span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .pi-area select { margin-left: 6px; max-width: 100%; }
-        .pi-actions { display: flex; gap: 6px; }
-
-        /* ── Buttons ── */
-        .btn {
-          padding: 9px 18px; border-radius: 8px; border: none; cursor: pointer;
-          font-size: 14px; font-weight: 500; font-family: inherit;
-          transition: opacity 0.15s, transform 0.1s;
-        }
-        .btn:hover { opacity: 0.85; }
-        .btn:active { transform: scale(0.97); }
-        .btn-primary  { background: #1d5fa8; color: #fff; }
-        .btn-success  { background: #1d9e75; color: #fff; }
-        .btn-danger   { background: #e24b4a; color: #fff; }
-        .btn-warning  { background: #ef9f27; color: #fff; }
-        .btn-secondary { background: var(--secondary-background-color, #f0f0f0); color: var(--primary-text-color, #212121); }
-        .btn-sm { padding: 6px 12px; font-size: 12px; }
-
-        /* ── Broadcast banner ── */
-        .broadcast-card {
-          background: linear-gradient(135deg, #0d3a6e, #1d5fa8);
-          border-radius: 12px; padding: 20px; color: #fff; margin-bottom: 20px;
-        }
-        .broadcast-card h3 { margin: 0 0 4px; font-size: 15px; font-weight: 500; }
-        .broadcast-card p  { margin: 0 0 12px; font-size: 13px; opacity: 0.8; }
-      </style>
-
-      <div class="page-header">
-        <div class="brand-icon">
-          <svg viewBox="0 0 24 24"><path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14zM10 8l6 4-6 4V8z"/></svg>
-        </div>
-        <div>
+      <div class="wrap">
+        <header class="page-header">
           <h1>AlleycatTV</h1>
-          <p class="subtitle">Broadcast group video distribution</p>
+          <div class="header-actions">
+            <span id="feedback" class="feedback"></span>
+            <button type="button" class="btn btn-secondary" id="btn-refresh">Refresh</button>
+          </div>
+        </header>
+        <div class="layout">
+          <nav class="card side" id="side" aria-label="Broadcast groups">
+            <div id="all-nav"></div>
+            <div class="side-title"><span>Broadcast Groups</span></div>
+            <div id="zone-list"><p class="hint">Waiting for devices…</p></div>
+            <button type="button" class="nav" id="btn-new-zone" aria-expanded="false">+ New group</button>
+            <form id="new-zone-form" class="new-group" hidden>
+              <label for="new-zone-id">Group ID</label>
+              <input id="new-zone-id" type="text" autocomplete="off" placeholder="e.g. lobby" />
+              <label for="new-zone-name">Display name (optional)</label>
+              <input id="new-zone-name" type="text" autocomplete="off" />
+              <div class="actions">
+                <button type="submit" class="btn-primary">Create</button>
+                <button type="button" class="btn-ghost" id="btn-zone-cancel">Cancel</button>
+              </div>
+            </form>
+          </nav>
+
+          <main class="main">
+            <div class="page" id="main-placeholder">
+              <div class="title"><h2>All groups</h2></div>
+              <section class="card">
+                <div class="card-header">Announce everywhere</div>
+                <div class="card-body">
+                  <p class="hint">Interrupts the playlist on every screen in every group.</p>
+                  <div class="form">
+                    <div class="wide">
+                      <label for="file-picker-global">Announcement</label>
+                      <select id="file-picker-global"><option value="">Loading…</option></select>
+                    </div>
+                    <div id="file-picker-global-duration-wrap">
+                      <label for="file-picker-global-duration">Show for</label>
+                      <select id="file-picker-global-duration">${this._interruptDurationOptions()}</select>
+                    </div>
+                    <div id="bcast-rtsp-volume-wrap" hidden>
+                      <label for="bcast-rtsp-volume">Volume</label>
+                      <div class="inline">
+                        <input type="range" id="bcast-rtsp-volume" min="0" max="100" value="80" />
+                        <span class="slider-val">80%</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="actions">
+                    <button type="button" class="btn-primary" id="bcast-interrupt">Announce to all groups</button>
+                    <button type="button" class="btn-primary" id="bcast-start" hidden>Start broadcasting</button>
+                    <button type="button" class="btn-danger" id="bcast-stop" hidden>Stop broadcasting</button>
+                  </div>
+                </div>
+              </section>
+              <p class="hint" style="margin:0">Select a group on the left to control only that group.</p>
+            </div>
+
+            <div class="page" id="zone-detail" hidden>
+              <div class="title">
+                <h2 id="zone-title">—</h2>
+                <div class="title-actions">
+                  <button type="button" class="btn-primary" id="btn-play" title="Resume the playlist">Play</button>
+                  <button type="button" class="btn-ghost" id="btn-stop" title="Stop every screen in this group">Stop</button>
+                  <button type="button" class="btn-ghost" id="btn-reload" title="Fetch the playlist from the server again">Reload playlist</button>
+                </div>
+              </div>
+              <div class="cols">
+                <section class="card">
+                  <div class="card-header">Now playing</div>
+                  <div class="card-body" id="now-playing-summary"></div>
+                </section>
+                <section class="card">
+                  <div class="card-header">Volume</div>
+                  <div class="card-body inline">
+                    <input type="range" id="vol-slider" min="0" max="100" value="80" aria-label="Volume" />
+                    <span class="slider-val">80%</span>
+                    <button type="button" class="btn-ghost" id="btn-vol">Set volume</button>
+                  </div>
+                </section>
+              </div>
+              <section class="card">
+                <div class="card-header">Announcement</div>
+                <div class="card-body">
+                  <div class="form">
+                    <div class="wide">
+                      <label for="file-picker">Announcement</label>
+                      <select id="file-picker"><option value="">Loading…</option></select>
+                    </div>
+                    <div id="file-picker-duration-wrap">
+                      <label for="file-picker-duration">Show for</label>
+                      <select id="file-picker-duration">${this._interruptDurationOptions()}</select>
+                    </div>
+                  </div>
+                  <p class="hint" id="interrupt-hint"></p>
+                  <div class="actions">
+                    <button type="button" class="btn-primary" id="btn-interrupt">Announce to this group</button>
+                    <button type="button" class="btn-primary" id="btn-rtsp-start" hidden>Start broadcasting</button>
+                    <button type="button" class="btn-danger" id="btn-rtsp-stop" hidden>Stop broadcasting</button>
+                  </div>
+                </div>
+              </section>
+              <section class="card" id="screens-card">
+                <div class="card-header">Screens in this group</div>
+                <div class="card-body" id="pi-cards"></div>
+              </section>
+              <section class="card">
+                <div class="card-header">Delete group</div>
+                <div class="card-body">
+                  <p class="hint">Deletes this group from the content server. This cannot be undone.</p>
+                  <button type="button" class="btn-danger" id="btn-delete-zone">Delete group</button>
+                </div>
+              </section>
+            </div>
+          </main>
         </div>
-        <span id="feedback"></span>
-      </div>
-
-      <div class="layout">
-        <aside class="sidebar">
-          <div class="sidebar-header">
-            <p class="sidebar-title">Zones</p>
-            <button class="btn-icon" id="btn-new-zone" title="Create group">+</button>
-          </div>
-          <div id="new-zone-form" style="display:none;margin-bottom:12px;">
-            <input id="new-zone-id" type="text" placeholder="Broadcast group ID (e.g. lobby)" style="margin-bottom:6px;" />
-            <input id="new-zone-name" type="text" placeholder="Display name (optional)" style="margin-bottom:8px;" />
-            <div style="display:flex;gap:6px;">
-              <button class="btn btn-primary btn-sm" id="btn-zone-save" style="flex:1">Create</button>
-              <button class="btn btn-secondary btn-sm" id="btn-zone-cancel">Cancel</button>
-            </div>
-          </div>
-          <div id="zone-list"><p class="empty-hint">Waiting for devices…</p></div>
-        </aside>
-
-        <main class="main">
-          <!-- Placeholder before zone selected -->
-          <div id="main-placeholder">
-            <div class="broadcast-card">
-              <h3>Broadcast Interrupt to All Zones</h3>
-              <p>Play an announcement on every connected Pi simultaneously.</p>
-              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-                <select id="file-picker-global" style="flex:1;min-width:200px;background:rgba(255,255,255,0.15);color:#fff;border-color:rgba(255,255,255,0.3)">
-                  <option value="">-- select announcement --</option>
-                </select>
-                <span id="file-picker-global-duration-wrap">
-                  <select id="file-picker-global-duration" style="min-width:180px;background:rgba(255,255,255,0.15);color:#fff;border-color:rgba(255,255,255,0.3)">
-                    ${this._interruptDurationOptions()}
-                  </select>
-                </span>
-                <span id="bcast-rtsp-volume-wrap" style="display:none;align-items:center;gap:8px;">
-                  <label style="font-size:12px;opacity:0.9">Vol</label>
-                  <input type="range" id="bcast-rtsp-volume" min="0" max="100" value="80" style="width:100px"
-                    oninput="this.nextElementSibling.textContent=this.value+'%'" />
-                  <span style="font-size:12px;min-width:36px">80%</span>
-                </span>
-                <button class="btn btn-sm" style="background:rgba(255,255,255,0.2);color:#fff;border:1px solid rgba(255,255,255,0.3);" id="bcast-interrupt">
-                  Interrupt All
-                </button>
-                <button class="btn btn-sm" style="display:none;background:#1d9e75;color:#fff;border:none;" id="bcast-start">
-                  Start broadcasting
-                </button>
-                <button class="btn btn-sm" style="display:none;background:#e24b4a;color:#fff;border:none;" id="bcast-stop">
-                  Stop broadcasting
-                </button>
-              </div>
-            </div>
-            <svg width="64" height="64" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M21 3H3c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H3V5h18v14zM10 8l6 4-6 4V8z"/>
-            </svg>
-            <p>Select a broadcast group from the sidebar to manage it.</p>
-          </div>
-
-          <!-- Per-zone detail panel -->
-          <div id="zone-detail">
-            <div class="zone-detail-header">
-              <h2 id="zone-title">—</h2>
-              <div class="zone-controls">
-                <button class="btn btn-success" id="btn-play" title="Resume playlist playback">▶ Play</button>
-                <button class="btn btn-danger"  id="btn-stop" title="Stop playback on all displays in this broadcast group">■ Stop</button>
-                <button class="btn btn-warning" id="btn-reload" title="Reload playlist from server">↺ Reload</button>
-                <button class="btn btn-secondary" id="btn-delete-zone" style="margin-left:8px;color:#e24b4a;">🗑 Delete group</button>
-              </div>
-            </div>
-
-            <div class="now-playing-box" id="now-playing-summary">
-              <p class="playback-idle">Select a broadcast group to see playback status</p>
-            </div>
-
-            <!-- Interrupt card -->
-            <div class="card">
-              <p class="card-title">Interrupt Announcement</p>
-              <label>Announcement</label>
-              <select id="file-picker">
-                <option value="">-- loading… --</option>
-              </select>
-              <div id="file-picker-duration-wrap">
-                <label style="margin-top:10px;display:block">Display duration</label>
-                <select id="file-picker-duration">
-                  ${this._interruptDurationOptions()}
-                </select>
-              </div>
-              <p id="interrupt-hint" style="font-size:12px;color:var(--secondary-text-color,#888);margin-top:8px;line-height:1.4">
-                Photos and scoreboards use the duration above (default 30s). Videos play in full.
-                "Until stopped" stays on screen until you press Play or Stop.
-              </p>
-              <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap;">
-                <button class="btn btn-warning" id="btn-interrupt">⚡ Interrupt Zone</button>
-                <button class="btn btn-success" id="btn-rtsp-start" style="display:none">Start broadcasting</button>
-                <button class="btn btn-danger" id="btn-rtsp-stop" style="display:none">Stop broadcasting</button>
-              </div>
-            </div>
-
-            <!-- Volume card -->
-            <div class="card">
-              <p class="card-title">Volume</p>
-              <div class="slider-row">
-                <input type="range" id="vol-slider" min="0" max="100" value="80" data-zone=""
-                  oninput="this.parentElement.querySelector('.slider-val').textContent=this.value+'%'" />
-                <span class="slider-val">80%</span>
-              </div>
-              <div style="margin-top:12px">
-                <button class="btn btn-secondary" id="btn-vol">Set Volume</button>
-              </div>
-            </div>
-
-            <!-- Pi status cards -->
-            <div class="card">
-              <p class="card-title">Displays in this Zone</p>
-              <div id="pi-cards"></div>
-            </div>
-          </div>
-        </main>
       </div>
     `;
 
     this._attachEventListeners();
+    this._renderBroadcastGroupList();
+  }
+
+  async _refresh() {
+    await this._fetchServerBroadcastGroups();
+    await this._loadDevices();
+    await this._loadAreas();
+    await this._loadContent();
+    this._buildBroadcastGroups();
+    this._renderBroadcastGroupList();
+    this._showSelection();
+    this._showFeedback("Refreshed", "success");
   }
 
   _attachEventListeners() {
     const root = this.shadowRoot;
 
-    // Zone detail controls
+    root.getElementById("side").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-nav]");
+      if (btn) this._selectGroup(btn.dataset.nav);
+    });
+    root.getElementById("btn-refresh").addEventListener("click", () => this._refresh());
+    root.querySelectorAll("input[type=range]").forEach((r) => {
+      r.addEventListener("input", () => {
+        r.nextElementSibling.textContent = `${r.value}%`;
+      });
+    });
+
+    // Group controls
     root.getElementById("btn-play")?.addEventListener("click", () => {
       if (this._selectedBroadcastGroup) this._playBroadcastGroup(this._selectedBroadcastGroup);
     });
@@ -997,24 +801,23 @@ class AlleycatTVPanel extends window.McPanel.Base {
       if (this._selectedBroadcastGroup && slider) this._setBroadcastGroupVolume(this._selectedBroadcastGroup, slider.value);
     });
 
-    // New zone form
-    root.getElementById("btn-new-zone")?.addEventListener("click", () => {
-      const form = root.getElementById("new-zone-form");
-      form.style.display = form.style.display === "none" ? "block" : "none";
-      if (form.style.display === "block") root.getElementById("new-zone-id")?.focus();
-    });
-    root.getElementById("btn-zone-cancel")?.addEventListener("click", () => {
-      root.getElementById("new-zone-form").style.display = "none";
-      root.getElementById("new-zone-id").value = "";
-      root.getElementById("new-zone-name").value = "";
-    });
-    root.getElementById("btn-zone-save")?.addEventListener("click", () => {
+    // New group form
+    const form = root.getElementById("new-zone-form");
+    const toggle = root.getElementById("btn-new-zone");
+    const openForm = (open) => {
+      form.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      if (open) root.getElementById("new-zone-id").focus();
+      else form.reset();
+    };
+    toggle.addEventListener("click", () => openForm(form.hidden));
+    root.getElementById("btn-zone-cancel").addEventListener("click", () => openForm(false));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
       const id = root.getElementById("new-zone-id").value.trim();
       const name = root.getElementById("new-zone-name").value.trim();
-      if (!id) return this._showFeedback("Broadcast group ID is required", "warn");
-      root.getElementById("new-zone-form").style.display = "none";
-      root.getElementById("new-zone-id").value = "";
-      root.getElementById("new-zone-name").value = "";
+      if (!id) return this._showFeedback("Enter a group ID", "warn");
+      openForm(false);
       this._createBroadcastGroup(id, name);
     });
 
@@ -1027,11 +830,16 @@ class AlleycatTVPanel extends window.McPanel.Base {
     root.getElementById("bcast-interrupt")?.addEventListener("click", () => {
       const sel = root.getElementById("file-picker-global");
       const url = this._buildInterruptUrl(sel ? sel.value : "", "file-picker-global");
-      if (!url) return this._showFeedback("Select an announcement file", "warn");
-      Object.keys(this._broadcastGroups).forEach(zid => {
-        this.hass?.callService("alleycattv", "interrupt_broadcast_group", { broadcast_group_id: zid, file_url: url });
-      });
-      this._showFeedback("Broadcast interrupt sent to all zones", "success");
+      if (!url) return this._showFeedback("Select an announcement first", "warn");
+      const ids = Object.keys(this._broadcastGroups);
+      Promise.all(
+        ids.map((id) =>
+          this.hass?.callService("alleycattv", "interrupt_broadcast_group", { broadcast_group_id: id, file_url: url })
+        )
+      ).then(
+        () => this._showFeedback(`Announcement sent to ${ids.length} group(s)`, "success"),
+        (err) => this._showFeedback(`Announcement failed: ${err.message || err}`, "error")
+      );
     });
     root.getElementById("bcast-start")?.addEventListener("click", () => this._broadcastStartRtsp());
     root.getElementById("bcast-stop")?.addEventListener("click", () => this._broadcastStopRtsp());

@@ -49,11 +49,12 @@ Online devices cannot be removed — stop the Pi/FDN (or wait for LWT) first.
 
 ## Panel
 
-Sidebar **Broadcast Groups** — pick a device, set Area and Broadcast Group.
-Broadcast Group ID is a dropdown of AlleycatTV Content playlist buckets
-(plus any ids already assigned in BGC). Create buckets in **AlleycatTV Content**,
-then Refresh this panel.
-Use **Remove from fabric** on offline chips to drop unused names.
+Sidebar **Broadcast Groups** — select a device, set its Area and Broadcast Group, then **Save**.
+Selecting a group lists its devices and lets you add or remove them.
+Groups are the AlleycatTV Content playlist buckets (plus any ids already
+assigned in BGC). Create buckets in **AlleycatTV Content**, then Refresh this panel.
+**Overview** lists devices with no group and devices that are offline.
+Use **Remove from fabric** on an offline device to drop an unused name.
 AlleycatTV Player panel does not own placement/membership.
 
 ## Websocket commands

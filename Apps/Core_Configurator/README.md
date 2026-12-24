@@ -63,7 +63,7 @@ HA_Component/www/core_configurator/
 | File | Purpose |
 |---|---|
 | `core-configurator-client.js` | `window.CoreConfigurator.{getUrl, getServices, setService, subscribe}` |
-| `core-configurator-panel.js` | Service cards; sensitive extras use password inputs |
+| `core-configurator-panel.js` | Service list in the sidebar, one service per page; sensitive extras use password inputs |
 
 ---
 

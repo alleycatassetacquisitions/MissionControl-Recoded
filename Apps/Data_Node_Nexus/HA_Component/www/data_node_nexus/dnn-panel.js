@@ -1,5 +1,419 @@
 "use strict";
 (() => {
+  // src/shared/layout.ts
+  var layoutStyles = window.McPanel.css`
+  .wrap {
+    max-width: 1400px;
+    padding-top: 0;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  /* Sticky so save / error messages stay in view on long pages. */
+  .page-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    align-items: center;
+    min-height: 40px;
+    padding-top: 1rem;
+    background-color: var(--mc-bg-primary);
+  }
+  .header-actions {
+    min-width: 0;
+  }
+  .feedback {
+    overflow-wrap: anywhere;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  /* Sidebar */
+  .side {
+    position: sticky;
+    top: 88px;
+    max-height: calc(100vh - 104px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 12px;
+  }
+  .side-title {
+    display: flex;
+    justify-content: space-between;
+    margin: 18px 8px 6px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--mc-text-secondary);
+  }
+  .side-title:first-child {
+    margin-top: 4px;
+  }
+  .side .hint {
+    margin: 4px 8px;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .nav:hover {
+    background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
+  }
+  .nav.active {
+    border-left-color: var(--mc-accent);
+    background: color-mix(in srgb, var(--mc-accent) 16%, transparent);
+  }
+  .nav-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nav-note {
+    font-size: 12px;
+    color: var(--mc-text-secondary);
+    white-space: nowrap;
+  }
+  .dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--disabled-text-color, #888);
+  }
+  .dot.online {
+    background: var(--mc-color-ok);
+  }
+  .dot.offline {
+    background: var(--mc-color-err);
+  }
+
+  /* Main column */
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .page {
+    display: contents;
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .title h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .title .hint,
+  .title .title-actions {
+    margin-left: auto;
+  }
+  .title-actions,
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .actions {
+    margin-top: 14px;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 16px;
+  }
+  .card-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .card-top .card-header {
+    flex: 1;
+  }
+  .card-body > .hint:first-child {
+    margin-top: 0;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 16px;
+    margin: 0;
+    font-size: 14px;
+  }
+  dt {
+    color: var(--mc-text-secondary);
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+  }
+  .tile {
+    text-align: left;
+    color: inherit;
+    font: inherit;
+  }
+  button.tile {
+    cursor: pointer;
+  }
+  .tile b {
+    display: block;
+    margin-top: 6px;
+    font-size: 28px;
+    font-weight: 600;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  .tab {
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--mc-text-secondary);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab.active {
+    color: var(--mc-accent);
+    border-bottom-color: var(--mc-accent);
+  }
+
+  /* Forms */
+  .form {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 4px 16px;
+    align-items: end;
+  }
+  .form .wide {
+    grid-column: 1 / -1;
+  }
+  input[type="color"] {
+    height: 37px;
+    padding: 3px;
+  }
+  input[type="checkbox"] {
+    width: auto;
+  }
+  input[type="range"] {
+    padding: 4px 0;
+    accent-color: var(--mc-accent);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 37px;
+    margin: 0;
+    font-size: 14px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--mc-text-primary);
+  }
+  .inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .inline button {
+    flex: none;
+  }
+  .btn-danger,
+  .btn.btn-danger {
+    padding: 6px 12px;
+    border: 1px solid var(--mc-color-err);
+    border-radius: var(--mc-radius-btn);
+    background: transparent;
+    color: var(--mc-color-err);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .btn-danger:hover {
+    background: color-mix(in srgb, var(--mc-color-err) 12%, transparent);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .nav:focus-visible,
+  .tab:focus-visible,
+  .link:focus-visible,
+  .tile:focus-visible,
+  .btn:focus-visible,
+  .btn-primary:focus-visible,
+  .btn-ghost:focus-visible,
+  .btn-danger:focus-visible {
+    outline: 2px solid var(--mc-accent);
+    outline-offset: -2px;
+  }
+
+  /* Rows and tables */
+  .member {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--mc-border-subtle);
+    font-size: 14px;
+  }
+  .member:last-child {
+    border-bottom: 0;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .link {
+    flex: 1;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .link:hover {
+    color: var(--mc-accent);
+  }
+  a {
+    color: var(--mc-accent);
+    overflow-wrap: anywhere;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  th,
+  td {
+    padding: 8px 10px;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  th {
+    font-weight: 500;
+    color: var(--mc-text-secondary);
+  }
+  td .link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .empty.error {
+    text-align: left;
+  }
+  .empty.error strong {
+    color: var(--mc-color-err);
+  }
+
+  /* Dialogs */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.65);
+  }
+  .dialog {
+    box-sizing: border-box;
+    width: min(440px, 94vw);
+    max-height: 90vh;
+    overflow: auto;
+    padding: 20px;
+    border: 1px solid var(--mc-border-input);
+    border-radius: var(--mc-radius-card);
+    background: var(--mc-bg-card);
+  }
+  .dialog.wide {
+    width: min(760px, 94vw);
+  }
+
+  @media (max-width: 800px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .side {
+      position: static;
+      max-height: 45vh;
+    }
+  }
+`;
+  function withLayout(base, own) {
+    return [base, layoutStyles, own ?? []].flat(2);
+  }
+  function nav(name, active, onSelect, opts = {}) {
+    const html = window.McPanel.html;
+    return html`<button
+    type="button"
+    class="nav ${active ? "active" : ""}"
+    aria-current=${active ? "true" : "false"}
+    @click=${onSelect}
+  >
+    ${opts.presence ? html`<span class="dot ${opts.presence}" title=${opts.presence}></span>` : ""}
+    <span class="nav-name" title=${name}>${name}</span>
+    <span class="nav-note">${opts.note || ""}</span>
+  </button>`;
+  }
+  function heading(name, presence = "", note = "") {
+    const html = window.McPanel.html;
+    return html`<div class="title">
+    ${presence ? html`<span class="dot ${presence}"></span>` : ""}
+    <h2>${name}</h2>
+    ${presence ? html`<span class="nav-note">${presence}</span>` : ""}
+    ${note ? html`<span class="hint">${note}</span>` : ""}
+  </div>`;
+  }
+  function options(value, items) {
+    return items.map(
+      ([v, label]) => window.McPanel.html`<option value=${v} .selected=${v === value}>
+        ${label}
+      </option>`
+    );
+  }
+
   // src/panels/dnn-panel.ts
   var POLL_MS = 5e3;
   var NEW_GROUP = ":new";
@@ -74,256 +488,7 @@
       };
     }
     static get styles() {
-      const base = super.styles;
-      const baseArr = Array.isArray(base) ? base : base ? [base] : [];
-      return [
-        ...baseArr,
-        window.McPanel.css`
-        .wrap {
-          max-width: 1400px;
-        }
-        .layout {
-          display: grid;
-          grid-template-columns: 270px minmax(0, 1fr);
-          gap: 20px;
-          align-items: start;
-        }
-        .side {
-          position: sticky;
-          top: 16px;
-          max-height: calc(100vh - 32px);
-          overflow-y: auto;
-          box-sizing: border-box;
-          padding: 12px;
-        }
-        .side-title {
-          display: flex;
-          justify-content: space-between;
-          margin: 18px 8px 6px;
-          font-size: 12px;
-          letter-spacing: 0.08em;
-          color: var(--mc-text-secondary);
-        }
-        .nav {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          width: 100%;
-          padding: 8px;
-          border: 0;
-          border-left: 3px solid transparent;
-          border-radius: 4px;
-          background: transparent;
-          color: var(--mc-text-primary);
-          font: inherit;
-          font-size: 14px;
-          text-align: left;
-          cursor: pointer;
-        }
-        .nav:hover {
-          background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
-        }
-        .nav.active {
-          border-left-color: var(--mc-accent);
-          background: color-mix(in srgb, var(--mc-accent) 16%, transparent);
-        }
-        .nav:focus-visible,
-        .tab:focus-visible,
-        .link:focus-visible {
-          outline: 2px solid var(--mc-accent);
-          outline-offset: -2px;
-        }
-        .nav-name {
-          flex: 1;
-          min-width: 0;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .nav-note {
-          font-size: 12px;
-          color: var(--mc-text-secondary);
-          white-space: nowrap;
-        }
-        .dot {
-          flex: none;
-          width: 9px;
-          height: 9px;
-          border-radius: 50%;
-          background: var(--disabled-text-color, #888);
-        }
-        .dot.online {
-          background: var(--mc-color-ok);
-        }
-        .dot.offline {
-          background: var(--mc-color-err);
-        }
-        .main {
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-          min-width: 0;
-        }
-        .title {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 12px;
-        }
-        .title h2 {
-          margin: 0;
-          font-size: 22px;
-          font-weight: 600;
-        }
-        .title .hint {
-          margin-left: auto;
-        }
-        .cols {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-          gap: 16px;
-        }
-        dl {
-          display: grid;
-          grid-template-columns: auto 1fr;
-          gap: 8px 16px;
-          margin: 0;
-          font-size: 14px;
-        }
-        dt {
-          color: var(--mc-text-secondary);
-        }
-        dd {
-          margin: 0;
-          text-align: right;
-          overflow-wrap: anywhere;
-        }
-        .tiles {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-          gap: 16px;
-        }
-        .tile {
-          text-align: left;
-          color: inherit;
-          font: inherit;
-          cursor: pointer;
-        }
-        .tile b {
-          display: block;
-          margin-top: 6px;
-          font-size: 28px;
-          font-weight: 600;
-        }
-        .tabs {
-          display: flex;
-          gap: 4px;
-          border-bottom: 1px solid var(--mc-border-subtle);
-        }
-        .tab {
-          padding: 8px 16px;
-          border: 0;
-          border-bottom: 2px solid transparent;
-          background: transparent;
-          color: var(--mc-text-secondary);
-          font: inherit;
-          font-size: 14px;
-          cursor: pointer;
-        }
-        .tab.active {
-          color: var(--mc-accent);
-          border-bottom-color: var(--mc-accent);
-        }
-        .form {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-          gap: 4px 16px;
-          align-items: end;
-        }
-        .form .wide {
-          grid-column: 1 / -1;
-        }
-        .form input[type="color"] {
-          height: 37px;
-          padding: 3px;
-        }
-        .check {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          min-height: 37px;
-          margin: 0;
-          font-size: 14px;
-          letter-spacing: 0;
-          text-transform: none;
-          color: var(--mc-text-primary);
-        }
-        .check input {
-          width: auto;
-        }
-        .member {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 6px 0;
-          border-bottom: 1px solid var(--mc-border-subtle);
-        }
-        .member:last-child {
-          border-bottom: 0;
-        }
-        .link {
-          flex: 1;
-          padding: 4px 0;
-          border: 0;
-          background: transparent;
-          color: var(--mc-text-primary);
-          font: inherit;
-          font-size: 14px;
-          text-align: left;
-          cursor: pointer;
-        }
-        .link:hover {
-          color: var(--mc-accent);
-        }
-        .scroll {
-          overflow-x: auto;
-        }
-        table {
-          width: 100%;
-          border-collapse: collapse;
-          font-size: 14px;
-        }
-        th,
-        td {
-          padding: 8px 10px;
-          text-align: left;
-          white-space: nowrap;
-          border-bottom: 1px solid var(--mc-border-subtle);
-        }
-        th {
-          font-weight: 500;
-          color: var(--mc-text-secondary);
-        }
-        td .link {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-        button:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
-        @media (max-width: 800px) {
-          .layout {
-            grid-template-columns: minmax(0, 1fr);
-          }
-          .side {
-            position: static;
-            max-height: 45vh;
-          }
-        }
-      `
-      ];
+      return withLayout(super.styles);
     }
     // --- Data ---------------------------------------------------------------
     _formatErr(err) {
@@ -588,13 +753,6 @@
       return `Last report ${new Date(rdn.last_report_at).toLocaleTimeString()}`;
     }
     // --- Building blocks ----------------------------------------------------
-    _options(value, options) {
-      return options.map(
-        ([v, label]) => window.McPanel.html`<option value=${v} .selected=${v === value}>
-          ${label}
-        </option>`
-      );
-    }
     _facts(title, rows) {
       const html = window.McPanel.html;
       return html`<section class="card">
@@ -609,29 +767,10 @@
       </div>
     </section>`;
     }
-    _heading(name, presence = "", note = "") {
-      const html = window.McPanel.html;
-      return html`<div class="title">
-      ${presence ? html`<span class="dot ${presence}"></span>` : ""}
-      <h2>${name}</h2>
-      ${presence ? html`<span class="nav-note">${presence}</span>` : ""}
-      ${note ? html`<span class="hint">${note}</span>` : ""}
-    </div>`;
-    }
     // --- Sidebar ------------------------------------------------------------
     _nav(name, sel, opts = {}) {
-      const html = window.McPanel.html;
       const active = JSON.stringify(sel) === JSON.stringify(this._sel);
-      return html`<button
-      type="button"
-      class="nav ${active ? "active" : ""}"
-      aria-current=${active ? "true" : "false"}
-      @click=${() => this._select(sel)}
-    >
-      ${opts.presence ? html`<span class="dot ${opts.presence}" title=${opts.presence}></span>` : ""}
-      <span class="nav-name">${name}</span>
-      <span class="nav-note">${opts.note || ""}</span>
-    </button>`;
+      return nav(name, active, () => this._select(sel), opts);
     }
     _sidebar() {
       const html = window.McPanel.html;
@@ -661,7 +800,7 @@
             }
           )
         )}
-        ${shown.length ? "" : html`<p class="hint" style="margin:4px 8px">
+        ${shown.length ? "" : html`<p class="hint">
               ${all.length ? "No match" : "None connected yet"}
             </p>`}`;
       };
@@ -692,7 +831,7 @@
           { note: `${count} ${count === 1 ? "device" : "devices"}` }
         );
       })}
-      ${groups.length ? "" : html`<p class="hint" style="margin:4px 8px">
+      ${groups.length ? "" : html`<p class="hint">
             ${!this._groupsReady ? "Unavailable" : find ? "No match" : "None yet. Select a device to create one."}
           </p>`}
     </nav>`;
@@ -711,10 +850,10 @@
         ${KIND_LABEL[kind]}s online
         <b>${this._online(kind)} / ${this._devicesOf(kind).length}</b>
       </button>`;
-      return html`${this._heading("Overview")}
+      return html`${heading("Overview")}
       <div class="tiles">
         ${tile("dnn")} ${tile("rdn")}
-        <div class="card tile" style="cursor:default">
+        <div class="card tile">
           Broadcast Groups<b>${this._groups.length}</b>
         </div>
       </div>
@@ -773,7 +912,7 @@
         this._areaDraft = e.target.value;
       }}
         >
-          ${this._options(this._areaDraft, [
+          ${options(this._areaDraft, [
         ["", "No area"],
         ...this._areas.map((a) => [
           a.area_id,
@@ -788,7 +927,7 @@
         this._groupDraft = e.target.value;
       }}
         >
-          ${this._options(this._groupDraft, [
+          ${options(this._groupDraft, [
         ["", "No group"],
         ...this._groups.map((g) => [
           g.broadcast_group_id,
@@ -823,7 +962,7 @@
     }
     _fdnView(fdn) {
       const html = window.McPanel.html;
-      return html`${this._heading(
+      return html`${heading(
         `FDN ${fdn.device_id}`,
         fdn.presence || "unknown"
       )}
@@ -843,7 +982,7 @@
       const html = window.McPanel.html;
       const t = rdn.telemetry;
       const id = rdn.device_id;
-      const head = this._heading(
+      const head = heading(
         `RDN ${id}`,
         rdn.presence || "unknown",
         this._lastReport(rdn)
@@ -921,7 +1060,7 @@
     }
     _rdnTable() {
       const html = window.McPanel.html;
-      return html`${this._heading("All RDNs")}
+      return html`${heading("All RDNs")}
       <section class="card scroll">
         <table>
           <thead>
@@ -995,7 +1134,7 @@
         })
       );
       const tvs = this._members("tv", group).length;
-      return html`${this._heading(
+      return html`${heading(
         this._groupName(group),
         "",
         tvs ? `Also has ${tvs} AlleycatTV ${tvs === 1 ? "screen" : "screens"}` : ""
@@ -1011,7 +1150,7 @@
         this._addMember = e.target.value;
       }}
             >
-              ${this._options(this._addMember, [
+              ${options(this._addMember, [
         ["", candidates.length ? "Select a device" : "No devices to add"],
         ...candidates
       ])}
@@ -1091,7 +1230,7 @@
       />
     </div>`;
     }
-    _choice(label, value, options, set) {
+    _choice(label, value, choices, set) {
       const html = window.McPanel.html;
       return html`<div>
       <label for=${label}>${label}</label>
@@ -1099,7 +1238,7 @@
         id=${label}
         @change=${(e) => set(e.target.value)}
       >
-        ${this._options(value, options)}
+        ${options(value, choices)}
       </select>
     </div>`;
     }
@@ -1284,13 +1423,13 @@
       if (s.type === "overview") return this._overview();
       if (s.type === "group") return this._groupView(s.id);
       if (s.type === "all") {
-        return s.kind === "rdn" ? this._rdnTable() : html`${this._heading("All FDNs")} ${this._controls()}`;
+        return s.kind === "rdn" ? this._rdnTable() : html`${heading("All FDNs")} ${this._controls()}`;
       }
       const rdn = s.kind === "rdn" && this._rdns.find((d) => d.device_id === s.id);
       if (rdn) return this._rdnView(rdn);
       const fdn = s.kind === "dnn" && this._fdns.find((d) => d.device_id === s.id);
       if (fdn) return this._fdnView(fdn);
-      return html`${this._heading(`${KIND_LABEL[s.kind]} ${s.id}`)}
+      return html`${heading(`${KIND_LABEL[s.kind]} ${s.id}`)}
       <p class="hint">
         This device is not connected. It was removed, or has not been seen since
         Home Assistant restarted.

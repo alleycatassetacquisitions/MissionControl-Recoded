@@ -61,7 +61,7 @@ Sidebar panel (`www/registration/registration-panel.js`):
 - **Active Event** — read-only display; "open Game Master to manage events" hint
 - **Register / Edit player** — same form switches mode; Name + Email + affiliation dropdowns (Faction creatable); edit adds Team + Active
 - Create mode prefills category defaults from Game Master when set
-- Roster: **PDN**, Name, **Team**, Affiliations (chips), **Status**, Created, Email, Poster; **Edit** + **Deactivate**
+- Roster: Player (name + email), **PDN**, **Team**, Affiliations, **Status**, Created, Poster; **Edit** + **Deactivate**
 - Reads via websocket; writes via HA services only
 
 Load order in `configuration.yaml` `frontend.extra_module_url` (panel kit only — full shell order including custom-sidebar is in [`HomeAssist/configuration.yaml`](../../HomeAssist/configuration.yaml)):

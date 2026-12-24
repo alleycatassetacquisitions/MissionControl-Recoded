@@ -18,6 +18,8 @@
  *  - broadcast_group_controller/list_devices | list_areas | list_broadcast_groups
  */
 
+import { heading, nav, options, withLayout } from "../shared/layout";
+
 type Presence = { device_id: string; presence?: string };
 type Fdn = Presence & {
   firmware?: string;
@@ -192,256 +194,7 @@ class DnnPanel extends window.McPanel.Base {
   }
 
   static get styles() {
-    const base = super.styles;
-    const baseArr = Array.isArray(base) ? base : base ? [base] : [];
-    return [
-      ...baseArr,
-      window.McPanel.css`
-        .wrap {
-          max-width: 1400px;
-        }
-        .layout {
-          display: grid;
-          grid-template-columns: 270px minmax(0, 1fr);
-          gap: 20px;
-          align-items: start;
-        }
-        .side {
-          position: sticky;
-          top: 16px;
-          max-height: calc(100vh - 32px);
-          overflow-y: auto;
-          box-sizing: border-box;
-          padding: 12px;
-        }
-        .side-title {
-          display: flex;
-          justify-content: space-between;
-          margin: 18px 8px 6px;
-          font-size: 12px;
-          letter-spacing: 0.08em;
-          color: var(--mc-text-secondary);
-        }
-        .nav {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          width: 100%;
-          padding: 8px;
-          border: 0;
-          border-left: 3px solid transparent;
-          border-radius: 4px;
-          background: transparent;
-          color: var(--mc-text-primary);
-          font: inherit;
-          font-size: 14px;
-          text-align: left;
-          cursor: pointer;
-        }
-        .nav:hover {
-          background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
-        }
-        .nav.active {
-          border-left-color: var(--mc-accent);
-          background: color-mix(in srgb, var(--mc-accent) 16%, transparent);
-        }
-        .nav:focus-visible,
-        .tab:focus-visible,
-        .link:focus-visible {
-          outline: 2px solid var(--mc-accent);
-          outline-offset: -2px;
-        }
-        .nav-name {
-          flex: 1;
-          min-width: 0;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          white-space: nowrap;
-        }
-        .nav-note {
-          font-size: 12px;
-          color: var(--mc-text-secondary);
-          white-space: nowrap;
-        }
-        .dot {
-          flex: none;
-          width: 9px;
-          height: 9px;
-          border-radius: 50%;
-          background: var(--disabled-text-color, #888);
-        }
-        .dot.online {
-          background: var(--mc-color-ok);
-        }
-        .dot.offline {
-          background: var(--mc-color-err);
-        }
-        .main {
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-          min-width: 0;
-        }
-        .title {
-          display: flex;
-          align-items: center;
-          flex-wrap: wrap;
-          gap: 12px;
-        }
-        .title h2 {
-          margin: 0;
-          font-size: 22px;
-          font-weight: 600;
-        }
-        .title .hint {
-          margin-left: auto;
-        }
-        .cols {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-          gap: 16px;
-        }
-        dl {
-          display: grid;
-          grid-template-columns: auto 1fr;
-          gap: 8px 16px;
-          margin: 0;
-          font-size: 14px;
-        }
-        dt {
-          color: var(--mc-text-secondary);
-        }
-        dd {
-          margin: 0;
-          text-align: right;
-          overflow-wrap: anywhere;
-        }
-        .tiles {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-          gap: 16px;
-        }
-        .tile {
-          text-align: left;
-          color: inherit;
-          font: inherit;
-          cursor: pointer;
-        }
-        .tile b {
-          display: block;
-          margin-top: 6px;
-          font-size: 28px;
-          font-weight: 600;
-        }
-        .tabs {
-          display: flex;
-          gap: 4px;
-          border-bottom: 1px solid var(--mc-border-subtle);
-        }
-        .tab {
-          padding: 8px 16px;
-          border: 0;
-          border-bottom: 2px solid transparent;
-          background: transparent;
-          color: var(--mc-text-secondary);
-          font: inherit;
-          font-size: 14px;
-          cursor: pointer;
-        }
-        .tab.active {
-          color: var(--mc-accent);
-          border-bottom-color: var(--mc-accent);
-        }
-        .form {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-          gap: 4px 16px;
-          align-items: end;
-        }
-        .form .wide {
-          grid-column: 1 / -1;
-        }
-        .form input[type="color"] {
-          height: 37px;
-          padding: 3px;
-        }
-        .check {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          min-height: 37px;
-          margin: 0;
-          font-size: 14px;
-          letter-spacing: 0;
-          text-transform: none;
-          color: var(--mc-text-primary);
-        }
-        .check input {
-          width: auto;
-        }
-        .member {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 6px 0;
-          border-bottom: 1px solid var(--mc-border-subtle);
-        }
-        .member:last-child {
-          border-bottom: 0;
-        }
-        .link {
-          flex: 1;
-          padding: 4px 0;
-          border: 0;
-          background: transparent;
-          color: var(--mc-text-primary);
-          font: inherit;
-          font-size: 14px;
-          text-align: left;
-          cursor: pointer;
-        }
-        .link:hover {
-          color: var(--mc-accent);
-        }
-        .scroll {
-          overflow-x: auto;
-        }
-        table {
-          width: 100%;
-          border-collapse: collapse;
-          font-size: 14px;
-        }
-        th,
-        td {
-          padding: 8px 10px;
-          text-align: left;
-          white-space: nowrap;
-          border-bottom: 1px solid var(--mc-border-subtle);
-        }
-        th {
-          font-weight: 500;
-          color: var(--mc-text-secondary);
-        }
-        td .link {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-        }
-        button:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
-        @media (max-width: 800px) {
-          .layout {
-            grid-template-columns: minmax(0, 1fr);
-          }
-          .side {
-            position: static;
-            max-height: 45vh;
-          }
-        }
-      `,
-    ];
+    return withLayout(super.styles);
   }
 
   // --- Data ---------------------------------------------------------------
@@ -758,15 +511,6 @@ class DnnPanel extends window.McPanel.Base {
 
   // --- Building blocks ----------------------------------------------------
 
-  _options(value: string, options: Array<[string, string]>) {
-    return options.map(
-      ([v, label]) =>
-        window.McPanel.html`<option value=${v} .selected=${v === value}>
-          ${label}
-        </option>`
-    );
-  }
-
   _facts(title: string, rows: Array<[string, unknown]>) {
     const html = window.McPanel.html;
     return html`<section class="card">
@@ -783,16 +527,6 @@ class DnnPanel extends window.McPanel.Base {
     </section>`;
   }
 
-  _heading(name: string, presence = "", note = "") {
-    const html = window.McPanel.html;
-    return html`<div class="title">
-      ${presence ? html`<span class="dot ${presence}"></span>` : ""}
-      <h2>${name}</h2>
-      ${presence ? html`<span class="nav-note">${presence}</span>` : ""}
-      ${note ? html`<span class="hint">${note}</span>` : ""}
-    </div>`;
-  }
-
   // --- Sidebar ------------------------------------------------------------
 
   _nav(
@@ -800,20 +534,8 @@ class DnnPanel extends window.McPanel.Base {
     sel: NavTarget,
     opts: { presence?: string; note?: string } = {}
   ) {
-    const html = window.McPanel.html;
     const active = JSON.stringify(sel) === JSON.stringify(this._sel);
-    return html`<button
-      type="button"
-      class="nav ${active ? "active" : ""}"
-      aria-current=${active ? "true" : "false"}
-      @click=${() => this._select(sel)}
-    >
-      ${opts.presence
-        ? html`<span class="dot ${opts.presence}" title=${opts.presence}></span>`
-        : ""}
-      <span class="nav-name">${name}</span>
-      <span class="nav-note">${opts.note || ""}</span>
-    </button>`;
+    return nav(name, active, () => this._select(sel), opts);
   }
 
   _sidebar() {
@@ -849,7 +571,7 @@ class DnnPanel extends window.McPanel.Base {
         )}
         ${shown.length
           ? ""
-          : html`<p class="hint" style="margin:4px 8px">
+          : html`<p class="hint">
               ${all.length ? "No match" : "None connected yet"}
             </p>`}`;
     };
@@ -885,7 +607,7 @@ class DnnPanel extends window.McPanel.Base {
       })}
       ${groups.length
         ? ""
-        : html`<p class="hint" style="margin:4px 8px">
+        : html`<p class="hint">
             ${!this._groupsReady
               ? "Unavailable"
               : find
@@ -913,10 +635,10 @@ class DnnPanel extends window.McPanel.Base {
         ${KIND_LABEL[kind]}s online
         <b>${this._online(kind)} / ${this._devicesOf(kind).length}</b>
       </button>`;
-    return html`${this._heading("Overview")}
+    return html`${heading("Overview")}
       <div class="tiles">
         ${tile("dnn")} ${tile("rdn")}
-        <div class="card tile" style="cursor:default">
+        <div class="card tile">
           Broadcast Groups<b>${this._groups.length}</b>
         </div>
       </div>
@@ -985,7 +707,7 @@ class DnnPanel extends window.McPanel.Base {
             this._areaDraft = (e.target as HTMLSelectElement).value;
           }}
         >
-          ${this._options(this._areaDraft, [
+          ${options(this._areaDraft, [
             ["", "No area"],
             ...this._areas.map((a): [string, string] => [
               a.area_id,
@@ -1000,7 +722,7 @@ class DnnPanel extends window.McPanel.Base {
             this._groupDraft = (e.target as HTMLSelectElement).value;
           }}
         >
-          ${this._options(this._groupDraft, [
+          ${options(this._groupDraft, [
             ["", "No group"],
             ...this._groups.map((g): [string, string] => [
               g.broadcast_group_id,
@@ -1038,7 +760,7 @@ class DnnPanel extends window.McPanel.Base {
 
   _fdnView(fdn: Fdn) {
     const html = window.McPanel.html;
-    return html`${this._heading(
+    return html`${heading(
         `FDN ${fdn.device_id}`,
         fdn.presence || "unknown"
       )}
@@ -1059,7 +781,7 @@ class DnnPanel extends window.McPanel.Base {
     const html = window.McPanel.html;
     const t = rdn.telemetry;
     const id = rdn.device_id;
-    const head = this._heading(
+    const head = heading(
       `RDN ${id}`,
       rdn.presence || "unknown",
       this._lastReport(rdn)
@@ -1140,7 +862,7 @@ class DnnPanel extends window.McPanel.Base {
 
   _rdnTable() {
     const html = window.McPanel.html;
-    return html`${this._heading("All RDNs")}
+    return html`${heading("All RDNs")}
       <section class="card scroll">
         <table>
           <thead>
@@ -1221,7 +943,7 @@ class DnnPanel extends window.McPanel.Base {
         })
     );
     const tvs = this._members("tv", group).length;
-    return html`${this._heading(
+    return html`${heading(
         this._groupName(group),
         "",
         tvs ? `Also has ${tvs} AlleycatTV ${tvs === 1 ? "screen" : "screens"}` : ""
@@ -1237,7 +959,7 @@ class DnnPanel extends window.McPanel.Base {
                 this._addMember = (e.target as HTMLSelectElement).value;
               }}
             >
-              ${this._options(this._addMember, [
+              ${options(this._addMember, [
                 ["", candidates.length ? "Select a device" : "No devices to add"],
                 ...candidates,
               ])}
@@ -1335,7 +1057,7 @@ class DnnPanel extends window.McPanel.Base {
   _choice(
     label: string,
     value: string,
-    options: Array<[string, string]>,
+    choices: Array<[string, string]>,
     set: (v: string) => void
   ) {
     const html = window.McPanel.html;
@@ -1345,7 +1067,7 @@ class DnnPanel extends window.McPanel.Base {
         id=${label}
         @change=${(e: Event) => set((e.target as HTMLSelectElement).value)}
       >
-        ${this._options(value, options)}
+        ${options(value, choices)}
       </select>
     </div>`;
   }
@@ -1542,7 +1264,7 @@ class DnnPanel extends window.McPanel.Base {
     if (s.type === "all") {
       return s.kind === "rdn"
         ? this._rdnTable()
-        : html`${this._heading("All FDNs")} ${this._controls()}`;
+        : html`${heading("All FDNs")} ${this._controls()}`;
     }
     const rdn =
       s.kind === "rdn" && this._rdns.find((d) => d.device_id === s.id);
@@ -1550,7 +1272,7 @@ class DnnPanel extends window.McPanel.Base {
     const fdn =
       s.kind === "dnn" && this._fdns.find((d) => d.device_id === s.id);
     if (fdn) return this._fdnView(fdn);
-    return html`${this._heading(`${KIND_LABEL[s.kind]} ${s.id}`)}
+    return html`${heading(`${KIND_LABEL[s.kind]} ${s.id}`)}
       <p class="hint">
         This device is not connected. It was removed, or has not been seen since
         Home Assistant restarted.

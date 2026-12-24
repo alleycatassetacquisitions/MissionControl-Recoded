@@ -1,5 +1,406 @@
 "use strict";
 (() => {
+  // src/shared/layout.ts
+  var layoutStyles = window.McPanel.css`
+  .wrap {
+    max-width: 1400px;
+    padding-top: 0;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  /* Sticky so save / error messages stay in view on long pages. */
+  .page-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    align-items: center;
+    min-height: 40px;
+    padding-top: 1rem;
+    background-color: var(--mc-bg-primary);
+  }
+  .header-actions {
+    min-width: 0;
+  }
+  .feedback {
+    overflow-wrap: anywhere;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  /* Sidebar */
+  .side {
+    position: sticky;
+    top: 88px;
+    max-height: calc(100vh - 104px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 12px;
+  }
+  .side-title {
+    display: flex;
+    justify-content: space-between;
+    margin: 18px 8px 6px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--mc-text-secondary);
+  }
+  .side-title:first-child {
+    margin-top: 4px;
+  }
+  .side .hint {
+    margin: 4px 8px;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .nav:hover {
+    background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
+  }
+  .nav.active {
+    border-left-color: var(--mc-accent);
+    background: color-mix(in srgb, var(--mc-accent) 16%, transparent);
+  }
+  .nav-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nav-note {
+    font-size: 12px;
+    color: var(--mc-text-secondary);
+    white-space: nowrap;
+  }
+  .dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--disabled-text-color, #888);
+  }
+  .dot.online {
+    background: var(--mc-color-ok);
+  }
+  .dot.offline {
+    background: var(--mc-color-err);
+  }
+
+  /* Main column */
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .page {
+    display: contents;
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .title h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .title .hint,
+  .title .title-actions {
+    margin-left: auto;
+  }
+  .title-actions,
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .actions {
+    margin-top: 14px;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 16px;
+  }
+  .card-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .card-top .card-header {
+    flex: 1;
+  }
+  .card-body > .hint:first-child {
+    margin-top: 0;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 16px;
+    margin: 0;
+    font-size: 14px;
+  }
+  dt {
+    color: var(--mc-text-secondary);
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+  }
+  .tile {
+    text-align: left;
+    color: inherit;
+    font: inherit;
+  }
+  button.tile {
+    cursor: pointer;
+  }
+  .tile b {
+    display: block;
+    margin-top: 6px;
+    font-size: 28px;
+    font-weight: 600;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  .tab {
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--mc-text-secondary);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab.active {
+    color: var(--mc-accent);
+    border-bottom-color: var(--mc-accent);
+  }
+
+  /* Forms */
+  .form {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 4px 16px;
+    align-items: end;
+  }
+  .form .wide {
+    grid-column: 1 / -1;
+  }
+  input[type="color"] {
+    height: 37px;
+    padding: 3px;
+  }
+  input[type="checkbox"] {
+    width: auto;
+  }
+  input[type="range"] {
+    padding: 4px 0;
+    accent-color: var(--mc-accent);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 37px;
+    margin: 0;
+    font-size: 14px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--mc-text-primary);
+  }
+  .inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .inline button {
+    flex: none;
+  }
+  .btn-danger,
+  .btn.btn-danger {
+    padding: 6px 12px;
+    border: 1px solid var(--mc-color-err);
+    border-radius: var(--mc-radius-btn);
+    background: transparent;
+    color: var(--mc-color-err);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .btn-danger:hover {
+    background: color-mix(in srgb, var(--mc-color-err) 12%, transparent);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .nav:focus-visible,
+  .tab:focus-visible,
+  .link:focus-visible,
+  .tile:focus-visible,
+  .btn:focus-visible,
+  .btn-primary:focus-visible,
+  .btn-ghost:focus-visible,
+  .btn-danger:focus-visible {
+    outline: 2px solid var(--mc-accent);
+    outline-offset: -2px;
+  }
+
+  /* Rows and tables */
+  .member {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--mc-border-subtle);
+    font-size: 14px;
+  }
+  .member:last-child {
+    border-bottom: 0;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .link {
+    flex: 1;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .link:hover {
+    color: var(--mc-accent);
+  }
+  a {
+    color: var(--mc-accent);
+    overflow-wrap: anywhere;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  th,
+  td {
+    padding: 8px 10px;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  th {
+    font-weight: 500;
+    color: var(--mc-text-secondary);
+  }
+  td .link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .empty.error {
+    text-align: left;
+  }
+  .empty.error strong {
+    color: var(--mc-color-err);
+  }
+
+  /* Dialogs */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.65);
+  }
+  .dialog {
+    box-sizing: border-box;
+    width: min(440px, 94vw);
+    max-height: 90vh;
+    overflow: auto;
+    padding: 20px;
+    border: 1px solid var(--mc-border-input);
+    border-radius: var(--mc-radius-card);
+    background: var(--mc-bg-card);
+  }
+  .dialog.wide {
+    width: min(760px, 94vw);
+  }
+
+  @media (max-width: 800px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .side {
+      position: static;
+      max-height: 45vh;
+    }
+  }
+`;
+  function withLayout(base, own) {
+    return [base, layoutStyles, own ?? []].flat(2);
+  }
+  var ESC = {
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;"
+  };
+  var esc = (s) => s.replace(/[&<>"']/g, (c) => ESC[c]);
+  function navHtml(key, name, active, opts = {}) {
+    return `<button type="button" class="nav ${active ? "active" : ""}"
+      aria-current="${active}" data-nav="${esc(key)}">
+    ${opts.presence ? `<span class="dot ${esc(opts.presence)}"></span>` : ""}
+    <span class="nav-name" title="${esc(name)}">${esc(name)}</span>
+    <span class="nav-note">${esc(opts.note || "")}</span>
+  </button>`;
+  }
+
   // src/panels/bug-buster-panel.ts
   var BugBusterPanel = class extends window.McPanel.Base {
     constructor() {
@@ -33,10 +434,76 @@
       this._termConnected = false;
       this._termVmid = null;
       this._resizeObs = null;
-      this._popoutKind = null;
-      this._onPopoutKeydown = (ev) => {
-        if (ev.key === "Escape" && this._popoutKind) this._closePopout();
-      };
+      this._page = "overview";
+    }
+    static get styles() {
+      return withLayout(
+        super.styles,
+        window.McPanel.css`
+        /* Pages that hold a live log or console fill the window. */
+        .fill {
+          display: flex;
+          flex-direction: column;
+          box-sizing: border-box;
+          height: calc(100vh - 170px);
+          min-height: 340px;
+        }
+        #mqtt-log {
+          flex: 1;
+          min-height: 0;
+          margin-top: 12px;
+          overflow: auto;
+          overscroll-behavior: contain;
+          font-size: 13px;
+        }
+        .mqtt-row {
+          display: grid;
+          grid-template-columns: 90px 1fr auto;
+          gap: 4px 10px;
+          padding: 6px 0;
+          border-bottom: 1px solid var(--mc-border-subtle);
+        }
+        .mqtt-row .ts,
+        .mqtt-row .kind {
+          color: var(--mc-text-secondary);
+        }
+        .mqtt-row .topic {
+          color: var(--mc-accent);
+          overflow-wrap: anywhere;
+        }
+        .mqtt-row.binary .kind {
+          color: var(--mc-magenta);
+        }
+        .mqtt-row .payload {
+          grid-column: 1 / -1;
+          margin: 0;
+          font: inherit;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+        #mqtt-filter {
+          flex: 1;
+          width: auto;
+          min-width: 160px;
+        }
+        .preset.is-active {
+          background: color-mix(in srgb, var(--mc-accent) 18%, transparent);
+        }
+        #xterm {
+          flex: 1;
+          min-height: 0;
+          box-sizing: border-box;
+          padding: 8px;
+          overflow: hidden;
+          border: 1px solid var(--mc-border-input);
+          border-radius: var(--mc-radius-card);
+          background: #070b14;
+        }
+        td.mono {
+          font-family: "Share Tech Mono", ui-monospace, monospace;
+        }
+      `
+      );
     }
     set panel(p) {
       this._panel = p;
@@ -61,7 +528,6 @@
         }
       }
       this._unsubs = [];
-      this._closePopout();
       this._closeTerm(true);
       if (this._resizeObs) {
         this._resizeObs.disconnect();
@@ -89,6 +555,7 @@
       } catch (err) {
         this._proxmoxError = err.message || String(err);
         this._proxmoxErrorKind = "other";
+        this._paintHosts();
         this._paintHeader();
       }
     }
@@ -171,190 +638,107 @@
     }
     _bind() {
       const root = this.shadowRoot;
-      const toggleMqttPause = () => {
+      const on = (id, fn) => root.getElementById(id).addEventListener("click", fn);
+      root.getElementById("side").addEventListener("click", (ev) => {
+        const key = ev.target.closest("[data-nav]")?.dataset.nav;
+        if (!key) return;
+        if (key.startsWith("guest:")) this._selectHost(key.slice(6));
+        else this._showPage(key);
+      });
+      on("btn-refresh", async () => {
+        await Promise.all([this._loadHosts(), this._loadHealth(), this._loadDeviceLogs()]);
+      });
+      on("mqtt-pause", (ev) => {
         this._mqttPaused = !this._mqttPaused;
-        this._syncMqttPauseButtons();
-      };
-      const clearMqtt = () => {
+        ev.currentTarget.textContent = this._mqttPaused ? "Resume" : "Pause";
+      });
+      on("mqtt-clear", () => {
         this._mqtt = [];
         this._paintMqtt(true);
-      };
-      const onMqttFilter = (ev) => {
+      });
+      root.getElementById("mqtt-filter").addEventListener("input", (ev) => {
         this._mqttFilter = ev.target.value.trim();
-        const otherId = ev.target.id === "mqtt-filter" ? "mqtt-filter-pop" : "mqtt-filter";
-        const other = root.getElementById(otherId);
-        if (other && other.value !== ev.target.value) other.value = ev.target.value;
         this._syncMqttPresetButtons();
         this._paintMqtt(true);
-      };
-      const onMqttPreset = (ev) => {
+      });
+      on("mqtt-presets", (ev) => {
         const btn = ev.target.closest("[data-mqtt-prefix]");
-        if (!btn || btn.disabled) return;
-        this._setMqttFilter(btn.getAttribute("data-mqtt-prefix") || "");
-      };
-      root.getElementById("mqtt-pause")?.addEventListener("click", toggleMqttPause);
-      root.getElementById("mqtt-pause-pop")?.addEventListener("click", toggleMqttPause);
-      root.getElementById("mqtt-clear")?.addEventListener("click", clearMqtt);
-      root.getElementById("mqtt-clear-pop")?.addEventListener("click", clearMqtt);
-      root.getElementById("mqtt-filter")?.addEventListener("input", onMqttFilter);
-      root.getElementById("mqtt-filter-pop")?.addEventListener("input", onMqttFilter);
-      root.getElementById("mqtt-presets")?.addEventListener("click", onMqttPreset);
-      root.getElementById("mqtt-presets-pop")?.addEventListener("click", onMqttPreset);
-      root.getElementById("term-connect")?.addEventListener("click", () => this._connectTerm());
-      root.getElementById("term-disconnect")?.addEventListener("click", () => this._closeTerm());
-      root.getElementById("term-connect-pop")?.addEventListener("click", () => this._connectTerm());
-      root.getElementById("term-disconnect-pop")?.addEventListener("click", () => this._closeTerm());
-      root.getElementById("host-refresh")?.addEventListener("click", () => this._loadHosts());
-      root.getElementById("health-refresh")?.addEventListener("click", () => this._loadHealth());
-      const refreshLogs = () => this._loadDeviceLogs();
-      const prevLogs = () => {
+        if (btn) this._setMqttFilter(btn.dataset.mqttPrefix);
+      });
+      on("term-connect", () => this._connectTerm());
+      on("term-disconnect", () => this._closeTerm());
+      on("logs-prev", () => {
         if (this._logsPage > 1) this._loadDeviceLogs(this._logsPage - 1);
-      };
-      const nextLogs = () => {
+      });
+      on("logs-next", () => {
         if (this._deviceLogs.length >= this._logsPerPage) {
           this._loadDeviceLogs(this._logsPage + 1);
         }
-      };
-      root.getElementById("logs-refresh")?.addEventListener("click", refreshLogs);
-      root.getElementById("logs-refresh-pop")?.addEventListener("click", refreshLogs);
-      root.getElementById("logs-prev")?.addEventListener("click", prevLogs);
-      root.getElementById("logs-prev-pop")?.addEventListener("click", prevLogs);
-      root.getElementById("logs-next")?.addEventListener("click", nextLogs);
-      root.getElementById("logs-next-pop")?.addEventListener("click", nextLogs);
-      root.getElementById("mqtt-popout")?.addEventListener("click", () => this._openPopout("mqtt"));
-      root.getElementById("logs-popout")?.addEventListener("click", () => this._openPopout("logs"));
-      root.getElementById("term-popout")?.addEventListener("click", () => this._openPopout("term"));
-      root.getElementById("popout-close")?.addEventListener("click", () => this._closePopout());
-      root.getElementById("pane-popout")?.addEventListener("click", (ev) => {
-        if (ev.target === root.getElementById("pane-popout")) this._closePopout();
       });
     }
-    _syncMqttPauseButtons() {
-      const label = this._mqttPaused ? "Resume" : "Pause";
-      for (const id of ["mqtt-pause", "mqtt-pause-pop"]) {
-        const btn = this.shadowRoot?.getElementById(id);
-        if (btn) btn.textContent = label;
-      }
-    }
-    _openPopout(kind) {
-      if (!kind || !["mqtt", "logs", "term"].includes(kind)) return;
-      if (this._popoutKind && this._popoutKind !== kind) this._closePopout();
+    _showPage(page) {
+      this._page = page;
       const root = this.shadowRoot;
-      const overlay = root.getElementById("pane-popout");
-      const title = root.getElementById("popout-title");
-      if (!overlay || !title) return;
-      this._popoutKind = kind;
-      const titles = { mqtt: "MQTT", logs: "Device logs", term: "Console" };
-      title.textContent = titles[kind] || "Pop out";
-      for (const k of ["mqtt", "logs", "term"]) {
-        const body = root.getElementById(`popout-${k}-body`);
-        const tools = root.getElementById(`popout-${k}-tools`);
-        if (body) body.hidden = k !== kind;
-        if (tools) tools.hidden = k !== kind;
+      for (const p of ["overview", "mqtt", "logs", "guest"]) {
+        root.getElementById(`page-${p}`).hidden = p !== page;
       }
-      if (kind === "mqtt") {
-        const filter = root.getElementById("mqtt-filter-pop");
-        if (filter) filter.value = this._mqttFilter;
-        this._syncMqttPauseButtons();
-        this._paintMqtt(true);
-      } else if (kind === "logs") {
-        this._paintDeviceLogs();
-      } else if (kind === "term") {
-        this._reparentTerm(true);
-        this._syncTermLabels();
+      this._paintNav();
+      if (page === "mqtt") {
+        const log = root.getElementById("mqtt-log");
+        log.scrollTop = log.scrollHeight;
       }
-      overlay.hidden = false;
-      overlay.setAttribute("aria-hidden", "false");
-      document.addEventListener("keydown", this._onPopoutKeydown);
-      root.getElementById("popout-close")?.focus();
+      if (page === "guest") this._syncTermLabels();
     }
-    _closePopout() {
-      if (!this._popoutKind) return;
-      const wasTerm = this._popoutKind === "term";
+    _paintNav() {
       const root = this.shadowRoot;
-      const overlay = root?.getElementById("pane-popout");
-      this._popoutKind = null;
-      if (wasTerm) this._reparentTerm(false);
-      if (overlay) {
-        overlay.hidden = true;
-        overlay.setAttribute("aria-hidden", "true");
-      }
-      document.removeEventListener("keydown", this._onPopoutKeydown);
-      requestAnimationFrame(() => this._fitNow());
-    }
-    _reparentTerm(intoPopout) {
-      const root = this.shadowRoot;
-      if (!root) return;
-      const xterm = root.getElementById("xterm");
-      const inlineSlot = root.getElementById("term-inline-slot");
-      const popSlot = root.getElementById("term-pop-slot");
-      const placeholder = root.getElementById("term-popped-placeholder");
-      if (!xterm || !inlineSlot || !popSlot) return;
-      if (intoPopout) {
-        if (xterm.parentElement !== popSlot) popSlot.appendChild(xterm);
-        if (placeholder) placeholder.hidden = false;
-      } else {
-        if (xterm.parentElement !== inlineSlot) {
-          if (placeholder) inlineSlot.insertBefore(xterm, placeholder);
-          else inlineSlot.appendChild(xterm);
-        }
-        if (placeholder) placeholder.hidden = true;
-      }
-      if (this._resizeObs) {
-        this._resizeObs.disconnect();
-        this._resizeObs.observe(xterm);
-      }
-      requestAnimationFrame(() => this._fitNow());
+      const page = this._page;
+      const bad = this._health.filter((h) => !h.ok).length;
+      root.getElementById("nav-pages").innerHTML = navHtml("overview", "Overview", page === "overview", {
+        note: bad ? `${bad} not responding` : ""
+      }) + navHtml("mqtt", "MQTT messages", page === "mqtt") + navHtml("logs", "Device crash logs", page === "logs");
+      const online = this._hosts.filter((h) => h.online).length;
+      root.getElementById("host-count").textContent = `${online} of ${this._hosts.length} online`;
+      root.getElementById("nav-guests").innerHTML = this._hosts.length ? this._hosts.map(
+        (h) => navHtml(
+          `guest:${h.vmid}`,
+          h.name || String(h.vmid),
+          page === "guest" && Number(h.vmid) === Number(this._selected),
+          {
+            presence: h.online ? "online" : "offline",
+            note: `${h.kind === "qemu" ? "VM" : "CT"} ${h.vmid}`
+          }
+        )
+      ).join("") : `<p class="hint">${this._proxmoxError || this._polledAt ? "None available. See Overview." : "Waiting for Proxmox\u2026"}</p>`;
     }
     _syncTermLabels() {
       const root = this.shadowRoot;
-      if (!root) return;
-      const host = this._selected ? this._hostByVmid(this._selected) : null;
-      const hostText = host ? `${host.name} (CT ${host.vmid})` : "No host selected";
-      for (const id of ["term-host", "term-host-pop"]) {
-        const el = root.getElementById(id);
-        if (el) el.textContent = hostText;
-      }
-      const state = root.getElementById("term-state")?.textContent || "Disconnected";
-      const statePop = root.getElementById("term-state-pop");
-      if (statePop) statePop.textContent = state;
+      const host = this._hostByVmid(this._selected);
+      root.getElementById("term-host").textContent = host?.name || "Guest";
+      root.getElementById("term-dot").className = `dot ${host?.online ? "online" : "offline"}`;
+      root.getElementById("term-meta").textContent = host ? [host.kind === "qemu" ? "VM" : "Container", host.vmid, host.node && `on ${host.node}`, host.status].filter(Boolean).join(" ") : "";
+      root.getElementById("term-connect").disabled = !host?.online || this._termConnected;
+      root.getElementById("term-disconnect").disabled = !this._termConnected;
     }
     _paintHealth() {
       const el = this.shadowRoot.getElementById("health-list");
-      if (!el) return;
-      if (!this._health.length) {
-        el.innerHTML = `<p class="empty">No companion health yet.</p>`;
-        return;
-      }
-      el.innerHTML = this._health.map((h) => {
-        const ok = !!h.ok;
+      el.innerHTML = this._health.length ? this._health.map((h) => {
         const status = h.status != null ? `HTTP ${h.status}` : h.error || "\u2014";
-        const url = h.url ? String(h.url) : "";
-        const urlHtml = url ? `<a class="muted" href="${this._esc(url)}" target="_blank" rel="noopener noreferrer">${this._esc(url)}</a>` : `<span class="muted">not configured</span>`;
-        return `<div class="health-row ${ok ? "ok" : "bad"}">
-        <strong>${this._esc(h.key)}</strong>
-        <span class="status">${this._esc(status)}</span>
-        ${urlHtml}
-      </div>`;
-      }).join("");
+        const url = h.url ? this._esc(h.url) : "";
+        return `<div class="member">
+            <span class="dot ${h.ok ? "online" : "offline"}"></span>
+            <span class="grow">${this._esc(h.key)}
+              <div class="nav-note">${url ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${url}</a>` : "Not set in Core Configurator"}</div>
+            </span>
+            <span class="nav-note" style="white-space:normal">${this._esc(status)}</span>
+          </div>`;
+      }).join("") : `<span class="hint">No health reports yet.</span>`;
+      this._paintNav();
     }
     _paintDeviceLogs() {
       const root = this.shadowRoot;
-      const metaText = this._logsLoading ? "Loading\u2026" : `Page ${this._logsPage} \xB7 ${this._deviceLogs.length} row${this._deviceLogs.length === 1 ? "" : "s"}`;
-      for (const id of ["logs-meta", "logs-meta-pop"]) {
-        const meta = root.getElementById(id);
-        if (meta) meta.textContent = metaText;
-      }
-      const prevDisabled = this._logsLoading || this._logsPage <= 1;
-      const nextDisabled = this._logsLoading || this._deviceLogs.length < this._logsPerPage;
-      for (const id of ["logs-prev", "logs-prev-pop"]) {
-        const prev = root.getElementById(id);
-        if (prev) prev.disabled = prevDisabled;
-      }
-      for (const id of ["logs-next", "logs-next-pop"]) {
-        const next = root.getElementById(id);
-        if (next) next.disabled = nextDisabled;
-      }
+      root.getElementById("logs-meta").textContent = this._logsLoading ? "Loading\u2026" : `Page ${this._logsPage}`;
+      root.getElementById("logs-prev").disabled = this._logsLoading || this._logsPage <= 1;
+      root.getElementById("logs-next").disabled = this._logsLoading || this._deviceLogs.length < this._logsPerPage;
       let html;
       if (this._logsError) {
         html = `<div class="empty error"><strong>Device logs unavailable</strong><p>${this._esc(this._logsError)}</p></div>`;
@@ -364,15 +748,15 @@
         html = `<p class="empty">No device crash logs yet.</p>`;
       } else {
         html = `
-      <table class="logs-table">
+      <table>
         <thead>
           <tr>
             <th>Received</th>
             <th>MAC</th>
-            <th>#</th>
-            <th>Reset</th>
+            <th>Crash #</th>
+            <th>Reset reason</th>
             <th>Uptime</th>
-            <th>Version</th>
+            <th>Firmware</th>
             <th>Task</th>
           </tr>
         </thead>
@@ -381,10 +765,7 @@
         </tbody>
       </table>`;
       }
-      for (const id of ["logs-list", "logs-list-pop"]) {
-        const el = root.getElementById(id);
-        if (el) el.innerHTML = html;
-      }
+      root.getElementById("logs-list").innerHTML = html;
     }
     _logRow(row) {
       const received = this._fmtWhen(row.received_at);
@@ -419,11 +800,10 @@
       const hadSession = this._termConnected || Boolean(this._termUnsub) || Boolean(this._term);
       const switchingAway = hadSession && this._termVmid != null && Number(this._termVmid) !== next;
       this._selected = next;
-      this._paintHosts();
-      this._syncTermLabels();
+      this._showPage("guest");
       if (switchingAway) {
         void this._closeTerm(true).then(() => {
-          this._feedback("Console disconnected \u2014 click Connect for the selected guest", "warn");
+          this._feedback("Previous console closed. Click Connect to open this one", "warn");
         });
       }
     }
@@ -453,7 +833,7 @@
     }
     async _connectTerm() {
       if (!this._selected) {
-        this._feedback("Select an LXC first", "warn");
+        this._feedback("Select a guest first", "warn");
         return;
       }
       const host = this._hostByVmid(this._selected);
@@ -462,28 +842,26 @@
         return;
       }
       if (!host.online) {
-        this._feedback("Container is offline", "warn");
+        this._feedback("This guest is offline", "warn");
         return;
       }
       await this._closeTerm(true);
       try {
         await this._ensureXterm();
       } catch (err) {
-        this._feedback(`xterm failed to load: ${err.message}`, "error");
+        this._feedback(`xterm failed to load: ${err.message}`, "err");
         return;
       }
       const Term = window.Terminal?.Terminal || window.Terminal;
       if (!Term) {
-        this._feedback("xterm.js did not load", "error");
+        this._feedback("xterm.js did not load", "err");
         return;
       }
       const hold = this.shadowRoot.getElementById("xterm");
       if (!hold) {
-        this._feedback("Console mount missing", "error");
+        this._feedback("Console mount missing", "err");
         return;
       }
-      if (this._popoutKind === "term") this._reparentTerm(true);
-      else this._reparentTerm(false);
       hold.innerHTML = "";
       const term = new Term({
         cursorBlink: true,
@@ -519,15 +897,15 @@
           if (!this._termConnected) return;
           this.hass.connection.sendMessage({ type: "bug_buster/term_data", data });
         });
-        this._setTermState(`Connected \xB7 ${host.name}`);
+        this._setTermState("Connected");
         this._feedback(`Console opened on ${host.name}`, "ok");
       } catch (err) {
-        this._feedback(`Console failed: ${err.message}`, "error");
+        this._feedback(`Console failed: ${err.message}`, "err");
         this._setTermState("Disconnected");
       }
     }
     _fitNow() {
-      if (!this._term) return;
+      if (!this._term || !this.shadowRoot.getElementById("xterm").clientHeight) return;
       try {
         this._fit?.fit();
       } catch (_) {
@@ -587,42 +965,19 @@
       if (!silent) this._feedback("Console disconnected", "ok");
     }
     _setTermState(text) {
-      for (const id of ["term-state", "term-state-pop"]) {
-        const el = this.shadowRoot?.getElementById(id);
-        if (el) el.textContent = text;
-      }
-    }
-    _feedback(msg, kind = "ok") {
-      const el = this.shadowRoot.getElementById("feedback");
+      const el = this.shadowRoot?.getElementById("term-state");
       if (!el) return;
-      el.textContent = msg;
-      el.className = `feedback ${kind}`;
+      el.textContent = text;
+      this._syncTermLabels();
     }
     _paintHeader() {
       const root = this.shadowRoot;
-      const poll = root.getElementById("poll-meta");
-      if (poll) {
-        const when = this._polledAt ? new Date(this._polledAt * 1e3).toLocaleTimeString() : "never";
-        const host = this._proxmoxUrl ? this._proxmoxUrl.replace(/^https?:\/\//, "") : "Proxmox";
-        const errLabel = {
-          auth: "token rejected",
-          connect: "unreachable",
-          other: this._proxmoxError ? "error" : ""
-        }[this._proxmoxErrorKind] || (this._proxmoxError ? "error" : "");
-        poll.textContent = errLabel ? `${host} \xB7 ${when} \xB7 ${errLabel}` : `${host} \xB7 ${when}`;
-        poll.classList.toggle("error", Boolean(this._proxmoxError));
-      }
-      const hostCount = root.getElementById("host-count");
-      if (hostCount) {
-        const online = this._hosts.filter((h) => h.online).length;
-        hostCount.textContent = `${online}/${this._hosts.length} online`;
-      }
-      const mqttMeta = root.getElementById("mqtt-meta");
-      if (mqttMeta) {
-        const cutoff = Date.now() - 5e3;
-        this._mqttWindow = this._mqttWindow.filter((t) => t > cutoff);
-        mqttMeta.textContent = `${this._mqttTopic} \xB7 ${this._mqttCount} msgs \xB7 ${(this._mqttWindow.length / 5).toFixed(1)}/s`;
-      }
+      const when = this._polledAt ? `Last checked ${new Date(this._polledAt * 1e3).toLocaleTimeString()}` : "Not checked yet";
+      root.getElementById("poll-meta").textContent = when;
+      const cutoff = Date.now() - 5e3;
+      this._mqttWindow = this._mqttWindow.filter((t) => t > cutoff);
+      const rate = `${(this._mqttWindow.length / 5).toFixed(1)} per second`;
+      root.getElementById("mqtt-meta").textContent = `${this._mqttTopic} \xB7 ${this._mqttCount} received \xB7 ${rate}`;
     }
     _emptyFleet() {
       if (this._proxmoxErrorKind === "auth") {
@@ -652,58 +1007,27 @@
     </div>`;
     }
     _paintHosts() {
-      const list = this.shadowRoot.getElementById("host-grid");
-      if (!list) return;
-      if (!this._hosts.length) {
-        list.innerHTML = this._emptyFleet();
-        return;
-      }
-      list.innerHTML = this._hosts.map((h) => {
-        const selected = Number(h.vmid) === Number(this._selected) ? " selected" : "";
-        const online = h.online ? "online" : "offline";
-        return `
-        <button class="host-card ${online}${selected}" data-vmid="${h.vmid}">
-          <div class="host-top">
-            <span class="pip ${online}"></span>
-            <strong>${this._esc(h.name)}</strong>
-            <span class="ctid">${h.kind === "qemu" ? "VM" : "CT"} ${h.vmid}</span>
-          </div>
-          <div class="host-meta">
-            <span>${h.online ? "Online" : "Offline"}</span>
-            <span>${this._esc(h.node || "")}</span>
-            <span>${this._esc(h.status || "")}</span>
-          </div>
-        </button>`;
-      }).join("");
-      list.querySelectorAll(".host-card").forEach((btn) => {
-        btn.addEventListener("click", () => this._selectHost(btn.dataset.vmid));
-      });
+      const online = this._hosts.filter((h) => h.online).length;
+      this.shadowRoot.getElementById("proxmox-state").innerHTML = this._hosts.length ? `<dl>
+          <dt>Address</dt><dd>${this._esc((this._proxmoxUrl || "").replace(/^https?:\/\//, "") || "\u2014")}</dd>
+          <dt>Guests online</dt><dd>${online} of ${this._hosts.length}</dd>
+        </dl>
+        ${this._proxmoxError ? `<p class="hint">Last check failed: ${this._esc(this._proxmoxError)}</p>` : `<p class="hint">Select a guest on the left to open its console.</p>`}` : this._emptyFleet();
+      this._paintNav();
       this._syncTermLabels();
     }
     _setMqttFilter(prefix) {
       this._mqttFilter = String(prefix || "");
-      const root = this.shadowRoot;
-      for (const id of ["mqtt-filter", "mqtt-filter-pop"]) {
-        const el = root.getElementById(id);
-        if (el) el.value = this._mqttFilter;
-      }
+      this.shadowRoot.getElementById("mqtt-filter").value = this._mqttFilter;
       this._syncMqttPresetButtons();
       this._paintMqtt(true);
     }
     _syncMqttPresetButtons() {
-      const root = this.shadowRoot;
-      for (const id of ["mqtt-presets", "mqtt-presets-pop"]) {
-        const wrap = root.getElementById(id);
-        if (!wrap) continue;
-        for (const btn of wrap.querySelectorAll("[data-mqtt-prefix]")) {
-          if (btn.disabled) {
-            btn.classList.remove("is-active");
-            continue;
-          }
-          const prefix = btn.getAttribute("data-mqtt-prefix") || "";
-          btn.classList.toggle("is-active", this._mqttFilter === prefix);
-        }
-      }
+      this.shadowRoot.querySelectorAll("[data-mqtt-prefix]").forEach((btn) => {
+        const active = this._mqttFilter === btn.dataset.mqttPrefix;
+        btn.classList.toggle("is-active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      });
     }
     _mqttMatch(item) {
       if (!this._mqttFilter) return true;
@@ -714,59 +1038,32 @@
       }
       return topic.includes(q) || String(item.text || "").toLowerCase().includes(q);
     }
-    _mqttLogTargets() {
-      const root = this.shadowRoot;
-      if (!root) return [];
-      const ids = ["mqtt-log"];
-      if (this._popoutKind === "mqtt" || root.getElementById("mqtt-log-pop")) {
-        ids.push("mqtt-log-pop");
-      }
-      return ids.map((id) => root.getElementById(id)).filter(Boolean);
-    }
     _paintMqtt(rebuild) {
       if (!rebuild) return;
       const rows = this._mqtt.filter((m) => this._mqttMatch(m));
-      const html = rows.length ? rows.map((m) => this._mqttRow(m)).join("") : `<p class="empty">No MQTT messages yet.</p>`;
-      for (const log of this._mqttLogTargets()) {
-        log.innerHTML = html;
-        log.scrollTop = log.scrollHeight;
-      }
+      const log = this.shadowRoot.getElementById("mqtt-log");
+      log.innerHTML = rows.length ? rows.map((m) => this._mqttRow(m)).join("") : `<p class="empty">${this._mqtt.length ? "No messages match this filter." : "No MQTT messages yet."}</p>`;
+      log.scrollTop = log.scrollHeight;
     }
     _appendMqtt(item) {
       if (!this._mqttMatch(item)) return;
-      const row = this._mqttRow(item);
-      for (const log of this._mqttLogTargets()) {
-        const empty = log.querySelector(".empty");
-        if (empty) empty.remove();
-        log.insertAdjacentHTML("beforeend", row);
-        while (log.children.length > 200) log.removeChild(log.firstChild);
-        log.scrollTop = log.scrollHeight;
-      }
+      const log = this.shadowRoot.getElementById("mqtt-log");
+      log.querySelector(".empty")?.remove();
+      log.insertAdjacentHTML("beforeend", this._mqttRow(item));
+      while (log.children.length > 200) log.removeChild(log.firstChild);
+      log.scrollTop = log.scrollHeight;
     }
     _mqttRow(item) {
       const ts = item.ts ? new Date(item.ts * 1e3).toLocaleTimeString() : "";
       const kind = item.kind || "text";
-      const retain = item.retain ? " retain" : "";
       const extra = item.hex ? `
 ${item.hex}` : "";
-      return `<div class="mqtt-row ${kind}${retain}">
+      return `<div class="mqtt-row ${kind}">
       <span class="ts">${this._esc(ts)}</span>
       <span class="topic">${this._esc(item.topic)}</span>
-      <span class="kind">${this._esc(kind)}</span>
+      <span class="kind">${this._esc(kind)}${item.retain ? ", retained" : ""}</span>
       <pre class="payload">${this._esc(item.text || "")}${this._esc(extra)}</pre>
     </div>`;
-    }
-    _fmtBytes(n) {
-      const v = Number(n) || 0;
-      if (v < 1024) return `${v} B`;
-      const units = ["KB", "MB", "GB", "TB"];
-      let x = v / 1024;
-      let i = 0;
-      while (x >= 1024 && i < units.length - 1) {
-        x /= 1024;
-        i += 1;
-      }
-      return `${x.toFixed(x >= 10 ? 0 : 1)} ${units[i]}`;
     }
     _fmtUptime(sec) {
       let s = Math.max(0, Number(sec) || 0);
@@ -783,498 +1080,94 @@ ${item.hex}` : "";
       return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
     }
     _render() {
+      const presets = [
+        ["", "All"],
+        ["mc/tv/", "AlleycatTV"],
+        ["mc/dnn/", "FDN"],
+        ["mc/rdn/", "RDN"]
+      ];
       this.shadowRoot.innerHTML = `
-      <style>
-        @import url("/local/bug_buster/alleycat-panel.css");
-        @import url("/local/bug_buster/vendor/xterm.css");
-        :host {
-          display: block;
-          position: relative;
-          box-sizing: border-box;
-          /* Fill HA content area; keep a viewport floor when the parent height is indefinite. */
-          height: 100%;
-          min-height: calc(100dvh - var(--header-height, 56px));
-          background: var(--primary-background-color, #0b1020);
-          color: var(--primary-text-color, #e8eefc);
-          overflow: hidden;
-        }
-        .wrap {
-          position: absolute;
-          inset: 0;
-          display: flex;
-          flex-direction: column;
-          max-width: none;
-          margin: 0;
-          padding: 0;
-          min-height: 0;
-          overflow: hidden;
-          box-sizing: border-box;
-        }
-        .page-header {
-          display: flex;
-          align-items: center;
-          gap: 16px;
-          padding: 10px 16px;
-          flex-shrink: 0;
-        }
-        .page-header h1 { margin: 0; font-size: 20px; }
-        .subtitle { margin: 2px 0 0; font-size: 12px; color: var(--secondary-text-color, #9aa8c7); letter-spacing: 0.08em; }
-        .stats { margin-left: auto; display: flex; gap: 16px; font-size: 12px; color: var(--ac-cyan, #00e5ff); }
-        .stats .error { color: #ff6b8a; }
-        .feedback { font-size: 12px; min-height: 16px; }
-        .feedback.ok { color: #7dffb3; }
-        .feedback.warn { color: #ef9f27; }
-        .feedback.error { color: #ff6b8a; }
-        .settings-gear {
-          margin-left: 8px;
-          background: transparent;
-          color: var(--secondary-text-color, #9aa8c7);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 6px;
-          cursor: pointer;
-          font-size: 18px;
-          line-height: 1;
-          padding: 6px 8px;
-        }
-        .settings-gear:hover { color: var(--ac-cyan, #00e5ff); border-color: var(--ac-cyan, #00e5ff); }
-        .modal-overlay {
-          position: fixed; inset: 0; background: rgba(0,0,0,0.65);
-          display: flex; align-items: center; justify-content: center; z-index: 1000;
-        }
-        .modal-overlay[hidden] { display: none; }
-        .modal-card {
-          background: var(--card-background-color, #10151c);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 10px;
-          padding: 24px;
-          width: 400px;
-          max-width: 95vw;
-        }
-        .modal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
-        .modal-header h3 { margin: 0; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; }
-        .modal-close {
-          margin: 0; padding: 4px 8px; font-size: 16px; line-height: 1;
-          background: transparent; color: var(--secondary-text-color, #7aa8b8);
-          border: none; cursor: pointer;
-        }
-        .modal-card label { display: block; font-size: 12px; margin: 10px 0 4px; color: #9aa8c7; }
-        .modal-card input {
-          width: 100%; box-sizing: border-box; font-family: inherit;
-          background: #0d1426; color: inherit; border: 1px solid #2a3a5c;
-          border-radius: 6px; padding: 8px 10px;
-        }
-        .modal-hint { font-size: 11px; color: #9aa8c7; margin: 8px 0 0; }
-        .modal-actions { display: flex; gap: 8px; margin-top: 18px; }
-        .modal-actions button { flex: 1; }
-        .modal-actions .ghost { margin-left: 0; }
-        .body {
-          flex: 1 1 0;
-          min-height: 0;
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          /* Usable mins + grow into leftover space; MQTT/console get the largest share. */
-          grid-template-rows: minmax(150px, 1fr) minmax(170px, 1.15fr) minmax(240px, 1.75fr);
-          gap: 12px;
-          padding: 0 16px 16px;
-          overflow: hidden;
-          align-content: stretch;
-        }
-        .hosts { grid-column: 1 / -1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-        .mqtt, .term, .logs, .health {
-          min-height: 0;
-          display: flex;
-          flex-direction: column;
-          overflow: hidden;
-          background: var(--card-background-color, #12192e);
-          border: 1px solid var(--divider-color, #2a3a5c);
-          border-radius: 10px;
-        }
-        .hosts-head, .pane-head {
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          padding: 10px 14px;
-          flex-shrink: 0;
-          border-bottom: 1px solid var(--divider-color, #2a3a5c);
-          font-size: 12px;
-          letter-spacing: 0.08em;
-          text-transform: uppercase;
-          color: var(--ac-cyan, #00e5ff);
-        }
-        .hosts-head button, .pane-head button, .pane-head input {
-          font-family: inherit;
-        }
-        .mqtt-presets {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-          align-items: center;
-        }
-        .mqtt-preset {
-          margin: 0;
-          background: transparent;
-          color: #9aa8c7;
-          border: 1px solid #2a3a5c;
-          border-radius: 4px;
-          padding: 3px 8px;
-          cursor: pointer;
-          font-size: 11px;
-          letter-spacing: 0.04em;
-          text-transform: none;
-        }
-        .mqtt-preset:hover:not(:disabled) {
-          color: var(--ac-cyan, #00e5ff);
-          border-color: rgba(0, 229, 255, 0.45);
-        }
-        .mqtt-preset.is-active {
-          color: var(--ac-cyan, #00e5ff);
-          border-color: rgba(0, 229, 255, 0.55);
-          background: rgba(0, 229, 255, 0.08);
-        }
-        .mqtt-preset:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
-        .ghost {
-          margin-left: auto;
-          background: transparent;
-          color: var(--ac-cyan, #00e5ff);
-          border: 1px solid rgba(0, 229, 255, 0.35);
-          border-radius: 6px;
-          padding: 4px 10px;
-          cursor: pointer;
-        }
-        .ghost + .ghost { margin-left: 0; }
-        .pane-popout-btn { margin-left: 0; flex-shrink: 0; }
-        #host-grid {
-          flex: 1 1 0;
-          min-height: 0;
-          overflow: auto;
-          padding: 12px;
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-          gap: 10px;
-        }
-        .host-card {
-          text-align: left;
-          background: #0d1426;
-          color: inherit;
-          border: 1px solid #2a3a5c;
-          border-radius: 10px;
-          padding: 12px;
-          cursor: pointer;
-          font-family: inherit;
-        }
-        .host-card.selected { border-color: var(--ac-cyan, #00e5ff); box-shadow: 0 0 12px rgba(0,229,255,0.25); }
-        .host-card.offline { opacity: 0.7; }
-        .host-top { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-        .host-top strong { flex: 1; }
-        .ctid { font-size: 11px; color: var(--secondary-text-color, #9aa8c7); }
-        .pip { width: 9px; height: 9px; border-radius: 50%; background: #ff6b8a; box-shadow: 0 0 8px #ff6b8a; }
-        .pip.online { background: #7dffb3; box-shadow: 0 0 8px #7dffb3; }
-        .bars label { display: flex; justify-content: space-between; font-size: 11px; color: #9aa8c7; }
-        .bar { height: 6px; background: #1a2440; border-radius: 99px; margin: 3px 0 8px; overflow: hidden; }
-        .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ac-cyan, #00e5ff), var(--ac-magenta, #ff2bd6)); }
-        .host-meta { display: flex; justify-content: space-between; font-size: 11px; color: #9aa8c7; gap: 6px; }
-        #mqtt-log, #mqtt-log-pop, #xterm, #term-inline-slot, #term-pop-slot {
-          flex: 1 1 0;
-          min-height: 0;
-          overflow: auto;
-          overscroll-behavior: contain;
-        }
-        #term-inline-slot, #term-pop-slot {
-          display: flex;
-          flex-direction: column;
-          position: relative;
-        }
-        #xterm { height: 100%; flex: 1 1 0; min-height: 0; }
-        #mqtt-log, #mqtt-log-pop { padding: 6px 10px; font-size: 12px; }
-        #term-popped-placeholder {
-          flex: 1 1 0;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: #9aa8c7;
-          font-size: 13px;
-          letter-spacing: 0.06em;
-          text-transform: uppercase;
-          padding: 24px;
-          text-align: center;
-        }
-        #term-popped-placeholder[hidden] { display: none; }
-        .mqtt-row { display: grid; grid-template-columns: 72px 1fr 64px; gap: 4px 10px; padding: 5px 0; border-bottom: 1px solid #1a2440; }
-        .mqtt-row .payload { grid-column: 1 / -1; margin: 0; white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; color: #b8f5d0; font-size: 11px; }
-        .mqtt-row .topic { color: var(--ac-cyan, #00e5ff); }
-        .mqtt-row .kind { text-transform: uppercase; font-size: 10px; color: #9aa8c7; text-align: right; }
-        .mqtt-row.binary .kind { color: #ff2bd6; }
-        .mqtt-row.retain .topic::after { content: " \u25CF"; color: #ef9f27; }
-        .pane-head input {
-          margin-left: auto;
-          background: #0d1426;
-          color: inherit;
-          border: 1px solid #2a3a5c;
-          border-radius: 6px;
-          padding: 4px 8px;
-          width: 160px;
-        }
-        #xterm { background: #070b14; padding: 6px; }
-        .empty { color: #9aa8c7; padding: 24px; text-align: center; }
-        .empty.error { color: #ffb0c0; max-width: 640px; margin: 24px auto; text-align: left; }
-        .empty.error strong { display: block; margin-bottom: 8px; color: #ff6b8a; letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; }
-        .empty.error p { margin: 8px 0; line-height: 1.45; }
-        .empty.error pre {
-          margin: 10px 0; padding: 10px 12px; background: #0d1426; border: 1px solid #2a3a5c;
-          border-radius: 6px; color: #b8f5d0; overflow: auto; font-size: 12px;
-        }
-        .empty.error code { color: #00e5ff; }
-        .term-actions { display: flex; gap: 8px; margin-left: auto; align-items: center; }
-        .term-actions .ghost { margin-left: 0; }
-        #term-host, #term-state, #term-host-pop, #term-state-pop {
-          text-transform: none; letter-spacing: 0; color: #9aa8c7; font-size: 11px;
-        }
-        .health-row {
-          display: grid;
-          grid-template-columns: minmax(0, 1fr) auto;
-          gap: 4px 12px;
-          padding: 8px 10px;
-          border-bottom: 1px solid rgba(255,255,255,0.06);
-          font-size: 13px;
-          align-items: baseline;
-        }
-        .health-row.ok strong { color: #7dffb3; }
-        .health-row.bad strong { color: #ff6b8a; }
-        .health-row .status { color: #e8eefc; white-space: nowrap; }
-        .health-row .muted {
-          grid-column: 1 / -1;
-          color: #9aa8c7;
-          overflow-wrap: anywhere;
-          word-break: break-word;
-          white-space: normal;
-          font-size: 12px;
-        }
-        .health-row a.muted {
-          color: var(--ac-cyan, #00e5ff);
-          text-decoration: none;
-        }
-        .health-row a.muted:hover { text-decoration: underline; }
-        #health-list, #logs-list, #logs-list-pop {
-          flex: 1 1 0;
-          min-height: 0;
-          overflow: auto;
-          overscroll-behavior: contain;
-        }
-        #logs-meta, #logs-meta-pop {
-          text-transform: none; letter-spacing: 0; color: #9aa8c7; font-size: 11px; margin-left: auto;
-        }
-        .logs-pager { display: flex; gap: 6px; align-items: center; }
-        .logs-pager .ghost { margin-left: 0; }
-        .logs-pager button:disabled { opacity: 0.4; cursor: default; }
-        .pane-popout {
-          display: flex; position: fixed; inset: 0; background: rgba(0,0,0,0.65);
-          align-items: center; justify-content: center; z-index: 1100;
-        }
-        .pane-popout[hidden] { display: none; }
-        .pane-popout-inner {
-          display: flex; flex-direction: column;
-          width: min(1100px, 96vw); height: min(90vh, 900px);
-          max-height: 90vh;
-          background: var(--card-background-color, #12192e);
-          border: 1px solid var(--divider-color, #2a3a5c);
-          border-radius: 10px;
-          overflow: hidden;
-          box-sizing: border-box;
-        }
-        .pane-popout-head {
-          display: flex; align-items: center; gap: 10px;
-          padding: 12px 16px; flex-shrink: 0;
-          border-bottom: 1px solid var(--divider-color, #2a3a5c);
-          font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase;
-          color: var(--ac-cyan, #00e5ff);
-        }
-        .pane-popout-head h2 {
-          margin: 0; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase;
-          color: var(--ac-cyan, #00e5ff); font-weight: 600;
-        }
-        .pane-popout-tools {
-          display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
-          flex-wrap: wrap;
-        }
-        .pane-popout-tools[hidden] { display: none; }
-        .pane-popout-tools .ghost { margin-left: 0; }
-        .pane-popout-tools input {
-          margin-left: auto;
-          background: #0d1426; color: inherit; border: 1px solid #2a3a5c;
-          border-radius: 6px; padding: 4px 8px; width: 200px; font-family: inherit;
-        }
-        .pane-popout-body {
-          flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
-        }
-        .pane-popout-body[hidden] { display: none; }
-        #popout-close { margin-left: 8px; }
-        .logs-table {
-          width: 100%; border-collapse: collapse; font-size: 12px;
-        }
-        .logs-table th, .logs-table td {
-          padding: 6px 8px; text-align: left; border-bottom: 1px solid #1a2440;
-          white-space: nowrap;
-        }
-        .logs-table th {
-          color: var(--ac-cyan, #00e5ff); font-weight: 600;
-          position: sticky; top: 0; background: var(--card-background-color, #12192e);
-          letter-spacing: 0.06em; text-transform: uppercase; font-size: 10px;
-        }
-        .logs-table td.mono { font-family: "Share Tech Mono", ui-monospace, monospace; color: #b8f5d0; }
-        .cc-note { font-size: 12px; color: #9aa8c7; margin: 0 16px 0 0; max-width: 280px; }
-        @media (max-width: 980px) {
-          :host {
-            height: auto;
-            min-height: calc(100dvh - var(--header-height, 56px));
-            overflow: auto;
-          }
-          .wrap {
-            position: relative;
-            inset: auto;
-            height: auto;
-            min-height: calc(100dvh - var(--header-height, 56px));
-          }
-          .body {
-            grid-template-columns: 1fr;
-            grid-template-rows: none;
-            overflow: visible;
-            flex: 1 1 auto;
-          }
-          .hosts { min-height: 180px; max-height: 280px; }
-          .health, .logs { min-height: 180px; max-height: 320px; }
-          .mqtt, .term { min-height: 280px; }
-          #mqtt-log, #xterm, #term-inline-slot { max-height: 45vh; }
-          .health-row { grid-template-columns: 1fr; }
-          .health-row .status { justify-self: start; }
-          .pane-popout-inner { width: 96vw; height: 92vh; }
-        }
-      </style>
+      <style>@import url("/local/bug_buster/vendor/xterm.css");</style>
       <div class="wrap">
         <header class="page-header">
-          <div>
-            <h1>Bug Buster</h1>
-            <p class="subtitle">Proxmox console \xB7 MQTT spy \xB7 companion health \xB7 device logs</p>
+          <h1>Bug Buster</h1>
+          <div class="header-actions">
+            <span id="feedback" class="feedback"></span>
+            <button type="button" class="btn btn-secondary" id="btn-refresh">Refresh</button>
           </div>
-          <div class="stats">
-            <span id="host-count">0/0 online</span>
-            <span id="poll-meta">Proxmox never</span>
-            <span id="mqtt-meta">0 msgs</span>
-          </div>
-          <p class="cc-note">Proxmox URL and API token: Core Configurator. Monitoring entities: HA Proxmox VE integration. Device logs use the MCS Bearer token.</p>
-          <span id="feedback" class="feedback"></span>
         </header>
-        <div class="body">
-          <section class="hosts mqtt">
-            <div class="hosts-head">
-              <span>Guests (console)</span>
-              <button class="ghost" id="host-refresh" type="button">Refresh</button>
-            </div>
-            <div id="host-grid"><p class="empty">Waiting for Proxmox guest list\u2026</p></div>
-          </section>
-          <section class="health">
-            <div class="pane-head">
-              <span>Companion health</span>
-              <button class="ghost" id="health-refresh" type="button">Refresh</button>
-            </div>
-            <div id="health-list"><p class="empty">No companion health yet.</p></div>
-          </section>
-          <section class="logs">
-            <div class="pane-head">
-              <span>Device logs</span>
-              <span id="logs-meta">Page 1</span>
-              <div class="logs-pager">
-                <button class="ghost" id="logs-prev" type="button">Prev</button>
-                <button class="ghost" id="logs-next" type="button">Next</button>
-                <button class="ghost" id="logs-refresh" type="button">Refresh</button>
-                <button class="ghost pane-popout-btn" id="logs-popout" type="button">Pop out</button>
+        <div class="layout">
+          <nav class="card side" id="side" aria-label="Tools and guests">
+            <div id="nav-pages"></div>
+            <div class="side-title"><span>Consoles</span><span id="host-count"></span></div>
+            <div id="nav-guests"></div>
+          </nav>
+          <main class="main">
+            <div class="page" id="page-overview">
+              <div class="title"><h2>Overview</h2></div>
+              <div class="cols">
+                <section class="card">
+                  <div class="card-header">Companion services</div>
+                  <div class="card-body" id="health-list"></div>
+                </section>
+                <section class="card">
+                  <div class="card-top">
+                    <div class="card-header">Proxmox</div>
+                    <span class="nav-note" id="poll-meta"></span>
+                  </div>
+                  <div class="card-body" id="proxmox-state"><span class="hint">Waiting for the Proxmox guest list\u2026</span></div>
+                </section>
               </div>
+              <p class="hint" style="margin:0">Addresses and tokens are set in Core Configurator. For CPU, memory and uptime, use Home Assistant's Proxmox VE integration.</p>
             </div>
-            <div id="logs-list"><p class="empty">No device crash logs yet.</p></div>
-          </section>
-          <section class="mqtt">
-            <div class="pane-head">
-              <span>MQTT</span>
-              <div id="mqtt-presets" class="mqtt-presets">
-                <button type="button" class="mqtt-preset is-active" data-mqtt-prefix="" title="show all subscribed topics">All mc/#</button>
-                <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/tv/" title="mc/tv/">AlleycatTV</button>
-                <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/dnn/" title="mc/dnn/">FDN / DNN</button>
-                <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/rdn/" title="mc/rdn/">RDN</button>
-                <button type="button" class="mqtt-preset" data-mqtt-prefix="" disabled title="Reserved for a later fabric slice">Coming Soon</button>
+
+            <div class="page" id="page-mqtt" hidden>
+              <div class="title"><h2>MQTT messages</h2><span class="hint" id="mqtt-meta"></span></div>
+              <section class="card fill">
+                <div class="card-top">
+                  <div id="mqtt-presets" class="actions" style="margin:0">
+                    ${presets.map(
+        ([prefix, label]) => `<button type="button" class="btn-ghost preset ${prefix ? "" : "is-active"}" data-mqtt-prefix="${prefix}" aria-pressed="${!prefix}">${label}</button>`
+      ).join("")}
+                  </div>
+                  <input id="mqtt-filter" type="search" placeholder="Filter by topic or text" aria-label="Filter messages" />
+                  <button type="button" class="btn-ghost" id="mqtt-pause">Pause</button>
+                  <button type="button" class="btn-ghost" id="mqtt-clear">Clear</button>
+                </div>
+                <div id="mqtt-log"><p class="empty">No MQTT messages yet.</p></div>
+              </section>
+            </div>
+
+            <div class="page" id="page-logs" hidden>
+              <div class="title">
+                <h2>Device crash logs</h2>
+                <div class="title-actions">
+                  <span class="nav-note" id="logs-meta">Page 1</span>
+                  <button type="button" class="btn-ghost" id="logs-prev">Previous</button>
+                  <button type="button" class="btn-ghost" id="logs-next">Next</button>
+                </div>
               </div>
-              <input id="mqtt-filter" type="text" placeholder="filter topic\u2026" />
-              <button class="ghost" id="mqtt-pause" type="button">Pause</button>
-              <button class="ghost" id="mqtt-clear" type="button">Clear</button>
-              <button class="ghost pane-popout-btn" id="mqtt-popout" type="button">Pop out</button>
+              <section class="card scroll" id="logs-list"></section>
             </div>
-            <div id="mqtt-log"><p class="empty">No MQTT messages yet.</p></div>
-          </section>
-          <section class="term">
-            <div class="pane-head">
-              <span>Console</span>
-              <span id="term-host">No host selected</span>
-              <span id="term-state">Disconnected</span>
-              <div class="term-actions">
-                <button class="ghost" id="term-connect" type="button">Connect</button>
-                <button class="ghost" id="term-disconnect" type="button">Disconnect</button>
-                <button class="ghost pane-popout-btn" id="term-popout" type="button">Pop out</button>
+
+            <div class="page" id="page-guest" hidden>
+              <div class="title">
+                <span class="dot" id="term-dot"></span>
+                <h2 id="term-host">Guest</h2>
+                <span class="nav-note" id="term-meta"></span>
+                <div class="title-actions">
+                  <span class="nav-note" id="term-state">Disconnected</span>
+                  <button type="button" class="btn-primary" id="term-connect">Connect</button>
+                  <button type="button" class="btn-ghost" id="term-disconnect">Disconnect</button>
+                </div>
               </div>
+              <div class="fill"><div id="xterm"></div></div>
             </div>
-            <div id="term-inline-slot">
-              <div id="xterm"></div>
-              <div id="term-popped-placeholder" hidden>Console popped out \u2014 close the overlay to return here</div>
-            </div>
-          </section>
-        </div>
-      </div>
-      <div class="pane-popout" id="pane-popout" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="popout-title">
-        <div class="pane-popout-inner">
-          <div class="pane-popout-head">
-            <h2 id="popout-title">Pop out</h2>
-            <div class="pane-popout-tools" id="popout-mqtt-tools" hidden>
-              <div id="mqtt-presets-pop" class="mqtt-presets">
-                <button type="button" class="mqtt-preset is-active" data-mqtt-prefix="" title="show all subscribed topics">All mc/#</button>
-                <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/tv/" title="mc/tv/">AlleycatTV</button>
-                <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/dnn/" title="mc/dnn/">FDN / DNN</button>
-                <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/rdn/" title="mc/rdn/">RDN</button>
-                <button type="button" class="mqtt-preset" data-mqtt-prefix="" disabled title="Reserved for a later fabric slice">Coming Soon</button>
-              </div>
-              <input id="mqtt-filter-pop" type="text" placeholder="filter topic\u2026" />
-              <button class="ghost" id="mqtt-pause-pop" type="button">Pause</button>
-              <button class="ghost" id="mqtt-clear-pop" type="button">Clear</button>
-            </div>
-            <div class="pane-popout-tools" id="popout-logs-tools" hidden>
-              <span id="logs-meta-pop">Page 1</span>
-              <div class="logs-pager">
-                <button class="ghost" id="logs-prev-pop" type="button">Prev</button>
-                <button class="ghost" id="logs-next-pop" type="button">Next</button>
-                <button class="ghost" id="logs-refresh-pop" type="button">Refresh</button>
-              </div>
-            </div>
-            <div class="pane-popout-tools" id="popout-term-tools" hidden>
-              <span id="term-host-pop">No host selected</span>
-              <span id="term-state-pop">Disconnected</span>
-              <div class="term-actions">
-                <button class="ghost" id="term-connect-pop" type="button">Connect</button>
-                <button class="ghost" id="term-disconnect-pop" type="button">Disconnect</button>
-              </div>
-            </div>
-            <button class="ghost" id="popout-close" type="button">Close</button>
-          </div>
-          <div class="pane-popout-body" id="popout-mqtt-body" hidden>
-            <div id="mqtt-log-pop"><p class="empty">No MQTT messages yet.</p></div>
-          </div>
-          <div class="pane-popout-body" id="popout-logs-body" hidden>
-            <div id="logs-list-pop"><p class="empty">No device crash logs yet.</p></div>
-          </div>
-          <div class="pane-popout-body" id="popout-term-body" hidden>
-            <div id="term-pop-slot"></div>
-          </div>
+          </main>
         </div>
       </div>
     `;
+      this._paintNav();
     }
   };
   if (!customElements.get("bug-buster-panel")) {

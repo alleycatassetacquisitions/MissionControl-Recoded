@@ -37,7 +37,7 @@ What Mission Control used, skipped, and deferred for Phase 10 (Lit + TypeScript 
 | **home-assistant-js-websocket as a panel dependency** | Panels still use `hass.callWS` / `hass.callService`. Typed WS client stays optional until a panel outgrows those wrappers.                                |
 | **Stock / light HA theme**                            | Rejected for in-universe ops; Alleycat cyberpunk is the product look.                                                                                     |
 | **Sidebar title “Alleycat Registration”**             | Legacy ProjectMissionControl title. Product name is **Mission Control**.                                                                                  |
-| **Second neon stylesheet as SoR**                     | Per-app `alleycat-panel.css` copies may remain as optional `@import` on large legacyPaint panels; McPanel Lit styles are the shared contract.             |
+| **Second neon stylesheet as SoR**                     | Per-app `alleycat-panel.css` copies are removed. McPanel Lit styles plus `panel_kit/src/shared/layout.ts` are the shared contract.             |
 
 
 

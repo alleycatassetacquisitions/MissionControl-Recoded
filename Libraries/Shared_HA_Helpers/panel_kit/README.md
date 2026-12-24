@@ -23,4 +23,5 @@ Outputs:
 ## Source layout
 
 - `src/mc-panel/` — typed Lit McPanelBase + tokens + Alleycat shared chrome
+- `src/shared/layout.ts` — sidebar + main layout, form, table and dialog styles, and nav / heading helpers. Every panel uses it through `withLayout()`; put new shared styling here, not in a panel
 - `src/panels/` — TypeScript sources for all Mission Control panels

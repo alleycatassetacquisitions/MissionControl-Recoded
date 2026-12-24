@@ -101,14 +101,14 @@ Restart HA (Registration custom component change needs a restart). Hard-refresh 
 
 1. Settings → Devices & services → Add **Galactic Bounty Network** (install-only).
 2. In **Game Master**, set an **active Event** before capture — this also pushes the Event id/name to GBN for AlleycatTV kiosks. Registration is read-only for the active event.
-3. Sidebar **Galactic Bounty Network**: confirm the active-event chip → pick a Registration roster player → Generate → record/upload → create poster.
-4. **Subject:** affiliation control is labeled **Allegiance/NeoCorp** (same values as before).
-5. **Poster copy** + **Manage templates:**
+3. Sidebar **Galactic Bounty Network**: confirm the **Active event** at the top of the sidebar → select a player → record/upload → **Generate text** → create poster.
+4. **Name and affiliations:** affiliation control is labeled **Allegiance/NeoCorp** (same values as before).
+5. **Poster text** + **Poster templates:**
    - Hunter / Bounty: auto-selected built-in template.
    - Other roles: pick a template from the dropdown before Create.
-   - **Manage templates** opens a popup to create/edit/duplicate/delete customs (live chrome preview). Built-ins cannot be overwritten — use Duplicate to fork. Create does **not** auto-save templates.
+   - **Poster templates** (sidebar) opens a popup to create/edit/duplicate/delete customs (live chrome preview). Built-ins cannot be overwritten — use Duplicate to fork. Create does **not** auto-save templates.
    - Chrome is snapshotted onto the poster at create time.
-6. **Event media** card: shows **Event name** (e.g. Development Event) with UUID muted; clip counts / sizes; **Export clips** (zip of `{player_id}.*` only); **Delete** an event’s media + posters.
+6. **Event media** (sidebar): shows **Event name** (e.g. Development Event) with UUID muted; clip counts / sizes; **Export clips** (zip of `{player_id}.*` only); **Delete** an event’s media + posters.
 7. Open `/poster/player/{id}` on the GBN public URL (or via the success link). The path stays player-scoped; GBN resolves the clip against the **active Event** on disk (`media/events/{event_id}/videos/…`).
 8. Registration table **Poster** column shows thumb + open link for the active Event (via HA proxy).
 
@@ -171,9 +171,9 @@ Display machine: open `http://<gbn-ip>:8100/active-players` (iframe paths are sa
 - [ ] `GET /api/poster-templates` returns hunter + bounty built-ins (not 404)
 - [ ] `/etc/gbn.env` has `GBN_MCS_BASE` + `GBN_MCS_TOKEN` matching Core Configurator MCS
 - [ ] Active event set in Game Master; `GET /api/events/active` returns that id/name (`source` may be `game_master`, `mcs`, or `gbn_cache`)
-- [ ] GBN panel shows active-event chip; Event media shows **Event name** (not only UUID) with ACTIVE badge
+- [ ] GBN panel shows the active event; Event media shows **Event name** (not only UUID) with ACTIVE badge
 - [ ] Create poster in HA panel for a known MCS player (clips land under `media/events/{id}/videos/`)
-- [ ] Hunter / Bounty auto-select built-in templates; neither-role player picks a template (create via Manage templates if needed) before Create
+- [ ] Hunter / Bounty auto-select built-in templates; neither-role player picks a template (create one in Poster templates if needed) before Create
 - [ ] Custom headline / amount / list labels appear on `/poster/player/{id}`
 - [ ] Event media: sizes refresh, Export clips downloads a zip, Delete removes that event folder
 - [ ] Change player name in Registration → reload poster page → name updates (MCS overlay)

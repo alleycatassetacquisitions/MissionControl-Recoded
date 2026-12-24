@@ -39,6 +39,7 @@ import {
   isFactionCategory,
   playerAssignmentForCategory,
 } from "../shared/affiliations";
+import { options, withLayout } from "../shared/layout";
 
 const PLAYER_NAME_MAX = 32;
 
@@ -143,63 +144,47 @@ class RegistrationPanel extends window.McPanel.Base {
   }
 
   static get styles() {
-    const base = super.styles;
-    const baseArr = Array.isArray(base) ? base : base ? [base] : [];
-    return [
-      ...baseArr,
+    return withLayout(
+      super.styles,
       window.McPanel.css`
-        :host {
-          display: block;
-          position: relative;
-          box-sizing: border-box;
-          height: 100%;
-          min-height: calc(100dvh - var(--header-height, 56px));
-          overflow: hidden;
-        }
         .wrap {
-          position: absolute;
-          inset: 0;
-          display: flex;
-          flex-direction: column;
-          max-width: none;
-          margin: 0;
-          padding: 0;
-          min-height: 0;
-          overflow: hidden;
-          box-sizing: border-box;
+          max-width: 1700px;
         }
-        .page-header {
+        .layout {
+          grid-template-columns: 340px minmax(0, 1fr);
+        }
+        .side {
+          padding: 16px;
+        }
+        .side .hint {
+          margin: 4px 0;
+        }
+        .event {
+          margin-bottom: 16px;
+          padding-bottom: 14px;
+          border-bottom: 1px solid var(--mc-border-subtle);
+        }
+        .event b {
           display: block;
-          flex-shrink: 0;
-          padding: 18px 24px;
-          margin-bottom: 0;
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
-          background: var(--card-background-color, #10151c);
+          margin-top: 6px;
+          font-size: 16px;
         }
-        .header-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 16px;
+        .name-status {
+          margin: 4px 0;
+          font-size: 13px;
         }
-        .page-header h1 {
-          margin: 0;
-          font-size: 20px;
+        .name-status.available {
+          color: var(--mc-color-ok);
         }
-        .name-hint {
-          font-size: 12px;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 2px 0 8px;
+        .name-status.taken {
+          color: var(--mc-color-err);
         }
-        .aff-group {
-          margin-bottom: 10px;
-        }
-        .aff-combo {
+        .combo {
           position: relative;
         }
-        .aff-combo-menu {
+        .combo-menu {
           position: absolute;
-          z-index: 20;
+          z-index: 5;
           left: 0;
           right: 0;
           top: calc(100% + 2px);
@@ -208,336 +193,84 @@ class RegistrationPanel extends window.McPanel.Base {
           margin: 0;
           padding: 4px 0;
           list-style: none;
-          background: var(--secondary-background-color, #0d1418);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 6px;
+          background: var(--mc-bg-secondary);
+          border: 1px solid var(--mc-border-input);
+          border-radius: var(--mc-radius-input);
           box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
         }
-        .aff-combo-menu li {
-          margin: 0;
+        .combo-menu li {
           padding: 8px 12px;
-          cursor: pointer;
           font-size: 14px;
-          color: var(--primary-text-color, #e8f6ff);
+          cursor: pointer;
         }
-        .aff-combo-menu li:hover,
-        .aff-combo-menu li.active {
-          background: rgba(0, 229, 255, 0.12);
+        .combo-menu li:hover,
+        .combo-menu li.active {
+          background: color-mix(in srgb, var(--mc-accent) 14%, transparent);
         }
-        .aff-combo-menu li.create-hint {
-          color: var(--secondary-text-color, #7aa8b8);
+        .combo-menu li.note {
+          color: var(--mc-text-secondary);
           font-size: 12px;
           cursor: default;
-        }
-        .aff-combo-menu li.create-hint:hover {
           background: transparent;
         }
-        .chip-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-        }
-        .chip {
-          margin: 0;
-          padding: 5px 12px;
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 999px;
-          font: inherit;
-          font-size: 13px;
-          cursor: pointer;
-        }
-        .chip:hover {
-          background: rgba(0, 229, 255, 0.08);
-        }
-        .chip.active {
-          background: var(--primary-color, #00e5ff);
-          color: #041016;
-          font-weight: 600;
-        }
-        .chip-static {
-          display: inline-block;
-          margin: 0 4px 4px 0;
-          padding: 2px 10px;
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 999px;
-          font-size: 12px;
-          white-space: nowrap;
-        }
-        .chip-static .chip-cat {
-          color: var(--secondary-text-color, #7aa8b8);
-          margin-right: 4px;
-        }
-        .aff-hint {
-          font-size: 12px;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 0;
-        }
-        .sub {
-          color: var(--secondary-text-color, #7aa8b8);
-          font-size: 13px;
-          margin-top: 4px;
-        }
-        /* Active event read-only display */
-        .active-event-block {
-          min-width: 0;
-          margin-bottom: 20px;
-          padding-bottom: 18px;
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
-        }
-        .active-event-block .form-title {
-          margin-bottom: 6px;
-        }
-        .active-line {
-          font-size: 14px;
-          margin: 0 0 6px;
-        }
-        .active-line strong {
-          color: var(--primary-color, #00e5ff);
-        }
-        .active-manage-hint {
-          font-size: 12px;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 0;
-        }
-        .layout {
-          display: grid;
-          grid-template-columns: 380px 1fr;
-          flex: 1 1 0;
-          min-height: 0;
-          overflow: hidden;
-        }
-        .form-col,
-        .table-col {
-          padding: 20px 24px;
-          min-height: 0;
-        }
-        .form-col {
-          border-right: 1px solid var(--divider-color, #1f3a44);
-          overflow-y: auto;
-        }
-        .table-col {
-          display: flex;
-          flex-direction: column;
-          min-width: 0;
-          overflow: hidden;
-        }
-        .table-col > .form-title,
-        .table-col > .search-row {
-          flex-shrink: 0;
-        }
-        .table-scroll {
-          flex: 1 1 0;
-          min-height: 0;
+        .roster {
+          max-height: calc(100vh - 230px);
+          min-height: 240px;
           overflow: auto;
-        }
-        .form-title {
-          margin: 0 0 8px;
-          font-size: 16px;
-          font-weight: 600;
-          letter-spacing: 0.04em;
-        }
-        .form-col label {
-          display: block;
-          font-size: 12px;
-          letter-spacing: 0.06em;
-          text-transform: uppercase;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 12px 0 6px;
-        }
-        .form-col input,
-        .form-col select {
-          width: 100%;
-          box-sizing: border-box;
-          padding: 10px 12px;
-          background: var(--secondary-background-color, #0d1418);
-          color: var(--primary-text-color, #e8f6ff);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 6px;
-          font: inherit;
-        }
-        .form-col label.check-row {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          margin-top: 10px;
-          margin-bottom: 0;
-          font-size: 13px;
-          text-transform: none;
-          letter-spacing: 0;
-          color: var(--primary-text-color, #e8f6ff);
-        }
-        .form-col label.check-row input {
-          width: auto;
-          flex-shrink: 0;
-          margin: 0;
-        }
-        .form-actions {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-          margin-top: 16px;
-        }
-        .form-actions .btn {
-          margin-top: 0;
-        }
-        .btn-create {
-          background: var(--primary-color, #00e5ff);
-          color: #041016;
-          border: 0;
-          border-radius: 6px;
-          padding: 10px 16px;
-          font-weight: 600;
-          cursor: pointer;
-          font: inherit;
-        }
-        .btn-ghost {
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 6px;
-          padding: 10px 16px;
-          cursor: pointer;
-          font: inherit;
-        }
-        .btn-create:disabled,
-        .btn-ghost:disabled,
-        .edit-btn:disabled,
-        .delete-btn:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
-        .feedback {
-          min-height: 20px;
-          font-size: 13px;
           margin-top: 12px;
         }
-        .feedback.kind-err {
-          color: #e24b4a;
-          font-weight: 600;
-        }
-        .search-row {
-          margin-bottom: 14px;
-        }
-        .search-row input {
-          width: 100%;
-          box-sizing: border-box;
-          padding: 8px 12px;
-        }
-        .roster-table {
-          width: 100%;
-          border-collapse: collapse;
-        }
-        .roster-table th,
-        .roster-table td {
-          text-align: left;
-          padding: 10px 8px;
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
-          font-size: 14px;
-        }
-        .roster-table th {
+        th {
           position: sticky;
           top: 0;
           z-index: 1;
-          font-size: 11px;
-          letter-spacing: 0.08em;
-          text-transform: uppercase;
-          color: var(--secondary-text-color, #7aa8b8);
-          background: var(--primary-background-color, #0b0d12);
+          background: var(--mc-bg-card);
         }
-        .roster-table tr.highlight {
-          background: rgba(0, 229, 255, 0.1);
-          outline: 1px solid var(--primary-color, #00e5ff);
+        td.wide {
+          white-space: normal;
+          min-width: 180px;
         }
-        .empty {
-          color: var(--secondary-text-color);
-          text-align: center;
-          padding: 32px;
+        tr.selected {
+          background: color-mix(in srgb, var(--mc-accent) 14%, transparent);
         }
-        .actions-cell {
+        tr.inactive td {
+          color: var(--mc-text-secondary);
+        }
+        .status {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        .aff {
+          display: inline-block;
+          margin: 2px 4px 2px 0;
+          padding: 2px 8px;
+          border: 1px solid var(--mc-border-input);
+          border-radius: 4px;
+          font-size: 12px;
           white-space: nowrap;
         }
-        .edit-btn,
-        .delete-btn {
-          margin-top: 0;
-          padding: 4px 10px;
-          font-size: 12px;
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 4px;
-          cursor: pointer;
-          font: inherit;
-        }
-        .delete-btn {
-          color: #e24b4a;
-          border-color: #e24b4a;
-          margin-left: 6px;
-        }
-        .poster-cell {
-          min-width: 88px;
-        }
-        .poster-cell a {
-          color: var(--primary-color, #00e5ff);
-          text-decoration: none;
+        .aff span {
+          color: var(--mc-text-secondary);
         }
         .poster-thumb {
           width: 56px;
           height: 32px;
+          margin-right: 6px;
           object-fit: cover;
           vertical-align: middle;
-          border: 1px solid var(--divider-color, #1f3a44);
-          margin-right: 6px;
           background: #000;
         }
-        .poster-missing {
-          color: var(--secondary-text-color);
-          font-size: 0.8rem;
-        }
-        .name-status {
-          min-height: 18px;
-          font-size: 13px;
-          margin-top: 6px;
-        }
-        .name-status.status-ok {
-          color: #4cde97;
-        }
-        .name-status.status-err {
-          color: #e24b4a;
-        }
-        @media (max-width: 900px) {
-          :host {
-            height: auto;
-            overflow: auto;
-          }
-          .wrap {
-            position: static;
-            overflow: visible;
-          }
+        @media (max-width: 1000px) {
           .layout {
-            grid-template-columns: 1fr;
-            flex: none;
-            overflow: visible;
+            grid-template-columns: minmax(0, 1fr);
           }
-          .form-col,
-          .table-col,
-          .table-scroll {
-            overflow: visible;
-          }
-          .table-col {
-            display: block;
-          }
-          .table-scroll {
-            flex: none;
-          }
-          .form-col {
-            border-right: 0;
-            border-bottom: 1px solid var(--divider-color, #1f3a44);
+          .side {
+            position: static;
+            max-height: none;
           }
         }
-      `,
-    ];
+      `
+    );
   }
 
   override disconnectedCallback(): void {
@@ -814,7 +547,7 @@ class RegistrationPanel extends window.McPanel.Base {
     const html = window.McPanel.html;
     const poster = this._postersByPlayer[String(player.id)] || null;
     if (!poster) {
-      return html`<span class="poster-missing">—</span>`;
+      return "—";
     }
     const href = poster.poster_url || "";
     const video = poster.video_url || "";
@@ -860,7 +593,7 @@ class RegistrationPanel extends window.McPanel.Base {
       const showCreateHint = Boolean(typed) && !exact;
       return html`
         <label for=${`aff-${cat.id}`}>${label}</label>
-        <div class="aff-group aff-combo">
+        <div class="combo">
           <input
             id=${`aff-${cat.id}`}
             type="text"
@@ -885,9 +618,9 @@ class RegistrationPanel extends window.McPanel.Base {
             @blur=${() => this._scheduleCloseFactionMenu(cat.id)}
           />
           ${open
-            ? html`<ul class="aff-combo-menu" role="listbox">
+            ? html`<ul class="combo-menu" role="listbox">
                 ${filtered.length === 0 && !showCreateHint
-                  ? html`<li class="create-hint">
+                  ? html`<li class="note">
                       ${choices.length
                         ? "No matching factions"
                         : "No factions yet — type a name to create one"}
@@ -906,44 +639,34 @@ class RegistrationPanel extends window.McPanel.Base {
                       </li>`
                     )}
                 ${showCreateHint
-                  ? html`<li class="create-hint">
+                  ? html`<li class="note">
                       Press Create/Save to add "${typed}" as a new faction
                     </li>`
                   : ""}
               </ul>`
             : ""}
-          <p class="aff-hint">
-            Click the field to open the list, or type a new faction name.
-          </p>
         </div>
       `;
     }
     const active = findChoiceExact(choices, value)?.name || "";
     return html`
       <label for=${`aff-${cat.id}`}>${label}</label>
-      <div class="aff-group">
-        ${choices.length === 0
-          ? html`<p class="aff-hint">
-              No choices yet — add them in Game Master.
-            </p>`
-          : html`<select
-              id=${`aff-${cat.id}`}
-              .value=${active}
-              @change=${(e: Event) => {
-                onChange((e.target as HTMLSelectElement).value);
-              }}
-            >
-              <option value="">Select…</option>
-              ${choices.map(
-                (c) => html`<option
-                  value=${c.name || ""}
-                  ?selected=${active === c.name}
-                >
-                  ${c.name}
-                </option>`
-              )}
-            </select>`}
-      </div>
+      ${choices.length === 0
+        ? html`<p class="hint">No choices yet. Add them in Game Master.</p>`
+        : html`<select
+            id=${`aff-${cat.id}`}
+            @change=${(e: Event) => {
+              onChange((e.target as HTMLSelectElement).value);
+            }}
+          >
+            ${options(active, [
+              ["", "Select…"],
+              ...choices.map((c): [string, string] => [
+                c.name || "",
+                c.name || "",
+              ]),
+            ])}
+          </select>`}
     `;
   }
 
@@ -952,11 +675,12 @@ class RegistrationPanel extends window.McPanel.Base {
     const rows = (affiliations || []).filter((a) =>
       (a.affiliation_name || "").trim()
     );
-    if (!rows.length) return html`<span class="poster-missing">—</span>`;
+    if (!rows.length) return "—";
     return html`${rows.map(
-      (a) => html`<span class="chip-static"
-        ><span class="chip-cat">${(a.category_name || "Category").trim()}</span
-        >${(a.affiliation_name || "").trim()}</span
+      (a) => html`<span class="aff"
+        ><span>${(a.category_name || "Category").trim()}</span> ${(
+          a.affiliation_name || ""
+        ).trim()}</span
       >`
     )}`;
   }
@@ -1080,7 +804,7 @@ class RegistrationPanel extends window.McPanel.Base {
     }
     if (!this._activeEventId) {
       this._feedback(
-        "No active event — go to Game Master to create or set one",
+        "No active event. Create or set one in Game Master",
         "err"
       );
       return;
@@ -1117,6 +841,145 @@ class RegistrationPanel extends window.McPanel.Base {
     }
   }
 
+  _formCard() {
+    const html = window.McPanel.html;
+    const cats = this._catalog.categories || [];
+    const editing = Boolean(this._editId);
+    return html`<section class="card side" aria-label="Player form">
+      <div class="event">
+        <div class="card-header">Active event</div>
+        <b>${this._activeLabel()}</b>
+        <p class="hint">
+          ${this._activeEventId
+            ? "Change it in Game Master."
+            : "Create or set one in Game Master before registering players."}
+        </p>
+      </div>
+
+      <div class="card-header">${editing ? "Edit player" : "Register player"}</div>
+      <label for="f-name">Name</label>
+      <input
+        id="f-name"
+        type="text"
+        maxlength=${PLAYER_NAME_MAX}
+        autocomplete="off"
+        .value=${this._fName}
+        @input=${(e: Event) => {
+          this._onNameInput((e.target as HTMLInputElement).value);
+        }}
+      />
+      <p class="name-status ${this._nameStatus}" role="status">
+        ${this._nameStatus === "available"
+          ? "Name is available"
+          : this._nameStatus === "taken"
+            ? "Name is already in use"
+            : html`<span class="hint">Up to ${PLAYER_NAME_MAX} characters</span>`}
+      </p>
+      <label for="f-email">Email (optional)</label>
+      <input
+        id="f-email"
+        type="email"
+        autocomplete="off"
+        .value=${this._fEmail}
+        @input=${(e: Event) => {
+          this._fEmail = (e.target as HTMLInputElement).value;
+        }}
+      />
+      ${editing
+        ? html`<label for="f-team">Team</label>
+            <select
+              id="f-team"
+              @change=${(e: Event) => {
+                this._editTeamId = (e.target as HTMLSelectElement).value;
+              }}
+            >
+              ${options(this._editTeamId, [
+                ["", "Unassigned"],
+                ...this._teams.map((t): [string, string] => [
+                  String(t.id ?? ""),
+                  t.name || String(t.id ?? ""),
+                ]),
+              ])}
+            </select>`
+        : ""}
+      ${cats.map((cat) =>
+        this._affField(cat, this._fAffByCat[cat.id] || "", (v) => {
+          this._fAffByCat = { ...this._fAffByCat, [cat.id]: v };
+        })
+      )}
+      ${cats.length === 0
+        ? html`<p class="hint">
+            No affiliation categories yet. Add them in Game Master.
+          </p>`
+        : ""}
+      ${editing
+        ? html`<label class="check">
+            <input
+              type="checkbox"
+              .checked=${this._editActive}
+              @change=${(e: Event) => {
+                this._editActive = (e.target as HTMLInputElement).checked;
+              }}
+            />
+            Active registration
+          </label>`
+        : ""}
+      <div class="actions">
+        ${editing
+          ? html`<button class="btn-primary" @click=${() => this._saveEdit()}>
+                Save player
+              </button>
+              <button class="btn-ghost" @click=${() => this._cancelEdit()}>
+                Cancel
+              </button>`
+          : html`<button class="btn-primary" @click=${() => this._savePlayer()}>
+              Create player
+            </button>`}
+      </div>
+    </section>`;
+  }
+
+  _rosterRow(p: RegPlayer) {
+    const html = window.McPanel.html;
+    const active = p.active !== false;
+    const name = (p.name || "").trim().toLowerCase();
+    const selected = this._editId
+      ? this._editId === String(p.id ?? "")
+      : Boolean(name) && name === this._highlightName.trim().toLowerCase();
+    return html`<tr
+      class="${selected ? "selected" : ""} ${active ? "" : "inactive"}"
+    >
+      <td>
+        ${p.name ?? ""}
+        ${p.email ? html`<div class="nav-note">${p.email}</div>` : ""}
+      </td>
+      <td>${p.pdn_code ?? "—"}</td>
+      <td>${this._teamOf(p)}</td>
+      <td class="wide">${this._affiliationChips(p.affiliations)}</td>
+      <td>
+        <span class="status">
+          <span class="dot ${active ? "online" : "unknown"}"></span>
+          ${this._activeOf(p)}
+        </span>
+      </td>
+      <td>${this._formatCreated(p.created_at)}</td>
+      <td>${this._posterCell(p)}</td>
+      <td>
+        <div class="inline">
+          <button class="btn-ghost" @click=${() => this._beginEdit(p)}>Edit</button>
+          <button
+            class="btn-danger"
+            title="Keeps the player on the roster as inactive"
+            ?disabled=${!active}
+            @click=${() => this._deactivatePlayer(p)}
+          >
+            Deactivate
+          </button>
+        </div>
+      </td>
+    </tr>`;
+  }
+
   override render() {
     const html = window.McPanel.html;
     const count = this._roster.length;
@@ -1129,225 +992,67 @@ class RegistrationPanel extends window.McPanel.Base {
     return html`
       <div class="wrap">
         <header class="page-header">
-          <div class="header-row">
-            <div>
-              <h1>Registration</h1>
-              <p class="sub">
-                Player roster via Mission Control
-                ${count
-                  ? html` · ${count} player${count === 1 ? "" : "s"}`
-                  : ""}
-              </p>
-            </div>
-            <button class="btn-ghost" @click=${() => this._syncNow()}>
+          <h1>Registration</h1>
+          <div class="header-actions">
+            ${this._feedbackTemplate()}
+            <button class="btn btn-secondary" @click=${() => this._syncNow()}>
               Sync Now
             </button>
           </div>
         </header>
-
         <div class="layout">
-          <div class="form-col">
-            <!-- Active event: read-only display — manage events in Game Master -->
-            <div class="active-event-block">
-              <h2 class="form-title">Active Event</h2>
-              <p class="active-line">
-                <strong>${this._activeLabel()}</strong>
-              </p>
-              <p class="active-manage-hint">
-                ${this._activeEventId
-                  ? "To change the active event, open Game Master."
-                  : "No active event — open Game Master to create or set one."}
-              </p>
-            </div>
-
-            <h2 class="form-title">
-              ${this._editId ? "Edit player" : "Register player"}
-            </h2>
-            <label for="f-name">Name</label>
-            <input
-              id="f-name"
-              type="text"
-              maxlength=${PLAYER_NAME_MAX}
-              autocomplete="off"
-              .value=${this._fName}
-              @input=${(e: Event) => {
-                this._onNameInput((e.target as HTMLInputElement).value);
-              }}
-            />
-            <p class="name-hint">
-              Max ${PLAYER_NAME_MAX} characters (${this._fName.length}/${PLAYER_NAME_MAX})
-            </p>
-            <div
-              id="name-status"
-              class="name-status ${this._nameStatus === "available"
-                ? "status-ok"
-                : this._nameStatus === "taken"
-                  ? "status-err"
-                  : ""}"
-            >
-              ${this._nameStatus === "available"
-                ? "Name is available"
-                : this._nameStatus === "taken"
-                  ? "Name is already in use"
-                  : ""}
-            </div>
-            <label for="f-email">Email (optional)</label>
-            <input
-              id="f-email"
-              type="email"
-              autocomplete="off"
-              .value=${this._fEmail}
-              @input=${(e: Event) => {
-                this._fEmail = (e.target as HTMLInputElement).value;
-              }}
-            />
-            ${this._editId
-              ? html`
-                  <label for="f-team">Team</label>
-                  <select
-                    id="f-team"
-                    .value=${this._editTeamId}
-                    @change=${(e: Event) => {
-                      this._editTeamId = (e.target as HTMLSelectElement).value;
-                    }}
-                  >
-                    <option value="">Unassigned</option>
-                    ${this._teams.map(
-                      (t) =>
-                        html`<option
-                          value=${t.id ?? ""}
-                          ?selected=${this._editTeamId === String(t.id ?? "")}
-                        >
-                          ${t.name || t.id}
-                        </option>`
-                    )}
-                  </select>
-                `
-              : ""}
-            ${(this._catalog.categories || []).map((cat) =>
-              this._affField(cat, this._fAffByCat[cat.id] || "", (v) => {
-                this._fAffByCat = { ...this._fAffByCat, [cat.id]: v };
-              })
-            )}
-            ${(this._catalog.categories || []).length === 0
-              ? html`<p class="aff-hint">
-                  No affiliation categories yet — add them in Game Master.
-                </p>`
-              : ""}
-            ${this._editId
-              ? html`<label class="check-row">
-                  <input
-                    type="checkbox"
-                    .checked=${this._editActive}
-                    @change=${(e: Event) => {
-                      this._editActive = (e.target as HTMLInputElement).checked;
-                    }}
-                  />
-                  Active registration
-                </label>`
-              : ""}
-            <div class="form-actions">
-              ${this._editId
-                ? html`
-                    <button class="btn-create" @click=${() => this._saveEdit()}>
-                      Save player
-                    </button>
-                    <button class="btn-ghost" @click=${() => this._cancelEdit()}>
-                      Cancel
-                    </button>
-                  `
-                : html`
-                    <button class="btn-create" @click=${() => this._savePlayer()}>
-                      Create player
-                    </button>
-                    <button class="btn-ghost" @click=${() => this._syncNow()}>
-                      Refresh table
-                    </button>
-                  `}
-            </div>
-
-            ${this._feedbackTemplate()}
-          </div>
-
-          <div class="table-col">
-            <h2 class="form-title">Player Database</h2>
-            <div class="search-row">
-              <input
-                id="search"
-                type="search"
-                placeholder="Search by name, PDN, email…"
-                .value=${this._search}
-                @input=${(e: Event) => {
-                  this._search = (e.target as HTMLInputElement).value;
-                }}
-              />
-            </div>
-            <div class="table-scroll">
-              ${loadFailed && count === 0
-                ? html`<p class="empty" style="color:var(--error-color,#f44336)">
-                    Could not load roster.
-                  </p>`
-                : filtered.length === 0
+          ${this._formCard()}
+          <main class="main">
+            <section class="card">
+              <div class="card-top">
+                <div class="card-header">Players</div>
+                <span class="hint">
+                  ${this._search.trim()
+                    ? `${filtered.length} of ${count}`
+                    : `${count} registered`}
+                </span>
+              </div>
+              <div class="card-body">
+                <input
+                  id="search"
+                  type="search"
+                  placeholder="Search by name, PDN or email"
+                  aria-label="Search players"
+                  .value=${this._search}
+                  @input=${(e: Event) => {
+                    this._search = (e.target as HTMLInputElement).value;
+                  }}
+                />
+                ${filtered.length === 0
                   ? html`<p class="empty">
-                      ${count === 0
-                        ? "No players yet"
-                        : "No players match search"}
+                      ${loadFailed && count === 0
+                        ? "Could not load the roster."
+                        : count === 0
+                          ? "No players yet. Register the first one on the left."
+                          : "No players match your search."}
                     </p>`
-                  : html`
-                      <table class="roster-table">
+                  : html`<div class="roster">
+                      <table>
                         <thead>
                           <tr>
+                            <th>Player</th>
                             <th>PDN</th>
-                            <th>Name</th>
                             <th>Team</th>
                             <th>Affiliations</th>
                             <th>Status</th>
                             <th>Created</th>
-                            <th>Email</th>
                             <th>Poster</th>
                             <th></th>
                           </tr>
                         </thead>
                         <tbody>
-                          ${filtered.map((p) => {
-                            const highlighted =
-                              this._highlightName &&
-                              (p.name || "").trim().toLowerCase() ===
-                                this._highlightName.trim().toLowerCase();
-                            return html`
-                              <tr class=${highlighted ? "highlight" : ""}>
-                                <td>${p.pdn_code ?? ""}</td>
-                                <td>${p.name ?? ""}</td>
-                                <td>${this._teamOf(p)}</td>
-                                <td>${this._affiliationChips(p.affiliations)}</td>
-                                <td>${this._activeOf(p)}</td>
-                                <td>${this._formatCreated(p.created_at)}</td>
-                                <td>${p.email ?? ""}</td>
-                                <td class="poster-cell">${this._posterCell(p)}</td>
-                                <td class="actions-cell">
-                                  <button
-                                    class="edit-btn"
-                                    @click=${() => this._beginEdit(p)}
-                                  >
-                                    Edit
-                                  </button>
-                                  <button
-                                    class="delete-btn"
-                                    title="Soft-deactivate (keeps roster row)"
-                                    ?disabled=${p.active === false}
-                                    @click=${() => this._deactivatePlayer(p)}
-                                  >
-                                    Deactivate
-                                  </button>
-                                </td>
-                              </tr>
-                            `;
-                          })}
+                          ${filtered.map((p) => this._rosterRow(p))}
                         </tbody>
                       </table>
-                    `}
-            </div>
-          </div>
+                    </div>`}
+              </div>
+            </section>
+          </main>
         </div>
       </div>
     `;

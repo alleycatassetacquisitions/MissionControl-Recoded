@@ -56,17 +56,6 @@ export class McPanelBase extends LitElement {
   private _initialized = false;
   private _fbTimer: ReturnType<typeof setTimeout> | null = null;
 
-  override createRenderRoot(): HTMLElement | DocumentFragment {
-    const root = super.createRenderRoot();
-    // Adopt shared styles into shadow root for legacyPaint panels too
-    if (this.legacyPaint && root instanceof ShadowRoot) {
-      const sheet = new CSSStyleSheet();
-      sheet.replaceSync(sharedStylesString());
-      root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
-    }
-    return root;
-  }
-
   override update(changed: PropertyValues): void {
     if (this.legacyPaint) {
       if (changed.has("hass") && this.hass && !this._initialized) {

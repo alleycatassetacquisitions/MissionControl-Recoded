@@ -15,10 +15,10 @@ integration.
 | Feature | Notes |
 |---|---|
 | Guest list (console picker) | Thin Proxmox API poll — vmid / node / kind / status |
-| Termproxy console | xterm.js via HA websocket; inline preview + **Pop out** overlay (reparents the live session) |
-| MQTT spy | Debug-only subscribe (default `mc/#`); topic filter presets + **Pop out** |
+| Termproxy console | xterm.js via HA websocket; select a guest in the sidebar; the session stays open while you view other pages |
+| MQTT spy | Debug-only subscribe (default `mc/#`); topic filter presets |
 | Companion health | `GET /health` on MCS, AlleycatTV, GBN via `shared_libraries.http` |
-| Device logs | WS `bug_buster/device_logs` → MCS `GET /device-logs` (Central crash logs; read-only); inline preview + **Pop out** |
+| Device logs | WS `bug_buster/device_logs` → MCS `GET /device-logs` (Central crash logs; read-only) |
 
 ## Credentials
 
