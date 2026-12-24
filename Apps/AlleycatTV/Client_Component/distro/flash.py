@@ -154,7 +154,7 @@ def _pack_client_bundle(boot_mount: Path) -> None:
 
     client_root = _client_component_root()
     out = boot_mount / "alleycattv-client.tgz"
-    skip_parts = {"__pycache__", ".git"}
+    skip_parts = {"__pycache__", ".git", ".pytest_cache"}
     skip_suffixes = {".pyc", ".pyo", ".img", ".xz"}
     with tarfile.open(out, "w:gz") as tar:
         for path in client_root.rglob("*"):
@@ -275,6 +275,7 @@ def flash_one(
         mqtt_port=defaults.mqtt_port,
         mqtt_user=defaults.mqtt_user,
         mqtt_pass=defaults.mqtt_pass,
+        ntp_host=defaults.ntp_host,
         wifi_ssid=wifi_ssid,
         wifi_psk=wifi_psk,
         os_user=defaults.os_user,
@@ -367,6 +368,12 @@ def main(argv: list[str] | None = None) -> int:
         mqtt_port=_prompt_int("MQTT port", 1883),
         mqtt_user=_prompt("MQTT username", ""),
         mqtt_pass=_prompt("MQTT password", ""),
+        ntp_host=normalize_mqtt_host(
+            _prompt(
+                "Net Time host (LAN NTP; blank = internet time, not wall-safe)",
+                os.getenv("ALLEYCATV_NTP", ""),
+            )
+        ),
         os_user=_prompt("Pi OS username", os.getenv("ALLEYCATV_OS_USER", "alleycat")),
         os_password=_prompt(
             "Pi OS password", os.getenv("ALLEYCATV_OS_PASSWORD", "alleycat")

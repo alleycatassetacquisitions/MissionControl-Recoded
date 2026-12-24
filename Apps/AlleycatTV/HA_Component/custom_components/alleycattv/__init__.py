@@ -118,11 +118,20 @@ async def _publish_cmd(
     )
 
 
+def _is_ha_internal_host(host: str) -> bool:
+    """True for broker names only reachable from inside HA (add-on DNS, loopback)."""
+    h = host.lower()
+    return h in ("localhost", "core-mosquitto") or h.startswith("127.")
+
+
 def _mqtt_broker_hint(hass: HomeAssistant) -> tuple[str, str]:
     try:
         for entry in hass.config_entries.async_entries("mqtt"):
             data = entry.data or {}
             host = str(data.get("broker") or data.get("host") or "").strip()
+            if host and _is_ha_internal_host(host):
+                # Pis cannot resolve these; keep their flashed broker instead.
+                return "", ""
             if host:
                 return host, str(data.get("port") or "1883")
     except Exception:  # noqa: BLE001

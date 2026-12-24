@@ -188,6 +188,7 @@ Enter once per flash session (reused for every card):
 | MQTT port | `1883` | |
 | MQTT username | `alleycatTV` | Exact Mosquitto `logins` user |
 | MQTT password | `alleycat` | Exact Mosquitto `logins` password — blank → Pi gets MQTT `rc=5` and never appears in HA |
+| Net Time host | Net Time LXC IP | LAN NTP. chrony on the Pi uses **only** this source (required for video walls). Blank → internet pool |
 | Pi OS username | `alleycat` | SSH / kiosk user |
 | Pi OS password | `alleycat` | SSH password |
 
@@ -197,7 +198,7 @@ Per card:
 | --- | --- |
 | Pi ID | `Endpoint-1` (becomes fabric device id / panel chip) |
 | Hostname | defaults to Pi ID |
-| Wi‑Fi SSID / PSK | venue Wi‑Fi (required for headless TV Pis) |
+| Wi‑Fi SSID / PSK | venue Wi‑Fi (required for headless TV Pis). Video walls work on Wi‑Fi (install turns off Wi‑Fi power save for steadier NTP); for wired/PoE wall Pis leave blank — Wi‑Fi is preferred over Ethernet when both are set |
 
 Confirm disk erase with exact `YES` (case-sensitive).
 
@@ -210,7 +211,7 @@ After Imager finishes, the tool waits for `bootfs` (often `D:\`) and injects:
 | `user-data` + `meta-data` | cloud-init: hostname, user, `enable_ssh`, `ssh_pwauth`, first-boot install |
 | `userconf.txt` + empty `ssh` | Legacy fallbacks |
 | `network-config` | Netplan v2 — Wi‑Fi preferred (route metric 100) over Ethernet (700) |
-| `alleycattv.env` | Per-unit MQTT / content server / Pi ID |
+| `alleycattv.env` | Per-unit MQTT / content server / Pi ID / Net Time (`ALLEYCATV_NTP`) |
 | `alleycattv-client.tgz` | Player sources |
 | `alleycattv-firstboot.sh` | Runs `install.sh --from-env` once |
 
@@ -235,7 +236,14 @@ systemctl is-active alleycattv-player   # active
 journalctl -u alleycattv-player -n 30 --no-pager
 # expect MQTT connected — NOT "MQTT connect failed rc=5"
 curl http://192.168.1.173/health
+chronyc sources                         # one line, the Net Time IP, marked ^*
+chronyc tracking                        # System time offset in µs, not ms
+journalctl -u alleycattv-player | grep hwdec   # after a video plays
 ```
+
+Expect `mpv hwdec-current: v4l2m2m` for H.264 video. The player uses zero-copy output (`dmabuf-wayland`): the hardware decoder's frames go straight to the compositor — on a Pi 4 at 1080p this measured 0 dropped frames vs ~4–9/s with the old `gpu` output. Photos switch mpv to the `gpu` output automatically (dmabuf-wayland cannot show still images). Override with `ALLEYCATV_MPV_VO` / `ALLEYCATV_HWDEC` in `/etc/alleycattv.env`.
+
+**Content format:** encode videos as **H.264** (or HEVC). Codecs the Pi decodes in software (VP9, AV1) will not display on the zero-copy output.
 
 5. In HA **AlleycatTV** panel, hard-refresh — chip for the Pi ID (e.g. `Endpoint-1`) should appear from `mc/tv/status/{pi_id}`.
 
@@ -255,6 +263,10 @@ Empty playlist / “Zone playlist has no playable items” is normal until Part 
 | Poster cycle goes black; Reload does nothing | Old player slept full webpage `duration` after Chromium died; reload skipped restart while webpage active | Update client (`player.py` + `web_display.py`) under `/opt/alleycattv/`, then `sudo systemctl restart alleycattv-player`. Confirm playlist poster-cycle `duration` is **86400** (re-click **+ Poster cycle** if still 3600) |
 | Stale Pi chip / want to reuse a Pi ID | Device still in fabric after flash rename or retirement | Broadcast Groups panel → select offline chip → **Remove from fabric** (must not be online) |
 | BGC dropdown empty / “Unknown command” | Panel www newer than BGC Python, or no Content buckets | Redeploy `custom_components/broadcast_group_controller` **and** `www/…`, then `ha core restart`; create buckets in AlleycatTV Content and Refresh |
+| Pi online but never in panel; firstboot log has `Not live until …` then `404 Not Found` | Pi 4 has no RTC — first boot ran apt with the image's old date, signatures rejected, stale package lists | Fixed in current `install.sh` (waits for clock sync via Net Time). On an old card: once `timedatectl` says synchronized, `sudo bash /boot/firmware/alleycattv-firstboot.sh` |
+| Pi connects to MQTT once, then logs `MQTT reconnecting to core-mosquitto` | HA's retained `config` advertised its internal add-on hostname | Fixed both sides: HA no longer advertises `core-mosquitto`/loopback, and the Pi ignores broker names it can't resolve. On an affected Pi set `ALLEYCATV_MQTT=<HA LAN IP>` in `/etc/alleycattv.env` and restart the player |
+| `chronyc sources` shows pool servers / `?` | Flashed without Net Time host, or Net Time unreachable | Set `ALLEYCATV_NTP=<net-time-ip>` in `/etc/alleycattv.env`, re-run `sudo /opt/alleycattv-src/install.sh --from-env`; check UDP 123 to the Net Time LXC |
+| Video stutters / `mpv hwdec-current: no` | Software decode, or old player using the `gpu` output | Update player (current defaults: `v4l2m2m` + `dmabuf-wayland`). Black screen on a video → likely VP9/AV1; re-encode to H.264, or set `ALLEYCATV_MPV_VO=gpu` + `ALLEYCATV_HWDEC=v4l2m2m-copy` |
 | Imager: destination not removable | USB reader looks like fixed disk | Tool passes `--enable-writing-system-drives`; own picker still blocks system disks |
 
 ### Update player code on a live Pi (no reflash)

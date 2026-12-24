@@ -20,7 +20,7 @@ import time
 from typing import Optional, Tuple
 
 from config import (
-    PI_ID, BROADCAST_GROUP_ID, MPV_SOCKET_PATH, get_broadcast_group_id,
+    PI_ID, BROADCAST_GROUP_ID, MPV_SOCKET_PATH, MPV_HWDEC, MPV_VO, get_broadcast_group_id,
     STATUS_INTERVAL, PHOTO_DURATION, PLAYLIST_REFRESH_INTERVAL, CACHE_ENABLED,
     BUMPER_PATH, BUMPER_DURATION, SERVER_URL,
 )
@@ -97,6 +97,7 @@ class MPVController:
                 )
                 self._reader_thread.start()
                 _LOGGER.info("Connected to mpv IPC socket %s", self._path)
+                self.send(["observe_property", 1, "hwdec-current"])
                 return True
             except (FileNotFoundError, ConnectionRefusedError):
                 time.sleep(0.25)
@@ -171,7 +172,11 @@ class MPVController:
                     line, self._buf = self._buf.split(b"\n", 1)
                     try:
                         msg = json.loads(line)
-                        if "event" in msg:
+                        # Logged here: the main loop drains queued events on every load.
+                        if msg.get("event") == "property-change":
+                            if msg.get("name") == "hwdec-current" and msg.get("data"):
+                                _LOGGER.info("mpv hwdec-current: %s", msg["data"])
+                        elif "event" in msg:
                             self._event_queue.put_nowait(msg)
                     except json.JSONDecodeError:
                         pass
@@ -185,6 +190,8 @@ class AlleycatTVPlayer:
     def __init__(self) -> None:
         self._mpv_proc:    Optional[subprocess.Popen] = None
         self._mpv:         Optional[MPVController]    = None
+        # (vo, hwdec) mpv is using when launched with dmabuf-wayland; else None.
+        self._mpv_output:  Optional[Tuple[str, str]]  = None
         self._mqtt:        MQTTHandler                = MQTTHandler()
         self._playlist:    PlaylistManager            = PlaylistManager()
         self._web:          WebDisplay                 = WebDisplay()
@@ -238,7 +245,9 @@ class AlleycatTVPlayer:
         # Fetch initial playlist; retry until we have content
         while not self._playlist.fetch_playlist():
             _LOGGER.warning("Playlist fetch failed â€” retrying in 10s")
-            time.sleep(10)
+            if self._shutdown.wait(10):
+                self._cleanup()
+                return
         self._last_playlist_refresh = time.monotonic()
 
         self._play_current()
@@ -525,11 +534,23 @@ class AlleycatTVPlayer:
         while self._mpv.get_event_nowait() is not None:
             pass
 
+    def _set_output_for(self, url: str) -> None:
+        """dmabuf-wayland only shows hardware-decoded frames; stills need the gpu VO."""
+        if self._mpv_output is None:
+            return
+        path = url.split("?")[0].lower()
+        mode = ("gpu", "no") if any(path.endswith(ext) for ext in _PHOTO_EXT) else (MPV_VO, MPV_HWDEC)
+        if mode != self._mpv_output:
+            self._mpv.send(["set_property", "vo", mode[0]])
+            self._mpv.send(["set_property", "hwdec", mode[1]])
+            self._mpv_output = mode
+
     def _mpv_load(self, url: str) -> None:
         """Load a file in mpv and ignore spurious end-file events from the replace."""
         if not self._mpv:
             return
         self._ignore_end_file = True
+        self._set_output_for(url)
         self._mpv.load_file(url)
         self._drain_mpv_events()
         self._end_file_suppress_until = time.monotonic() + 0.75
@@ -655,10 +676,11 @@ class AlleycatTVPlayer:
             "--mute=no",
             "--ao=alsa",
             "--audio-device=alsa/hdmi:CARD=vc4hdmi0,DEV=0",
+            f"--hwdec={MPV_HWDEC}",
         ]
         if os.environ.get("WAYLAND_DISPLAY"):
             enhanced_flags.extend([
-                "--vo=gpu",
+                f"--vo={MPV_VO}",
                 "--gpu-context=wayland",
             ])
 
@@ -676,6 +698,8 @@ class AlleycatTVPlayer:
             )
             self._mpv = MPVController(MPV_SOCKET_PATH)
             if self._mpv.connect(retries=40):
+                zero_copy = extra and MPV_VO == "dmabuf-wayland" and os.environ.get("WAYLAND_DISPLAY")
+                self._mpv_output = (MPV_VO, MPV_HWDEC) if zero_copy else None
                 return
             stderr = ""
             if self._mpv_proc.stderr:
