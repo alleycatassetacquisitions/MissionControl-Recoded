@@ -31,8 +31,8 @@ def test_parse_protobuf():
     assert report["beats_sent"] == 4_000_000_000
     assert report["loss_causes"] == {"link": 0, "silence": 2, "route": 0, "loop": 0}
     assert report["records"]["forwarded"] == 9
-    assert report["load"]["devices_by_signal"] == [3, 2, 0]
-    assert report["load"]["field_bytes_rx"] == 2**40
+    # The sample still carries the dropped load block (60); it is skipped.
+    assert "load" not in report
 
 
 def test_parse_protobuf_restores_omitted_zeroes():
@@ -41,26 +41,24 @@ def test_parse_protobuf_restores_omitted_zeroes():
     assert report["depth"] == 0
     assert report["frozen"] is False
     assert report["config_version"] == 0
-    assert report["time_synced"] is False
 
 
 def test_parse_keeps_an_unsent_block_apart_from_zeroes():
-    """Firmware does not measure load yet; that must not read as no traffic."""
-    report = parse_rdn_status(ROOT)
-    assert report["load"] is None
-    assert report["records"] is None
+    assert parse_rdn_status(ROOT)["records"] is None
 
 
-def test_parse_config_and_time_fields():
-    # config_version 300, time_synced, age 12 s, utc_ms 1798070400000
-    extra = bytes.fromhex("b004ac02" "800501" "88050c" "9005") + bytes(
-        [0x80, 0xF0, 0xC4, 0xAC, 0xAA, 0x34]
-    )
-    report = parse_rdn_status(ROOT + extra)
-    assert report["config_version"] == 300
+def test_parse_config_version():
+    assert parse_rdn_status(ROOT + bytes.fromhex("b004ac02"))["config_version"] == 300
+
+
+def test_parse_time_fields():
+    # time_synced, age 12 s, utc_ms 1798070400000
+    report = parse_rdn_status(ROOT + bytes.fromhex("800501" "88050c" "900580e8e3aaaa34"))
     assert report["time_synced"] is True
     assert report["time_sync_age_s"] == 12
-    assert report["utc_ms"] > 1_700_000_000_000
+    assert report["utc_ms"] == 1_798_070_400_000
+    never = parse_rdn_status(ROOT)
+    assert (never["time_synced"], never["utc_ms"]) == (False, 0)
 
 
 def test_parse_without_fabric_prefix():
@@ -210,7 +208,7 @@ async def test_websocket_lists_rdns_apart_from_fdns(hass, feed, hass_ws_client):
     result = (await client.receive_json())["result"]
     assert [d["device_id"] for d in result["devices"]] == ["fdn-1"]
     assert "telemetry" not in result["devices"][0]
-    assert result["rdns"][0]["telemetry"]["load"]["devices_heard"] == 5
+    assert result["rdns"][0]["telemetry"]["records"]["forwarded"] == 9
 
 
 async def test_unload_stops_both_trackers(hass, feed):

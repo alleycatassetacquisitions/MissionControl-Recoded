@@ -1,12 +1,10 @@
 """RDN settings → one retained RdnConfig per node.
 
 Published on ``mc/rdn/desired/device/{id}/config`` as plain protobuf (no fabric
-prefix), as defined by docs/rdn_config.proto. Each message holds everything set in
-Mission Control: fleet settings, then the node's own, then the values Mission
-Control fills in itself (Net Time address, active event).
-
-A node leaves any field that is missing as it is. Clearing a setting therefore
-does not undo it on the node; undoing something takes an explicit value.
+prefix), as defined by docs/rdn_config.proto. Each message is the whole truth: the
+fleet's settings, then the node's own, then the values Mission Control fills in
+itself (Net Time address, active event). The node keeps nothing from the message
+before, and a field that is missing or zero is off.
 """
 from __future__ import annotations
 
@@ -51,27 +49,20 @@ LABEL_MAX = 32
 _NODE_ID = re.compile(r"0[2-9]|[1-9][0-9]")
 
 
-def _setting(validator: Any) -> Any:
-    return vol.Any(None, validator)
-
-
-def _number(low: int, high: int) -> Any:
-    return _setting(vol.All(int, vol.Range(min=low, max=high)))
-
-
-# What staff can set. These limits only catch typing mistakes: the firmware
-# clamps to its own. Null clears a setting: it is no longer sent.
+# What staff can set. Null clears a node's own setting, so it follows the fleet.
 SETTINGS_SCHEMA = vol.Schema(
     {
-        vol.Optional("status_interval_s"): _number(1, 3600),
-        vol.Optional("frozen"): _setting(bool),
-        vol.Optional("max_children"): _number(0, 8),
-        vol.Optional("max_depth"): _number(0, 8),
-        vol.Optional("pinned_parent"): _number(2, 99),
-        vol.Optional("record_rate_limit"): _number(0, 1000),
-        vol.Optional("log_level"): _setting(vol.In(["error", "warn", "info", "debug"])),
+        vol.Optional("frozen"): vol.Any(None, bool),
+        vol.Optional("pinned_parent"): vol.Any(
+            None, vol.All(int, vol.Range(min=2, max=99))
+        ),
     }
 )
+
+
+def _current_settings(stored: dict[str, Any] | None) -> dict[str, Any]:
+    """Drop stored settings that RdnConfig no longer has."""
+    return {key: val for key, val in (stored or {}).items() if key in SETTINGS_SCHEMA.schema}
 
 
 def get_rdn_config_manager(hass: HomeAssistant) -> RdnConfigManager | None:
@@ -98,8 +89,10 @@ class RdnConfigManager:
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
-        self._fleet = data.get("fleet") or {}
+        self._fleet = _current_settings(data.get("fleet"))
         self._nodes = data.get("nodes") or {}
+        for node in self._nodes.values():
+            node["settings"] = _current_settings(node.get("settings"))
 
     async def _async_save(self) -> None:
         await self._store.async_save({"fleet": self._fleet, "nodes": self._nodes})
@@ -222,8 +215,7 @@ class RdnConfigManager:
 
     def _fields_for(self, device_id: str) -> dict[str, Any]:
         node = self._nodes.get(device_id) or {}
-        # 0 unpins. Always sent, because a missing field would leave an old pin.
-        fields = {"pinned_parent": 0, **self._fleet, **(node.get("settings") or {})}
+        fields = {**self._fleet, **(node.get("settings") or {})}
         for key, value in (
             ("time_server", self._time_server()),
             ("event_id", self._event_id()),

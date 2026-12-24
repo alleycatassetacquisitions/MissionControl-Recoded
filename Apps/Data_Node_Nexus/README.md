@@ -68,15 +68,15 @@ RDNs onboard like FDNs: the first presence message on `mc/rdn/status/{id}` creat
 
 Admins change RDN settings in the panel, for all RDNs or for one. `rdn_config.py` merges them and publishes one retained `RdnConfig` per node on `mc/rdn/desired/device/{id}/config`. Schema copy: [`docs/rdn_config.proto`](docs/rdn_config.proto).
 
-- A node's own setting wins over the one for all RDNs. A setting left blank in both is not sent, and the node keeps the value it already has. Clearing a setting does not undo it; set the value you want instead.
-- `pinned_parent` is always sent, as 0 when the node is not pinned, so clearing it does unpin the node.
-- `time_server` is the host of the Net Time URL in Core Configurator. It must be an IPv4 address; a host name is not sent, because nodes cannot rely on DNS.
+- The settings are freeze (all RDNs or one) and pinned parent (one). A node's own freeze setting wins over the one for all RDNs.
+- Each message is the whole truth: a setting that is off or cleared here is off on the node.
+- `time_server` is the host of the Net Time URL in Core Configurator. It must be an IPv4 address; a host name is not sent, because nodes cannot rely on DNS. With no address, a node uses the one its firmware was built with, if any.
+- The panel shows when each node last synced its clock, and how far it is from Home Assistant's, in milliseconds. That difference includes the network delay.
 - `event_id` is Game Master's active event.
 - Configs go out when a node connects, and when a setting, the Net Time URL or the active event changes. Nothing is sent until Home Assistant has finished starting.
 - `version` changes with the content. The panel compares it with `config_version` in the node's report to show **Current**, **Out of date** or **Not applied** (version 0).
 - Labels ("Gate A") stay in Mission Control and are not sent.
 - Removing an RDN from the fabric clears its config topic, settings and label.
-- `hello_interval_ms` and `game_rules_version` are in the schema but not in the panel yet.
 
 ---
 
@@ -86,7 +86,7 @@ Sidebar panel (`www/data_node_nexus/dnn-panel.js`):
 
 - Sidebar: FDNs, RDNs and Broadcast Groups, with live presence and a search box
 - FDN: details, Area and group, then Page / LED / Haptic for that device
-- RDN: connection, health, stability and traffic from its latest report, Area and group, and its settings
+- RDN: connection, health, stability and PDN records from its latest report, Area and group, and its settings
 - Broadcast Group: its FDNs and RDNs, add or remove members, page the group's FDNs
 - All FDNs: page everyone, one player, or a role|NeoCorp filter; LED and haptic for all
 - All RDNs: side-by-side comparison table, and the settings for all RDNs

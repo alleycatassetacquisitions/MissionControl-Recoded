@@ -15,7 +15,10 @@ from custom_components.data_node_nexus.const import (
     WS_GET_DEVICES,
     WS_SET_RDN_CONFIG,
 )
-from custom_components.data_node_nexus.rdn_config import get_rdn_config_manager
+from custom_components.data_node_nexus.rdn_config import (
+    RdnConfigManager,
+    get_rdn_config_manager,
+)
 from custom_components.shared_libraries.fabric import get_presence_tracker
 from custom_components.shared_libraries.mc_codec import (
     WIRE_MAGIC,
@@ -27,24 +30,23 @@ EVENT = "0123abcd-4567-89ab-cdef-0123456789ab"
 NET_TIME = {"net_time": {"url": "http://10.10.50.203:8720"}}
 
 
-def test_encoding_keeps_zero_and_false_and_omits_unset():
+def test_encoding():
     wire = encode_message(
         "RdnConfig",
         {
             "version": 5,
             "event_id": "00" * 15 + "ff",
             "time_server": "10.0.0.2",
-            "frozen": False,
-            "record_rate_limit": 0,
-            "log_level": "debug",
+            "frozen": True,
+            "pinned_parent": 8,
         },
         wire="protobuf",
     )
     assert wire == WIRE_MAGIC + bytes.fromhex(
-        "0805"
-        "5210" + "00" * 15 + "ff"
-        "a20108" + b"10.0.0.2".hex() + "c00200" "900300" "b00404"
+        "0805" "5210" + "00" * 15 + "ff" "a20108" + b"10.0.0.2".hex() + "c00201" "d00208"
     )
+    off = {"version": 5, "frozen": False, "pinned_parent": 0}
+    assert encode_message("RdnConfig", off, wire="protobuf") == WIRE_MAGIC + b"\x08\x05"
 
 
 @pytest.fixture
@@ -105,7 +107,6 @@ async def test_node_gets_time_server_and_event_when_it_appears(rdn):
     assert config == {
         "time_server": "10.10.50.203",
         "event_id": EVENT.replace("-", ""),
-        "pinned_parent": 0,
     }
 
 
@@ -122,35 +123,40 @@ async def test_node_settings_override_the_fleet_and_can_be_cleared(rdn):
     await rdn.presence("08", b"online")
     rdn.sent.clear()
 
-    await rdn.manager.async_update(None, {"frozen": True, "max_children": 4})
-    assert [(i, c["frozen"], c["max_children"]) for i, c in rdn.sent] == [
-        ("07", True, 4),
-        ("08", True, 4),
-    ]
+    await rdn.manager.async_update(None, {"frozen": True})
+    assert [(i, c["frozen"]) for i, c in rdn.sent] == [("07", True), ("08", True)]
     versions = [rdn.sent[0][1]["version"]]
 
     rdn.sent.clear()
     await rdn.manager.async_update("07", {"frozen": False, "pinned_parent": 8})
     ((device_id, config),) = rdn.sent
     assert device_id == "07"
-    assert (config["frozen"], config["pinned_parent"]) == (False, 8)
+    assert "frozen" not in config  # false is off, so it is not on the wire
+    assert config["pinned_parent"] == 8
     versions.append(config["version"])
 
     await rdn.manager.async_update("07", {"frozen": None, "pinned_parent": None})
     config = rdn.sent[-1][1]
     assert config["frozen"] is True
-    # A missing field changes nothing on the node, so unpinning is sent as 0.
-    assert config["pinned_parent"] == 0
+    assert "pinned_parent" not in config
     versions.append(config["version"])
     assert versions == sorted(set(versions))
 
 
-async def test_a_setting_cleared_everywhere_is_left_out(rdn):
-    await rdn.presence("07", b"online")
-    await rdn.manager.async_update(None, {"max_depth": 0})
-    assert rdn.sent[-1][1]["max_depth"] == 0
-    await rdn.manager.async_update(None, {"max_depth": None})
-    assert "max_depth" not in rdn.sent[-1][1]
+async def test_stored_settings_that_no_longer_exist_are_dropped(hass, hass_storage):
+    hass_storage[RDN_CONFIG_STORE] = {
+        "version": 1,
+        "key": RDN_CONFIG_STORE,
+        "data": {
+            "fleet": {"frozen": True, "max_depth": 3},
+            "nodes": {"07": {"label": "Gate A", "settings": {"log_level": "debug"}}},
+        },
+    }
+    manager = RdnConfigManager(hass)
+    await manager.async_load()
+    assert manager.describe_fleet()["settings"] == {"frozen": True}
+    node = manager.describe_node("07")
+    assert (node["label"], node["settings"]) == ("Gate A", {})
 
 
 async def test_label_is_not_sent_to_the_node(rdn):
@@ -180,7 +186,7 @@ async def test_active_event_and_net_time_changes_are_published(hass, rdn):
 
 async def test_forget_clears_the_topic_and_the_settings(hass, rdn, hass_storage):
     await rdn.presence("07", b"offline")
-    await rdn.manager.async_update("07", {"max_depth": 2}, label="Gate A")
+    await rdn.manager.async_update("07", {"frozen": True}, label="Gate A")
     await get_presence_tracker(hass, "rdn").async_forget_device("07")
     await hass.async_block_till_done()
     assert rdn.sent[-1] == ("07", None)
@@ -213,11 +219,11 @@ async def test_websocket_round_trip(hass, rdn, hass_ws_client):
         return await client.receive_json()
 
     set_cmd = {"type": WS_SET_RDN_CONFIG}
-    assert (await call(**set_cmd, settings={"status_interval_s": 10}))["success"]
+    assert (await call(**set_cmd, settings={"frozen": True}))["success"]
     assert (await call(**set_cmd, device_id="07", label="Gate A"))["success"]
     for bad in (
-        {"settings": {"status_interval_s": 0}},
-        {"settings": {"unknown": 1}},
+        {"settings": {"frozen": "yes"}},
+        {"settings": {"max_children": 4}},
         {"settings": {"pinned_parent": 8}},  # per node only
         {"device_id": "07", "settings": {"pinned_parent": 7}},  # itself
         {"device_id": "42", "settings": {}},  # never seen
@@ -226,7 +232,7 @@ async def test_websocket_round_trip(hass, rdn, hass_ws_client):
 
     result = (await call(type=WS_GET_DEVICES))["result"]
     assert result["rdn_config"] == {
-        "settings": {"status_interval_s": 10},
+        "settings": {"frozen": True},
         "time_server": "10.10.50.203",
         "event_id": EVENT.replace("-", ""),
     }

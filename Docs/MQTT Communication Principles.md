@@ -59,15 +59,17 @@ RDN hardware uses its own `rdn` topic namespace. Data Node Nexus tracks it besid
 - **Presence decides whether the device exists.** A status report adds detail to a device; it never creates one or marks it online.
 - **Protobuf only:** the report is an encoded `RdnStatus`, with or without the `MC\x01` prefix. JSON is rejected with a log warning. HA subscribes without text decoding because it would otherwise drop binary payloads.
 - **Schema SoR:** `lib/alleycat-server/proto/rdn-status.proto` in the pdn firmware repo. Copy: [`rdn_status.proto`](../Apps/Data_Node_Nexus/docs/rdn_status.proto).
-- **Settings:** each message holds everything set in Mission Control. Data Node Nexus merges the settings for all RDNs, the node's own, and the values Mission Control fills in (Net Time address, active event). It is plain protobuf with no `MC\x01` prefix. Schema copy: [`rdn_config.proto`](../Apps/Data_Node_Nexus/docs/rdn_config.proto).
-  - A missing field is left unchanged on the node. To undo something, send a value (`pinned_parent` 0 unpins). The comments in the firmware's `rdn-config.proto` (`eaa1e69`) still say a missing field returns to the firmware default and need updating there.
-  - The node applies whatever is retained and never compares versions. It echoes the version in `RdnStatus.config_version`.
-  - `RdnConfig` is the only source for the event id, freeze and pinned parent. It replaces `mc/rdn/desired/event` and the `freeze` and `pin` commands. `reboot` stays a command.
-- **Time:** an RDN gets Net Time's IPv4 address in `time_server` and asks it over SNTP. No time is sent over MQTT.
+- **Settings:** each message is the whole truth: version, active event, Net Time address, freeze and pinned parent. Data Node Nexus merges the settings for all RDNs with the node's own before publishing. It is plain protobuf with no `MC\x01` prefix. Schema copy: [`rdn_config.proto`](../Apps/Data_Node_Nexus/docs/rdn_config.proto).
+  - The node carries nothing over from the message before. A field that is missing or zero is off: not frozen, not pinned, no event. The exception is `time_server`: empty means the address the firmware was built with, if any.
+  - An empty payload means everything off, reported as version 0.
+  - The node applies whatever is retained and never compares versions. It echoes the version in `RdnStatus.config_version`, and keeps the last message across restarts.
+  - `RdnConfig` is the only source for the event id, freeze and pinned parent. There is no `mc/rdn/desired/event` topic and no `freeze` or `pin` command. `reboot` is still a command.
+  - Child limit (4), depth limit (3 hops) and report interval (5 s) are firmware constants.
+- **Time:** Mission Control sends Net Time's IPv4 address in `time_server` for the node to ask over SNTP. No time is sent over MQTT. The node reports the result in `RdnStatus`: `time_synced`, `time_sync_age_s` and `utc_ms`. Needs firmware newer than pdn `01baddf`.
 - **Broadcast Groups:** a group can hold RDNs and FDNs together. Broadcast Group Controller stores RDN membership and publishes it, retained, to `mc/rdn/cmd/device/{id}/membership`, as for every other kind. RDN firmware does not act on it yet.
 - **Removal:** removing an offline RDN from the fabric clears its status, report, settings and membership topics.
 
-**Firmware still to do:** as of pdn `eaa1e69` the firmware defines `RdnConfig` but does not subscribe to it, set its clock, or fill in the new status fields. It also subscribes to the flat `mc/rdn/cmd/{id}/#` and ignores retained commands. To follow its group it must subscribe to `mc/rdn/cmd/device/{id}/#`, accept the retained `membership` message, and then subscribe to `mc/rdn/cmd/broadcast/{group}/#`.
+**Open: command topics differ.** Mission Control publishes on `mc/rdn/cmd/device/{id}/…`, as for every other kind. As of pdn `01baddf` the firmware subscribes to the flat `mc/rdn/cmd/{id}/#` and ignores retained commands, so neither a per-node command nor the retained `membership` reaches it. To follow its group it must subscribe to `mc/rdn/cmd/device/{id}/#`, accept the retained `membership` message, and then subscribe to `mc/rdn/cmd/broadcast/{group}/#`.
 
 ## AlleycatTV devices
 
