@@ -76,6 +76,8 @@ class UnitConfig:
     os_password_hash: str = ""
     # Not membership — optional playlist key only; prefer blank (BGC assigns over MQTT).
     broadcast_group_id: str = ""
+    # Net Time LXC (LAN NTP). Video walls need every Pi on this one reference.
+    ntp_host: str = ""
 
     def env_file(self) -> str:
         server = normalize_server_url(self.server_url)
@@ -89,6 +91,7 @@ class UnitConfig:
             f"ALLEYCATV_MQTT_USER={self.mqtt_user}",
             f"ALLEYCATV_MQTT_PASS={self.mqtt_pass}",
             f"ALLEYCATV_OS_USER={self.os_user}",
+            f"ALLEYCATV_NTP={normalize_mqtt_host(self.ntp_host)}",
         ]
         return "\n".join(lines) + "\n"
 
@@ -248,6 +251,7 @@ class SessionDefaults:
     mqtt_port: int = 1883
     mqtt_user: str = ""
     mqtt_pass: str = ""
+    ntp_host: str = ""
     wifi_ssid: str = ""
     wifi_psk: str = ""
     os_user: str = "alleycat"

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import socket
 from pathlib import Path
 from typing import Optional
 
@@ -56,6 +57,12 @@ PLAYLIST_REFRESH_INTERVAL = int(os.getenv("ALLEYCATV_PLAYLIST_REFRESH", "300"))
 
 # -- Player -------------------------------------------------------------------
 MPV_SOCKET_PATH = os.getenv("ALLEYCATV_MPV_SOCKET", "/tmp/alleycattv-mpv.sock")
+# mpv decode + output; the chosen decoder is logged as "mpv hwdec-current".
+# Measured on a Pi 4, 1080p24 H.264 under labwc (dropped frames/s):
+#   gpu + software decode 4.1 (100% CPU) · gpu + v4l2m2m-copy 8.6
+#   dmabuf-wayland + v4l2m2m 0.0 (zero-copy: decoder frames go straight to the compositor)
+MPV_HWDEC = os.getenv("ALLEYCATV_HWDEC", "v4l2m2m,auto-safe")
+MPV_VO = os.getenv("ALLEYCATV_MPV_VO", "dmabuf-wayland")
 # Intentional MQTT telemetry cadence (not Core Configurator — that is event/WS).
 STATUS_INTERVAL = int(os.getenv("ALLEYCATV_STATUS_INTERVAL", "30"))
 
@@ -108,6 +115,10 @@ def apply_runtime_config(
         server_changed = True
 
     cleaned_host = (mqtt_host or "").strip()
+    if cleaned_host and cleaned_host != MQTT_BROKER and not _resolvable(cleaned_host):
+        # e.g. HA's add-on name "core-mosquitto": switching would strand the Pi.
+        _LOGGER.warning("Ignoring MQTT host %r from config — not resolvable here", cleaned_host)
+        cleaned_host = ""
     if cleaned_host and cleaned_host != MQTT_BROKER:
         MQTT_BROKER = cleaned_host
         mqtt_changed = True
@@ -130,6 +141,14 @@ def apply_runtime_config(
             MQTT_PORT,
         )
     return {"server_changed": server_changed, "mqtt_changed": mqtt_changed}
+
+
+def _resolvable(host: str) -> bool:
+    try:
+        socket.getaddrinfo(host, None)
+        return True
+    except OSError:
+        return False
 
 
 def _persist_env() -> None:

@@ -30,6 +30,12 @@ def test_env_file_contains_pi_and_mqtt():
     assert "ALLEYCATV_OS_USER=alleycat" in env
     # Membership must not be required
     assert "ALLEYCATV_BROADCAST_GROUP_ID=" in env
+    assert "ALLEYCATV_NTP=" in env
+
+
+def test_env_file_ntp_host_strips_scheme():
+    unit = UnitConfig("pi-1", "pi-1", "http://x", "ha.local", ntp_host="ntp://10.0.0.5/")
+    assert "ALLEYCATV_NTP=10.0.0.5" in unit.env_file()
 
 
 def test_user_data_enables_ssh_password():
