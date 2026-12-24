@@ -4,7 +4,7 @@ set_area:
   fields:
     kind:
       name: Kind
-      description: Fabric kind — tv or dnn.
+      description: Fabric kind — tv, dnn or rdn.
       required: true
       example: "tv"
       selector:
@@ -12,9 +12,10 @@ set_area:
           options:
             - "tv"
             - "dnn"
+            - "rdn"
     device_id:
       name: Device ID
-      description: Pi id or FDN id (e.g. pi-lobby-1).
+      description: Pi id, FDN id or RDN node id (e.g. pi-lobby-1, 07).
       required: true
       selector:
         text:
@@ -40,6 +41,7 @@ set_broadcast_group:
           options:
             - "tv"
             - "dnn"
+            - "rdn"
     device_id:
       name: Device ID
       required: true
@@ -65,6 +67,7 @@ clear_broadcast_group:
           options:
             - "tv"
             - "dnn"
+            - "rdn"
     device_id:
       name: Device ID
       required: true
@@ -75,7 +78,7 @@ force_republish_membership:
   name: Force republish membership
   description: >
     Re-publish stored Broadcast Group membership for an online device and wait
-    for ack (tv: status JSON broadcast_group_id; dnn: soft online-only).
+    for ack (tv: status JSON broadcast_group_id; dnn, rdn: soft online-only).
   fields:
     kind:
       name: Kind
@@ -86,6 +89,7 @@ force_republish_membership:
           options:
             - "tv"
             - "dnn"
+            - "rdn"
     device_id:
       name: Device ID
       required: true
@@ -116,6 +120,7 @@ remove_device:
           options:
             - "tv"
             - "dnn"
+            - "rdn"
     device_id:
       name: Device ID
       required: true

@@ -252,6 +252,7 @@ ha core restart
 2. Confirm sidebar: Data Node Nexus.
 3. Hard-refresh the browser. **Refresh** on the DNN panel should load the MCS roster (no “Unknown command”).
 4. FDNs that publish `mc/dnn/status/{id}` (to the Mosquitto broker) appear as devices with presence sensors.
+   RDNs that publish `mc/rdn/status/{id}` appear the same way (`RDN {id}`), with their status under **RDNs** in the Data Node Nexus sidebar.
 5. Page composer can target FDN / all / broadcast id / MCS player / role|NeoCorp filter.
 
 FDN / Pi firmware must use the **HA host LAN IP** (or a DNS name that resolves to it) and Mosquitto’s listener port (**1883** by default), with the same credentials as the add-on `logins` entry.

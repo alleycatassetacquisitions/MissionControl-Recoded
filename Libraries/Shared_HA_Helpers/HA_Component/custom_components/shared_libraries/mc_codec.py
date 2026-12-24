@@ -20,6 +20,8 @@ WIRE_MAGIC = b"MC\x01"
 
 # name -> {field_number: (json_key, wire_type)}
 # wire_type: string | int32 | int64 | sint32 | bool
+# Decode-only (device → HA reports): uint32 | uint64 | bytes (→ hex string) |
+#   repeated_uint32 | enum:<name> | message:<name>
 _SCHEMAS: dict[str, dict[int, tuple[str, str]]] = {
     "PageCmd": {
         1: ("text", "string"),
@@ -49,7 +51,76 @@ _SCHEMAS: dict[str, dict[int, tuple[str, str]]] = {
     "ReloadPlaylistCmd": {},
     "InterruptCmd": {1: ("file_url", "string")},
     "SetVolumeCmd": {1: ("volume", "int32")},
+    # RDN → HA. SoR is the firmware repo's rdn-status.proto; see the copy in
+    # Apps/Data_Node_Nexus/docs/rdn_status.proto.
+    "RdnStatus": {
+        1: ("node_id", "uint32"),
+        2: ("mac", "bytes"),
+        3: ("firmware", "string"),
+        4: ("uptime_s", "uint32"),
+        5: ("boot_count", "uint32"),
+        10: ("role", "enum:RdnStatus.Role"),
+        11: ("wired", "bool"),
+        12: ("has_route", "bool"),
+        13: ("depth", "uint32"),
+        14: ("parent_id", "uint32"),
+        15: ("parent_rssi", "sint32"),
+        16: ("child_count", "uint32"),
+        17: ("path", "repeated_uint32"),
+        18: ("frozen", "bool"),
+        19: ("pinned_parent", "uint32"),
+        30: ("route_epoch", "uint32"),
+        31: ("parent_losses", "uint32"),
+        32: ("loss_causes", "message:RdnStatus.LossCauses"),
+        33: ("join_failures", "uint32"),
+        34: ("beats_sent", "uint32"),
+        35: ("beats_refused", "uint32"),
+        36: ("broker_sessions", "uint32"),
+        40: ("free_heap", "uint32"),
+        41: ("parent_gap_ms", "uint32"),
+        42: ("loop_stall_ms", "uint32"),
+        50: ("registry_size", "uint32"),
+        51: ("records", "message:RdnStatus.RecordCounters"),
+        60: ("load", "message:RdnStatus.Load"),
+    },
+    "RdnStatus.LossCauses": {
+        1: ("link", "uint32"),
+        2: ("silence", "uint32"),
+        3: ("route", "uint32"),
+        4: ("loop", "uint32"),
+    },
+    "RdnStatus.RecordCounters": {
+        1: ("forwarded", "uint32"),
+        2: ("dropped_unknown_sender", "uint32"),
+        3: ("dropped_offline", "uint32"),
+    },
+    "RdnStatus.Load": {
+        1: ("devices_heard", "uint32"),
+        2: ("devices_by_signal", "repeated_uint32"),
+        10: ("field_frames_rx", "uint32"),
+        11: ("field_frames_tx", "uint32"),
+        12: ("field_bytes_rx", "uint64"),
+        13: ("field_bytes_tx", "uint64"),
+        14: ("field_tx_failed", "uint32"),
+        15: ("relay_bytes_up", "uint64"),
+        16: ("relay_bytes_down", "uint64"),
+        17: ("uplink_dropped", "uint32"),
+        20: ("uplink_queue_peak", "uint32"),
+    },
 }
+
+_ENUMS: dict[str, dict[int, str]] = {
+    "RdnStatus.Role": {
+        0: "unspecified",
+        1: "boot",
+        2: "root",
+        3: "seeking",
+        4: "joining",
+        5: "child",
+    },
+}
+
+_ENCODABLE = frozenset({"string", "bool", "int32", "int64", "sint32"})
 
 ACTION_TO_MESSAGE: dict[str, str] = {
     "page": "PageCmd",
@@ -120,11 +191,32 @@ def _encode_field(field_number: int, wire_name: str, value: Any) -> bytes:
 
 
 def _default_for(wire_name: str) -> Any:
-    if wire_name == "string":
+    if wire_name in ("string", "bytes"):
         return ""
     if wire_name == "bool":
         return False
+    if wire_name == "repeated_uint32":
+        return []
+    if wire_name.startswith("enum:"):
+        return _ENUMS[wire_name[5:]][0]
+    if wire_name.startswith("message:"):
+        return _with_defaults({}, _SCHEMAS[wire_name[8:]])
     return 0
+
+
+def _with_defaults(
+    body: dict[str, Any], schema: dict[int, tuple[str, str]]
+) -> dict[str, Any]:
+    """Restore the zero-valued fields proto3 leaves off the wire."""
+    out = {key: _default_for(wtype) for key, wtype in schema.values()}
+    for key, wtype in schema.values():
+        if key not in body:
+            continue
+        if wtype.startswith("message:"):
+            out[key] = _with_defaults(body[key], _SCHEMAS[wtype[8:]])
+        else:
+            out[key] = body[key]
+    return out
 
 
 def _coerce(wtype: str, val: Any) -> Any:
@@ -150,6 +242,8 @@ def encode_message(
     if message_name not in _SCHEMAS:
         raise KeyError(f"unknown message {message_name}")
     schema = _SCHEMAS[message_name]
+    if any(wtype not in _ENCODABLE for _key, wtype in schema.values()):
+        raise ValueError(f"{message_name} is decode-only")
     src = fields or {}
     body: dict[str, Any] = {}
     for _num, (key, wtype) in sorted(schema.items()):
@@ -176,8 +270,14 @@ def encode_message(
     return WIRE_MAGIC + bytes(out)
 
 
-def decode_message(raw: bytes | str | None, message_name: str) -> dict[str, Any]:
-    """Dual-read JSON or magic+protobuf into a dict of proto field names."""
+def decode_message(
+    raw: bytes | str | None, message_name: str, *, fill_defaults: bool = False
+) -> dict[str, Any]:
+    """Dual-read JSON or magic+protobuf into a dict of proto field names.
+
+    ``fill_defaults`` restores zero-valued fields in a protobuf payload, where
+    proto3 omits them. JSON is left alone: a missing key there is just missing.
+    """
     if message_name not in _SCHEMAS:
         raise KeyError(f"unknown message {message_name}")
     schema = _SCHEMAS[message_name]
@@ -189,7 +289,8 @@ def decode_message(raw: bytes | str | None, message_name: str) -> dict[str, Any]
         return {}
 
     if raw.startswith(WIRE_MAGIC):
-        return _decode_protobuf(raw[len(WIRE_MAGIC) :], schema)
+        body = _decode_protobuf(raw[len(WIRE_MAGIC) :], schema)
+        return _with_defaults(body, schema) if fill_defaults else body
 
     # Legacy / default JSON
     try:
@@ -208,8 +309,10 @@ def decode_message(raw: bytes | str | None, message_name: str) -> dict[str, Any]
         val = data[key]
         if wtype == "bool":
             out[key] = bool(val)
-        elif wtype in ("int32", "int64", "sint32"):
+        elif wtype in ("int32", "int64", "sint32", "uint32", "uint64"):
             out[key] = int(val)
+        elif wtype.startswith("message:") or wtype == "repeated_uint32":
+            out[key] = val
         else:
             out[key] = str(val)
     # Preserve unknown JSON keys for forward-compat (desired/cache not in schema).
@@ -235,6 +338,14 @@ def decode_action_payload(raw: bytes | str | None, action: str) -> dict[str, Any
         except Exception:
             return {}
     return decode_message(raw, message_name)
+
+
+def _read_length_delimited(buf: bytes, idx: int) -> tuple[bytes, int]:
+    length, idx = _decode_varint(buf, idx)
+    end = idx + length
+    if end > len(buf):
+        raise ValueError("truncated length-delimited field")
+    return buf[idx:end], end
 
 
 def _decode_protobuf(
@@ -265,9 +376,40 @@ def _decode_protobuf(
         if wtype == "string":
             if wire_type != 2:
                 raise ValueError("string field wrong wire type")
-            length, idx = _decode_varint(buf, idx)
-            out[key_name] = buf[idx : idx + length].decode("utf-8")
-            idx += length
+            chunk, idx = _read_length_delimited(buf, idx)
+            out[key_name] = chunk.decode("utf-8")
+        elif wtype == "bytes":
+            if wire_type != 2:
+                raise ValueError("bytes field wrong wire type")
+            chunk, idx = _read_length_delimited(buf, idx)
+            out[key_name] = chunk.hex()
+        elif wtype.startswith("message:"):
+            if wire_type != 2:
+                raise ValueError("message field wrong wire type")
+            chunk, idx = _read_length_delimited(buf, idx)
+            out[key_name] = _decode_protobuf(chunk, _SCHEMAS[wtype[8:]])
+        elif wtype == "repeated_uint32":
+            values = out.setdefault(key_name, [])
+            if wire_type == 2:  # packed, the proto3 default
+                chunk, idx = _read_length_delimited(buf, idx)
+                pos = 0
+                while pos < len(chunk):
+                    val, pos = _decode_varint(chunk, pos)
+                    values.append(val)
+            elif wire_type == 0:
+                val, idx = _decode_varint(buf, idx)
+                values.append(val)
+            else:
+                raise ValueError("repeated field wrong wire type")
+        elif wtype in ("uint32", "uint64") or wtype.startswith("enum:"):
+            if wire_type != 0:
+                raise ValueError("varint field wrong wire type")
+            val, idx = _decode_varint(buf, idx)
+            if wtype.startswith("enum:"):
+                # Keep a value newer firmware may add readable, not fatal.
+                out[key_name] = _ENUMS[wtype[5:]].get(val, str(val))
+            else:
+                out[key_name] = val
         elif wtype == "bool":
             val, idx = _decode_varint(buf, idx)
             out[key_name] = bool(val)

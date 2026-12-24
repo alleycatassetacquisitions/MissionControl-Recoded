@@ -45,7 +45,7 @@ mc/dnn/cmd/device/{device_id}/membership
 ```
 
 FDN firmware must subscribe to `mc/dnn/cmd/device/{id}/#` (same `device` scope as AlleycatTV) and resubscribe to `mc/dnn/cmd/broadcast/{id}/#` when membership arrives.
-Placement and membership are set in the Broadcast Groups sidebar — not in DNN.
+Broadcast Group Controller owns placement and membership. The DNN panel edits them by calling its services.
 
 - `player_id` / `role` / `neocorp` → stamped into the payload; routes via `cmd/all` when no device/broadcast is set  
 
@@ -53,13 +53,29 @@ Payload schema: [`docs/dnn_commands.proto`](docs/dnn_commands.proto) (HA publish
 
 ---
 
+## RDN status
+
+RDNs onboard like FDNs: the first presence message on `mc/rdn/status/{id}` creates the HA device `RDN {id}` and `sensor.data_node_nexus_rdn_{id}_presence`. Reports on `mc/rdn/status/{id}/pb` add the detail.
+
+- `rdn_status.py` decodes a report as `RdnStatus` protobuf (JSON is not accepted). Schema copy: [`docs/rdn_status.proto`](docs/rdn_status.proto).
+- The entity carries identity and tree position only. Counters change every 5 s and would fill the HA recorder, so the full report is served by `data_node_nexus/get_devices` under `rdns`.
+- `last_report_at` is null for a retained report replayed after an HA restart, because its age is unknown.
+- Page, LED and haptic still target FDNs only.
+
+---
+
 ## Panel
 
 Sidebar panel (`www/data_node_nexus/dnn-panel.js`):
 
-- Primary: Page composer (FDN / all / broadcast / player / role|NeoCorp filter)
-- Secondary tabs: LED, Haptic
-- Devices from websocket `data_node_nexus/get_devices` (fabric presence)
+- Sidebar: FDNs, RDNs and Broadcast Groups, with live presence and a search box
+- FDN: details, Area and group, then Page / LED / Haptic for that device
+- RDN: connection, health, stability and traffic from its latest report, plus Area and group
+- Broadcast Group: its FDNs and RDNs, add or remove members, page the group's FDNs
+- All FDNs: page everyone, one player, or a role|NeoCorp filter; LED and haptic for all
+- All RDNs: side-by-side comparison table
+- Devices from websocket `data_node_nexus/get_devices` (fabric presence), polled every 5 s
+- Areas and groups through Broadcast Group Controller's websocket and services, which still own them
 - Roster from `registration/get_roster` (Registration SoR)
 - Writes only via `hass.callService` — no LAN `fetch`
 
@@ -74,6 +90,7 @@ HA_Component/
 │   ├── config_flow.py
 │   ├── const.py
 │   ├── payloads.py
+│   ├── rdn_status.py
 │   ├── services.yaml
 │   ├── strings.json
 │   └── manifest.json
@@ -81,7 +98,8 @@ HA_Component/
 │   └── dnn-panel.js
 └── tests/
 docs/
-└── dnn_commands.proto
+├── dnn_commands.proto
+└── rdn_status.proto
 ```
 
 ---
@@ -133,6 +151,7 @@ When you rename an identity string, update this section and `const.py` in the sa
 |---|---|---|
 | HA domain | `data_node_nexus` | `DOMAIN` in `const.py` |
 | MQTT fabric kind | `dnn` | `MQTT_KIND` in `const.py` |
+| MQTT fabric kind (RDN) | `rdn` | `MQTT_KIND_RDN` in `const.py`; BGC `KIND_RDN`; `_PREFIXED_KINDS` in `fabric.py` |
 | Roster (panel) | `registration/get_roster` | Registration WS — DNN does not own an MCS client |
 | Extra field (MCS token) | `token` | `EXTRA_MCS_TOKEN` in `const.py` |
 | Role values | `hunter`, `bounty`, `unassigned` | `ROLES` tuple in `const.py` — HA aliases only |

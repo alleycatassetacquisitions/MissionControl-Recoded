@@ -1,62 +1,77 @@
 "use strict";
 (() => {
   // src/panels/dnn-panel.ts
+  var POLL_MS = 5e3;
+  var NEW_GROUP = ":new";
+  var KIND_LABEL = { dnn: "FDN", rdn: "RDN" };
+  var GROUP_ID = /^[A-Za-z0-9_-]+$/;
   var DnnPanel = class extends window.McPanel.Base {
+    constructor() {
+      super();
+      this._timer = null;
+      this._fdns = [];
+      this._rdns = [];
+      this._players = [];
+      this._placements = [];
+      this._areas = [];
+      this._groups = [];
+      this._groupsReady = false;
+      this._sel = { type: "overview" };
+      this._search = "";
+      this._action = "page";
+      this._areaDraft = "";
+      this._groupDraft = "";
+      this._newGroup = "";
+      this._addMember = "";
+      this._pageMessage = "";
+      this._pageAudience = "all";
+      this._pagePlayer = "";
+      this._pageRole = "";
+      this._pageNeocorp = "";
+      this._pageDuration = 10;
+      this._pageScroll = false;
+      this._ledState = true;
+      this._ledEffect = "solid";
+      this._ledBrightness = 255;
+      this._ledColor = "#ff0000";
+      this._hapticPattern = "short";
+      this._hapticIntensity = 255;
+      this._hapticDuration = 100;
+      this._hapticRepeat = 1;
+    }
     static get properties() {
       return {
         ...super.properties,
-        _devices: { state: true },
+        _fdns: { state: true },
+        _rdns: { state: true },
         _players: { state: true },
-        _tab: { state: true },
-        _selectedDevice: { state: true },
+        _placements: { state: true },
+        _areas: { state: true },
+        _groups: { state: true },
+        _groupsReady: { state: true },
+        _sel: { state: true },
+        _search: { state: true },
+        _action: { state: true },
+        _areaDraft: { state: true },
+        _groupDraft: { state: true },
+        _newGroup: { state: true },
+        _addMember: { state: true },
         _pageMessage: { state: true },
-        _pageTargetMode: { state: true },
-        _pageBroadcast: { state: true },
+        _pageAudience: { state: true },
         _pagePlayer: { state: true },
         _pageRole: { state: true },
         _pageNeocorp: { state: true },
         _pageDuration: { state: true },
         _pageScroll: { state: true },
-        _ledTarget: { state: true },
         _ledState: { state: true },
         _ledEffect: { state: true },
         _ledBrightness: { state: true },
-        _ledR: { state: true },
-        _ledG: { state: true },
-        _ledB: { state: true },
-        _hapticTarget: { state: true },
+        _ledColor: { state: true },
         _hapticPattern: { state: true },
         _hapticIntensity: { state: true },
         _hapticDuration: { state: true },
         _hapticRepeat: { state: true }
       };
-    }
-    constructor() {
-      super();
-      this._devices = [];
-      this._players = [];
-      this._tab = "page";
-      this._selectedDevice = "";
-      this._pageMessage = "";
-      this._pageTargetMode = "device";
-      this._pageBroadcast = "";
-      this._pagePlayer = "";
-      this._pageRole = "";
-      this._pageNeocorp = "";
-      this._pageDuration = 10;
-      this._pageScroll = "false";
-      this._ledTarget = "device";
-      this._ledState = "true";
-      this._ledEffect = "solid";
-      this._ledBrightness = 255;
-      this._ledR = 255;
-      this._ledG = 0;
-      this._ledB = 0;
-      this._hapticTarget = "device";
-      this._hapticPattern = "short";
-      this._hapticIntensity = 255;
-      this._hapticDuration = 100;
-      this._hapticRepeat = 1;
     }
     static get styles() {
       const base = super.styles;
@@ -64,102 +79,285 @@
       return [
         ...baseArr,
         window.McPanel.css`
+        .wrap {
+          max-width: 1400px;
+        }
+        .layout {
+          display: grid;
+          grid-template-columns: 270px minmax(0, 1fr);
+          gap: 20px;
+          align-items: start;
+        }
+        .side {
+          position: sticky;
+          top: 16px;
+          max-height: calc(100vh - 32px);
+          overflow-y: auto;
+          box-sizing: border-box;
+          padding: 12px;
+        }
+        .side-title {
+          display: flex;
+          justify-content: space-between;
+          margin: 18px 8px 6px;
+          font-size: 12px;
+          letter-spacing: 0.08em;
+          color: var(--mc-text-secondary);
+        }
+        .nav {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          width: 100%;
+          padding: 8px;
+          border: 0;
+          border-left: 3px solid transparent;
+          border-radius: 4px;
+          background: transparent;
+          color: var(--mc-text-primary);
+          font: inherit;
+          font-size: 14px;
+          text-align: left;
+          cursor: pointer;
+        }
+        .nav:hover {
+          background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
+        }
+        .nav.active {
+          border-left-color: var(--mc-accent);
+          background: color-mix(in srgb, var(--mc-accent) 16%, transparent);
+        }
+        .nav:focus-visible,
+        .tab:focus-visible,
+        .link:focus-visible {
+          outline: 2px solid var(--mc-accent);
+          outline-offset: -2px;
+        }
+        .nav-name {
+          flex: 1;
+          min-width: 0;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .nav-note {
+          font-size: 12px;
+          color: var(--mc-text-secondary);
+          white-space: nowrap;
+        }
+        .dot {
+          flex: none;
+          width: 9px;
+          height: 9px;
+          border-radius: 50%;
+          background: var(--disabled-text-color, #888);
+        }
+        .dot.online {
+          background: var(--mc-color-ok);
+        }
+        .dot.offline {
+          background: var(--mc-color-err);
+        }
+        .main {
+          display: flex;
+          flex-direction: column;
+          gap: 16px;
+          min-width: 0;
+        }
+        .title {
+          display: flex;
+          align-items: center;
+          flex-wrap: wrap;
+          gap: 12px;
+        }
+        .title h2 {
+          margin: 0;
+          font-size: 22px;
+          font-weight: 600;
+        }
+        .title .hint {
+          margin-left: auto;
+        }
+        .cols {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+          gap: 16px;
+        }
+        dl {
+          display: grid;
+          grid-template-columns: auto 1fr;
+          gap: 8px 16px;
+          margin: 0;
+          font-size: 14px;
+        }
+        dt {
+          color: var(--mc-text-secondary);
+        }
+        dd {
+          margin: 0;
+          text-align: right;
+          overflow-wrap: anywhere;
+        }
+        .tiles {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 16px;
+        }
+        .tile {
+          text-align: left;
+          color: inherit;
+          font: inherit;
+          cursor: pointer;
+        }
+        .tile b {
+          display: block;
+          margin-top: 6px;
+          font-size: 28px;
+          font-weight: 600;
+        }
         .tabs {
           display: flex;
-          gap: 8px;
-          margin: 12px 0 16px;
-          flex-wrap: wrap;
+          gap: 4px;
+          border-bottom: 1px solid var(--mc-border-subtle);
         }
         .tab {
-          padding: 8px 14px;
-          border-radius: 6px;
-          border: 1px solid var(--divider-color, #2a3555);
+          padding: 8px 16px;
+          border: 0;
+          border-bottom: 2px solid transparent;
           background: transparent;
-          color: var(--primary-text-color);
+          color: var(--mc-text-secondary);
+          font: inherit;
+          font-size: 14px;
           cursor: pointer;
         }
         .tab.active {
-          background: var(--primary-color, #3d85c8);
-          color: #fff;
-          border-color: transparent;
+          color: var(--mc-accent);
+          border-bottom-color: var(--mc-accent);
         }
-        .form-grid {
+        .form {
           display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-          gap: 12px 16px;
+          grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+          gap: 4px 16px;
           align-items: end;
         }
-        .field {
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-        }
-        .field.wide {
+        .form .wide {
           grid-column: 1 / -1;
         }
-        .field label {
-          font-size: 0.75rem;
-          text-transform: uppercase;
-          letter-spacing: 0.04em;
-          color: var(--secondary-text-color);
+        .form input[type="color"] {
+          height: 37px;
+          padding: 3px;
         }
-        .chip-row {
+        .check {
           display: flex;
-          flex-wrap: wrap;
+          align-items: center;
           gap: 8px;
-          margin-top: 8px;
+          min-height: 37px;
+          margin: 0;
+          font-size: 14px;
+          letter-spacing: 0;
+          text-transform: none;
+          color: var(--mc-text-primary);
         }
-        .chip {
-          padding: 6px 10px;
-          border-radius: 6px;
-          border: 1px solid var(--divider-color, #2a3555);
+        .check input {
+          width: auto;
+        }
+        .member {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          padding: 6px 0;
+          border-bottom: 1px solid var(--mc-border-subtle);
+        }
+        .member:last-child {
+          border-bottom: 0;
+        }
+        .link {
+          flex: 1;
+          padding: 4px 0;
+          border: 0;
           background: transparent;
-          color: var(--primary-text-color);
+          color: var(--mc-text-primary);
+          font: inherit;
+          font-size: 14px;
+          text-align: left;
           cursor: pointer;
-          font-size: 0.85rem;
         }
-        .chip.selected {
-          border-color: var(--primary-color, #3d85c8);
-          color: var(--primary-color, #3d85c8);
+        .link:hover {
+          color: var(--mc-accent);
         }
-        .chip .dot {
-          display: inline-block;
-          width: 8px;
-          height: 8px;
-          border-radius: 50%;
-          margin-right: 6px;
-          background: var(--disabled-text-color, #888);
+        .scroll {
+          overflow-x: auto;
         }
-        .chip .dot.online {
-          background: var(--success-color, #4caf50);
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          font-size: 14px;
         }
-        .chip .dot.offline {
-          background: var(--error-color, #f44336);
+        th,
+        td {
+          padding: 8px 10px;
+          text-align: left;
+          white-space: nowrap;
+          border-bottom: 1px solid var(--mc-border-subtle);
         }
-        .hidden {
-          display: none !important;
+        th {
+          font-weight: 500;
+          color: var(--mc-text-secondary);
+        }
+        td .link {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+        }
+        button:disabled {
+          opacity: 0.45;
+          cursor: not-allowed;
+        }
+        @media (max-width: 800px) {
+          .layout {
+            grid-template-columns: minmax(0, 1fr);
+          }
+          .side {
+            position: static;
+            max-height: 45vh;
+          }
         }
       `
       ];
     }
+    // --- Data ---------------------------------------------------------------
     _formatErr(err) {
       if (err == null) return "unknown error";
       if (typeof err === "string") return err;
-      const e = err;
-      return e.message || String(err);
+      return err.message || String(err);
     }
     async _boot() {
+      this._stopPolling();
+      this._timer = setInterval(() => void this._loadDevices(), POLL_MS);
       await this._refresh();
     }
+    disconnectedCallback() {
+      super.disconnectedCallback();
+      this._stopPolling();
+    }
+    _stopPolling() {
+      if (this._timer) clearInterval(this._timer);
+      this._timer = null;
+    }
     async _refresh() {
-      await Promise.all([this._loadDevices(), this._loadRoster()]);
+      await Promise.all([
+        this._loadDevices(),
+        this._loadRoster(),
+        this._loadPlacement()
+      ]);
     }
     async _loadDevices() {
       try {
         const result = await this.hass.callWS({
           type: "data_node_nexus/get_devices"
         });
-        this._devices = result && result.devices || [];
+        this._fdns = result?.devices || [];
+        this._rdns = result?.rdns || [];
       } catch (err) {
         this._feedback("Devices: " + this._formatErr(err), "err");
       }
@@ -169,110 +367,937 @@
         const result = await this.hass.callWS({
           type: "registration/get_roster"
         });
-        this._players = result && result.players || [];
+        this._players = result?.players || [];
       } catch (err) {
         this._feedback("Roster: " + this._formatErr(err), "err");
       }
     }
-    _requireDeviceOrAll(mode) {
-      if (mode === "all") return { target: "all" };
-      if (!this._selectedDevice) {
-        this._feedback("Select an FDN chip first", "warn");
-        return null;
+    async _loadPlacement() {
+      const ws = (command) => this.hass.callWS({ type: `broadcast_group_controller/${command}` });
+      try {
+        const [devices, areas, groups] = await Promise.all([
+          ws("list_devices"),
+          ws("list_areas"),
+          ws("list_broadcast_groups")
+        ]);
+        const s = this._sel;
+        const before = s.type === "device" ? this._placement(s.kind, s.id) : void 0;
+        const untouched = this._areaDraft === (before?.area_id || "") && this._groupDraft === (before?.broadcast_group_id || "");
+        this._placements = devices?.devices || [];
+        if (s.type === "device" && untouched) {
+          const after = this._placement(s.kind, s.id);
+          this._areaDraft = after?.area_id || "";
+          this._groupDraft = after?.broadcast_group_id || "";
+        }
+        this._areas = areas?.areas || [];
+        this._groups = groups?.broadcast_groups || [];
+        this._groupsReady = true;
+      } catch (err) {
+        this._groupsReady = false;
+        this._feedback("Broadcast Groups: " + this._formatErr(err), "warn");
       }
-      return { device_id: this._selectedDevice };
+    }
+    // --- Lookups ------------------------------------------------------------
+    _devicesOf(kind) {
+      return kind === "dnn" ? this._fdns : this._rdns;
+    }
+    _placement(kind, id) {
+      return this._placements.find((p) => p.kind === kind && p.device_id === id);
+    }
+    _groupOf(kind, id) {
+      return this._placement(kind, id)?.broadcast_group_id || "";
+    }
+    _groupName(id) {
+      const name = this._groups.find((g) => g.broadcast_group_id === id)?.name;
+      return name || id;
+    }
+    _members(kind, group) {
+      return this._placements.filter(
+        (p) => p.kind === kind && p.broadcast_group_id === group
+      );
+    }
+    /** Live presence; the placement list is only read on load and after edits. */
+    _presence(kind, id) {
+      return this._devicesOf(kind).find((d) => d.device_id === id)?.presence || "unknown";
+    }
+    _online(kind) {
+      return this._devicesOf(kind).filter((d) => d.presence === "online").length;
+    }
+    _select(sel) {
+      this._sel = sel;
+      this._newGroup = "";
+      this._addMember = "";
+      if (sel.type === "device") {
+        const p = this._placement(sel.kind, sel.id);
+        this._areaDraft = p?.area_id || "";
+        this._groupDraft = p?.broadcast_group_id || "";
+      }
+    }
+    // --- Commands -----------------------------------------------------------
+    /** MQTT target for the current selection. */
+    _target() {
+      const s = this._sel;
+      if (s.type === "device") return { device_id: s.id };
+      if (s.type === "group") return { broadcast_group_id: s.id };
+      return { target: "all" };
+    }
+    async _command(service, data, done) {
+      try {
+        await this.hass.callService("data_node_nexus", service, data);
+        this._feedback(done, "ok");
+      } catch (err) {
+        this._feedback("Failed: " + this._formatErr(err), "err");
+      }
     }
     async _sendPage() {
       const message = this._pageMessage.trim();
-      if (!message) {
-        this._feedback("Message is required", "warn");
-        return;
-      }
-      const mode = this._pageTargetMode;
-      const payload = {
-        message,
-        duration: Number(this._pageDuration || 10),
-        scroll: this._pageScroll === "true"
-      };
-      if (mode === "device") {
-        if (!this._selectedDevice) {
-          this._feedback("Select an FDN chip first", "warn");
-          return;
-        }
-        payload.device_id = this._selectedDevice;
-      } else if (mode === "all") {
-        payload.target = "all";
-      } else if (mode === "broadcast") {
-        const bg = this._pageBroadcast.trim();
-        if (!bg) {
-          this._feedback("Broadcast Group ID is required", "warn");
-          return;
-        }
-        payload.broadcast_group_id = bg;
-      } else if (mode === "player") {
-        if (!this._pagePlayer) {
-          this._feedback("Select a player", "warn");
-          return;
-        }
-        payload.player_id = this._pagePlayer;
-      } else if (mode === "filter") {
+      if (!message) return this._feedback("Type a message first", "warn");
+      let target = this._target();
+      if (this._sel.type === "all" && this._pageAudience === "player") {
+        if (!this._pagePlayer) return this._feedback("Select a player", "warn");
+        target = { player_id: this._pagePlayer };
+      } else if (this._sel.type === "all" && this._pageAudience === "filter") {
         if (!this._pageRole && !this._pageNeocorp) {
-          this._feedback("Pick a role and/or NeoCorp", "warn");
-          return;
+          return this._feedback("Pick a role or a NeoCorp", "warn");
         }
-        if (this._pageRole) payload.role = this._pageRole;
-        if (this._pageNeocorp) payload.neocorp = this._pageNeocorp;
+        target = {};
+        if (this._pageRole) target.role = this._pageRole;
+        if (this._pageNeocorp) target.neocorp = this._pageNeocorp;
       }
-      try {
-        await this.hass.callService("data_node_nexus", "page", payload);
-        this._feedback("Page sent", "ok");
-      } catch (err) {
-        this._feedback("Page failed: " + this._formatErr(err), "err");
-      }
+      await this._command(
+        "page",
+        {
+          message,
+          duration: this._pageDuration || 10,
+          scroll: this._pageScroll,
+          ...target
+        },
+        "Page sent"
+      );
     }
-    async _sendLed() {
-      const target = this._requireDeviceOrAll(this._ledTarget);
-      if (!target) return;
-      const payload = {
-        ...target,
-        state: this._ledState === "true",
-        effect: this._ledEffect,
-        brightness: Number(this._ledBrightness || 255),
-        r: Number(this._ledR || 0),
-        g: Number(this._ledG || 0),
-        b: Number(this._ledB || 0)
-      };
-      try {
-        await this.hass.callService("data_node_nexus", "set_led", payload);
-        this._feedback("LED command sent", "ok");
-      } catch (err) {
-        this._feedback("LED failed: " + this._formatErr(err), "err");
-      }
+    _sendLed() {
+      const rgb = parseInt(this._ledColor.slice(1), 16);
+      return this._command(
+        "set_led",
+        {
+          ...this._target(),
+          state: this._ledState,
+          effect: this._ledEffect,
+          brightness: this._ledBrightness,
+          r: rgb >> 16 & 255,
+          g: rgb >> 8 & 255,
+          b: rgb & 255
+        },
+        "LED command sent"
+      );
     }
-    async _sendHaptic() {
-      const target = this._requireDeviceOrAll(this._hapticTarget);
-      if (!target) return;
-      const payload = {
-        ...target,
-        pattern: this._hapticPattern,
-        intensity: Number(this._hapticIntensity || 255),
-        duration_ms: Number(this._hapticDuration || 100),
-        repeat: Number(this._hapticRepeat || 1)
-      };
-      try {
-        await this.hass.callService(
-          "data_node_nexus",
-          "trigger_haptic",
-          payload
+    _sendHaptic() {
+      return this._command(
+        "trigger_haptic",
+        {
+          ...this._target(),
+          pattern: this._hapticPattern,
+          intensity: this._hapticIntensity,
+          duration_ms: this._hapticDuration || 100,
+          repeat: this._hapticRepeat || 1
+        },
+        "Haptic command sent"
+      );
+    }
+    _placementService(service, kind, id, data = {}) {
+      return this.hass.callService("broadcast_group_controller", service, {
+        kind,
+        device_id: id,
+        ...data
+      });
+    }
+    _assignGroup(kind, id, group) {
+      return group ? this._placementService("set_broadcast_group", kind, id, {
+        broadcast_group_id: group
+      }) : this._placementService("clear_broadcast_group", kind, id);
+    }
+    async _savePlacement(kind, id) {
+      const isNew = this._groupDraft === NEW_GROUP;
+      const group = isNew ? this._newGroup.trim() : this._groupDraft;
+      if (isNew && !GROUP_ID.test(group)) {
+        return this._feedback(
+          "Group names use letters, numbers, - and _ only",
+          "warn"
         );
-        this._feedback("Haptic command sent", "ok");
-      } catch (err) {
-        this._feedback("Haptic failed: " + this._formatErr(err), "err");
       }
+      const current = this._placement(kind, id);
+      try {
+        if (this._areaDraft !== (current?.area_id || "")) {
+          await this._placementService("set_area", kind, id, {
+            area_id: this._areaDraft
+          });
+        }
+        if (group !== (current?.broadcast_group_id || "")) {
+          await this._assignGroup(kind, id, group);
+        }
+        this._feedback("Saved", "ok");
+        this._groupDraft = group;
+        this._newGroup = "";
+      } catch (err) {
+        this._feedback("Save failed: " + this._formatErr(err), "err");
+      }
+      await this._loadPlacement();
+    }
+    async _setMember(kind, id, group) {
+      try {
+        await this._assignGroup(kind, id, group);
+        this._feedback(
+          `${KIND_LABEL[kind]} ${id} ${group ? "added" : "removed"}`,
+          "ok"
+        );
+        this._addMember = "";
+      } catch (err) {
+        this._feedback("Failed: " + this._formatErr(err), "err");
+      }
+      await this._loadPlacement();
+    }
+    // --- Formatting ---------------------------------------------------------
+    _uptime(seconds) {
+      if (seconds == null) return "\u2014";
+      const d = Math.floor(seconds / 86400);
+      const h = Math.floor(seconds % 86400 / 3600);
+      const m = Math.floor(seconds % 3600 / 60);
+      if (d) return `${d}d ${h}h`;
+      return h ? `${h}h ${m}m` : `${m}m ${seconds % 60}s`;
+    }
+    _bytes(n) {
+      if (n == null) return "\u2014";
+      if (n < 1024) return `${n} B`;
+      return n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+    }
+    _uplink(t) {
+      if (t.has_route == null) return "\u2014";
+      if (!t.has_route) return "No route";
+      if (t.wired) return "Ethernet";
+      return `Mesh, ${t.depth} ${t.depth === 1 ? "hop" : "hops"}`;
+    }
+    _parent(t) {
+      if (!t.parent_id) return "None";
+      const id = String(t.parent_id).padStart(2, "0");
+      return t.parent_rssi ? `RDN ${id} (${t.parent_rssi} dBm)` : `RDN ${id}`;
+    }
+    /** A replayed retained report carries no arrival time, so say so. */
+    _lastReport(rdn) {
+      if (!rdn.telemetry) return "No report yet";
+      if (!rdn.last_report_at) return "Stored report, time unknown";
+      return `Last report ${new Date(rdn.last_report_at).toLocaleTimeString()}`;
+    }
+    // --- Building blocks ----------------------------------------------------
+    _options(value, options) {
+      return options.map(
+        ([v, label]) => window.McPanel.html`<option value=${v} .selected=${v === value}>
+          ${label}
+        </option>`
+      );
+    }
+    _facts(title, rows) {
+      const html = window.McPanel.html;
+      return html`<section class="card">
+      <div class="card-header">${title}</div>
+      <div class="card-body">
+        <dl>
+          ${rows.map(
+        ([k, v]) => html`<dt>${k}</dt>
+                <dd>${v == null || v === "" ? "\u2014" : String(v)}</dd>`
+      )}
+        </dl>
+      </div>
+    </section>`;
+    }
+    _heading(name, presence = "", note = "") {
+      const html = window.McPanel.html;
+      return html`<div class="title">
+      ${presence ? html`<span class="dot ${presence}"></span>` : ""}
+      <h2>${name}</h2>
+      ${presence ? html`<span class="nav-note">${presence}</span>` : ""}
+      ${note ? html`<span class="hint">${note}</span>` : ""}
+    </div>`;
+    }
+    // --- Sidebar ------------------------------------------------------------
+    _nav(name, sel, opts = {}) {
+      const html = window.McPanel.html;
+      const active = JSON.stringify(sel) === JSON.stringify(this._sel);
+      return html`<button
+      type="button"
+      class="nav ${active ? "active" : ""}"
+      aria-current=${active ? "true" : "false"}
+      @click=${() => this._select(sel)}
+    >
+      ${opts.presence ? html`<span class="dot ${opts.presence}" title=${opts.presence}></span>` : ""}
+      <span class="nav-name">${name}</span>
+      <span class="nav-note">${opts.note || ""}</span>
+    </button>`;
+    }
+    _sidebar() {
+      const html = window.McPanel.html;
+      const find = this._search.trim().toLowerCase();
+      const matches = (...text) => !find || text.some((t) => t.toLowerCase().includes(find));
+      const deviceSection = (kind) => {
+        const label = KIND_LABEL[kind];
+        const all = this._devicesOf(kind);
+        const shown = all.filter(
+          (d) => matches(
+            `${label} ${d.device_id}`,
+            this._groupName(this._groupOf(kind, d.device_id))
+          )
+        );
+        return html`<div class="side-title">
+          <span>${label}s</span
+          ><span>${this._online(kind)} of ${all.length} online</span>
+        </div>
+        ${all.length && !find ? this._nav(`All ${label}s`, { type: "all", kind }) : ""}
+        ${shown.map(
+          (d) => this._nav(
+            `${label} ${d.device_id}`,
+            { type: "device", kind, id: d.device_id },
+            {
+              presence: d.presence || "unknown",
+              note: this._groupName(this._groupOf(kind, d.device_id))
+            }
+          )
+        )}
+        ${shown.length ? "" : html`<p class="hint" style="margin:4px 8px">
+              ${all.length ? "No match" : "None connected yet"}
+            </p>`}`;
+      };
+      const groups = this._groups.filter(
+        (g) => matches(g.broadcast_group_id, g.name || "")
+      );
+      return html`<nav class="card side" aria-label="Devices and groups">
+      <input
+        type="search"
+        placeholder="Search devices and groups"
+        aria-label="Search devices and groups"
+        .value=${this._search}
+        @input=${(e) => {
+        this._search = e.target.value;
+      }}
+      />
+      ${find ? "" : html`<div style="margin-top:8px">
+            ${this._nav("Overview", { type: "overview" })}
+          </div>`}
+      ${deviceSection("dnn")} ${deviceSection("rdn")}
+      <div class="side-title"><span>Broadcast Groups</span></div>
+      ${groups.map((g) => {
+        const id = g.broadcast_group_id;
+        const count = this._members("dnn", id).length + this._members("rdn", id).length;
+        return this._nav(
+          this._groupName(id),
+          { type: "group", id },
+          { note: `${count} ${count === 1 ? "device" : "devices"}` }
+        );
+      })}
+      ${groups.length ? "" : html`<p class="hint" style="margin:4px 8px">
+            ${!this._groupsReady ? "Unavailable" : find ? "No match" : "None yet. Select a device to create one."}
+          </p>`}
+    </nav>`;
+    }
+    // --- Main views ---------------------------------------------------------
+    _overview() {
+      const html = window.McPanel.html;
+      const down = ["dnn", "rdn"].flatMap(
+        (kind) => this._devicesOf(kind).filter((d) => d.presence !== "online").map((d) => ({ kind, id: d.device_id, presence: d.presence }))
+      );
+      const tile = (kind) => html`<button
+        type="button"
+        class="card tile"
+        @click=${() => this._select({ type: "all", kind })}
+      >
+        ${KIND_LABEL[kind]}s online
+        <b>${this._online(kind)} / ${this._devicesOf(kind).length}</b>
+      </button>`;
+      return html`${this._heading("Overview")}
+      <div class="tiles">
+        ${tile("dnn")} ${tile("rdn")}
+        <div class="card tile" style="cursor:default">
+          Broadcast Groups<b>${this._groups.length}</b>
+        </div>
+      </div>
+      <section class="card">
+        <div class="card-header">Needs attention</div>
+        <div class="card-body">
+          ${down.length ? down.map(
+        (d) => this._memberRow(d.kind, d.id, d.presence || "unknown")
+      ) : html`<span class="hint">
+                ${this._fdns.length + this._rdns.length ? "Every known device is online." : "No devices yet. They appear here when they first connect."}
+              </span>`}
+        </div>
+      </section>`;
+    }
+    _memberRow(kind, id, note = "", onRemove) {
+      const html = window.McPanel.html;
+      return html`<div class="member">
+      <span class="dot ${this._presence(kind, id)}"></span>
+      <button
+        type="button"
+        class="link"
+        @click=${() => this._select({ type: "device", kind, id })}
+      >
+        ${KIND_LABEL[kind]} ${id}
+      </button>
+      ${note ? html`<span class="nav-note">${note}</span>` : ""}
+      ${onRemove ? html`<button
+            type="button"
+            class="btn-ghost"
+            aria-label=${`Remove ${KIND_LABEL[kind]} ${id} from group`}
+            @click=${onRemove}
+          >
+            Remove
+          </button>` : ""}
+    </div>`;
+    }
+    _placementCard(kind, id) {
+      const html = window.McPanel.html;
+      if (!this._groupsReady) {
+        return html`<section class="card">
+        <div class="card-header">Area and group</div>
+        <div class="card-body hint">
+          Broadcast Group Controller is not available.
+        </div>
+      </section>`;
+      }
+      const saved = this._placement(kind, id);
+      const changed = this._areaDraft !== (saved?.area_id || "") || this._groupDraft !== (saved?.broadcast_group_id || "");
+      return html`<section class="card">
+      <div class="card-header">Area and group</div>
+      <div class="card-body">
+        <label for="area">Area</label>
+        <select
+          id="area"
+          @change=${(e) => {
+        this._areaDraft = e.target.value;
+      }}
+        >
+          ${this._options(this._areaDraft, [
+        ["", "No area"],
+        ...this._areas.map((a) => [
+          a.area_id,
+          a.name || a.area_id
+        ])
+      ])}
+        </select>
+        <label for="group">Broadcast Group</label>
+        <select
+          id="group"
+          @change=${(e) => {
+        this._groupDraft = e.target.value;
+      }}
+        >
+          ${this._options(this._groupDraft, [
+        ["", "No group"],
+        ...this._groups.map((g) => [
+          g.broadcast_group_id,
+          this._groupName(g.broadcast_group_id)
+        ]),
+        [NEW_GROUP, "New group\u2026"]
+      ])}
+        </select>
+        ${this._groupDraft === NEW_GROUP ? html`<label for="new-group">New group name</label>
+              <input
+                id="new-group"
+                type="text"
+                autocomplete="off"
+                placeholder="e.g. lobby"
+                .value=${this._newGroup}
+                @input=${(e) => {
+        this._newGroup = e.target.value;
+      }}
+              />` : ""}
+        <div class="row">
+          <button
+            type="button"
+            class="btn-primary"
+            ?disabled=${!changed}
+            @click=${() => this._savePlacement(kind, id)}
+          >
+            Save
+          </button>
+        </div>
+      </div>
+    </section>`;
+    }
+    _fdnView(fdn) {
+      const html = window.McPanel.html;
+      return html`${this._heading(
+        `FDN ${fdn.device_id}`,
+        fdn.presence || "unknown"
+      )}
+      <div class="cols">
+        ${this._facts("Device", [
+        ["Firmware", fdn.firmware],
+        ["IP address", fdn.ip],
+        ["Signal", fdn.rssi == null ? null : `${fdn.rssi} dBm`],
+        ["Uptime", this._uptime(fdn.uptime)],
+        ["Free memory", this._bytes(fdn.free_heap)]
+      ])}
+        ${this._placementCard("dnn", fdn.device_id)}
+      </div>
+      ${this._controls()}`;
+    }
+    _rdnView(rdn) {
+      const html = window.McPanel.html;
+      const t = rdn.telemetry;
+      const id = rdn.device_id;
+      const head = this._heading(
+        `RDN ${id}`,
+        rdn.presence || "unknown",
+        this._lastReport(rdn)
+      );
+      if (!t) {
+        return html`${head}
+        <div class="cols">
+          <section class="card">
+            <div class="card-header">Status</div>
+            <div class="card-body hint">
+              This RDN has connected but has not sent a readable status report.
+            </div>
+          </section>
+          ${this._placementCard("rdn", id)}
+        </div>`;
+      }
+      const [strong, fair, weak] = t.load?.devices_by_signal || [];
+      const causes = t.loss_causes || {};
+      return html`${head}
+      ${rdn.presence === "online" ? "" : html`<p class="hint" style="margin:0">
+            Not online. These are the last known values.
+          </p>`}
+      <div class="cols">
+        ${this._facts("Connection", [
+        ["Role", t.role],
+        ["Uplink", this._uplink(t)],
+        ["Parent", this._parent(t)],
+        ["Path from root", t.path?.join(" \u2192 ")],
+        ["RDNs below it", t.child_count],
+        [
+          "Pinned parent",
+          t.pinned_parent ? `RDN ${t.pinned_parent}` : "None"
+        ],
+        ["Tree frozen", t.frozen ? "Yes" : "No"]
+      ])}
+        ${this._facts("Health", [
+        ["Uptime", this._uptime(t.uptime_s)],
+        ["Boots", t.boot_count],
+        ["Free memory", this._bytes(t.free_heap)],
+        ["Longest loop stall", `${t.loop_stall_ms ?? "\u2014"} ms`],
+        ["Longest parent gap", `${t.parent_gap_ms ?? "\u2014"} ms`],
+        ["Firmware", t.firmware],
+        ["MAC", t.mac?.match(/../g)?.join(":")]
+      ])}
+        ${this._facts("Stability since boot", [
+        ["Parent losses", t.parent_losses],
+        ["Link dropped", causes.link],
+        ["Parent went silent", causes.silence],
+        ["Parent lost its route", causes.route],
+        ["Loop avoided", causes.loop],
+        ["Failed joins", t.join_failures],
+        ["Broker sessions", t.broker_sessions]
+      ])}
+        ${this._facts("Field traffic", [
+        ["Devices heard (last 60 s)", t.load?.devices_heard],
+        [
+          "Strong / fair / weak",
+          strong == null ? null : `${strong} / ${fair ?? 0} / ${weak ?? 0}`
+        ],
+        ["Frames received", t.load?.field_frames_rx],
+        ["Frames sent", t.load?.field_frames_tx],
+        ["Sends not acknowledged", t.load?.field_tx_failed],
+        ["Relayed up", this._bytes(t.load?.relay_bytes_up)],
+        ["Relayed down", this._bytes(t.load?.relay_bytes_down)]
+      ])}
+        ${this._facts("PDN records", [
+        ["PDNs in registry", t.registry_size],
+        ["Forwarded", t.records?.forwarded],
+        ["Dropped, unknown sender", t.records?.dropped_unknown_sender],
+        ["Dropped, offline", t.records?.dropped_offline],
+        ["Dropped, queue full", t.load?.uplink_dropped]
+      ])}
+        ${this._placementCard("rdn", id)}
+      </div>`;
+    }
+    _rdnTable() {
+      const html = window.McPanel.html;
+      return html`${this._heading("All RDNs")}
+      <section class="card scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>RDN</th>
+              <th>Role</th>
+              <th>Uplink</th>
+              <th>Parent</th>
+              <th>Devices heard</th>
+              <th>Parent losses</th>
+              <th>Uptime</th>
+              <th>Firmware</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${this._rdns.map((r) => {
+        const t = r.telemetry || {};
+        return html`<tr>
+                <td>
+                  <button
+                    type="button"
+                    class="link"
+                    @click=${() => this._select({
+          type: "device",
+          kind: "rdn",
+          id: r.device_id
+        })}
+                  >
+                    <span class="dot ${r.presence || "unknown"}"></span>RDN
+                    ${r.device_id}
+                  </button>
+                </td>
+                <td>${t.role ?? "\u2014"}</td>
+                <td>${this._uplink(t)}</td>
+                <td>${r.telemetry ? this._parent(t) : "\u2014"}</td>
+                <td>${t.load?.devices_heard ?? "\u2014"}</td>
+                <td>${t.parent_losses ?? "\u2014"}</td>
+                <td>${this._uptime(t.uptime_s)}</td>
+                <td>${t.firmware ?? "\u2014"}</td>
+              </tr>`;
+      })}
+          </tbody>
+        </table>
+      </section>`;
+    }
+    _groupView(group) {
+      const html = window.McPanel.html;
+      const list = (kind) => {
+        const members = this._members(kind, group);
+        return html`<section class="card">
+        <div class="card-header">${KIND_LABEL[kind]}s (${members.length})</div>
+        <div class="card-body">
+          ${members.length ? members.map(
+          (m) => this._memberRow(
+            kind,
+            m.device_id,
+            "",
+            () => void this._setMember(kind, m.device_id, "")
+          )
+        ) : html`<span class="hint">None in this group</span>`}
+        </div>
+      </section>`;
+      };
+      const candidates = ["dnn", "rdn"].flatMap(
+        (kind) => this._devicesOf(kind).filter((d) => this._groupOf(kind, d.device_id) !== group).map((d) => {
+          const now = this._groupOf(kind, d.device_id);
+          return [
+            `${kind}:${d.device_id}`,
+            `${KIND_LABEL[kind]} ${d.device_id}` + (now ? ` (moves from ${this._groupName(now)})` : "")
+          ];
+        })
+      );
+      const tvs = this._members("tv", group).length;
+      return html`${this._heading(
+        this._groupName(group),
+        "",
+        tvs ? `Also has ${tvs} AlleycatTV ${tvs === 1 ? "screen" : "screens"}` : ""
+      )}
+      <div class="cols">${list("dnn")} ${list("rdn")}</div>
+      <section class="card">
+        <div class="card-header">Add a device</div>
+        <div class="card-body">
+          <div class="row" style="margin-top:0">
+            <select
+              aria-label="Device to add"
+              @change=${(e) => {
+        this._addMember = e.target.value;
+      }}
+            >
+              ${this._options(this._addMember, [
+        ["", candidates.length ? "Select a device" : "No devices to add"],
+        ...candidates
+      ])}
+            </select>
+            <button
+              type="button"
+              class="btn-primary"
+              ?disabled=${!this._addMember}
+              @click=${() => {
+        const at = this._addMember.indexOf(":");
+        void this._setMember(
+          this._addMember.slice(0, at),
+          this._addMember.slice(at + 1),
+          group
+        );
+      }}
+            >
+              Add
+            </button>
+          </div>
+          <p class="hint">
+            RDN firmware does not act on groups yet, so for RDNs this only
+            organises them here.
+          </p>
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-header">Page the FDNs in this group</div>
+        <div class="card-body">${this._pageForm()}</div>
+      </section>`;
+    }
+    // --- FDN controls -------------------------------------------------------
+    _controls() {
+      const html = window.McPanel.html;
+      const tabs = [
+        ["page", "Page"],
+        ["led", "LED"],
+        ["haptic", "Haptic"]
+      ];
+      return html`<section class="card">
+      <div class="tabs" role="tablist">
+        ${tabs.map(
+        ([key, label]) => html`<button
+              type="button"
+              role="tab"
+              aria-selected=${this._action === key ? "true" : "false"}
+              class="tab ${this._action === key ? "active" : ""}"
+              @click=${() => {
+          this._action = key;
+        }}
+            >
+              ${label}
+            </button>`
+      )}
+      </div>
+      <div class="card-body">
+        ${this._action === "led" ? this._ledForm() : this._action === "haptic" ? this._hapticForm() : this._pageForm()}
+      </div>
+    </section>`;
+    }
+    _number(label, value, min, max, set) {
+      const html = window.McPanel.html;
+      return html`<div>
+      <label for=${label}>${label}</label>
+      <input
+        id=${label}
+        type="number"
+        min=${min}
+        max=${max}
+        .value=${String(value)}
+        @change=${(e) => {
+        const input = e.target;
+        const n = Math.min(max, Math.max(min, Number(input.value) || min));
+        input.value = String(n);
+        set(n);
+      }}
+      />
+    </div>`;
+    }
+    _choice(label, value, options, set) {
+      const html = window.McPanel.html;
+      return html`<div>
+      <label for=${label}>${label}</label>
+      <select
+        id=${label}
+        @change=${(e) => set(e.target.value)}
+      >
+        ${this._options(value, options)}
+      </select>
+    </div>`;
+    }
+    _pageForm() {
+      const html = window.McPanel.html;
+      const toAll = this._sel.type === "all";
+      return html`<div class="form">
+        ${toAll ? this._choice(
+        "Send to",
+        this._pageAudience,
+        [
+          ["all", "Every FDN"],
+          ["player", "One player"],
+          ["filter", "Role or NeoCorp"]
+        ],
+        (v) => {
+          this._pageAudience = v;
+        }
+      ) : ""}
+        ${toAll && this._pageAudience === "player" ? this._choice(
+        "Player",
+        this._pagePlayer,
+        [
+          ["", "Select a player"],
+          ...this._players.map((p) => [
+            p.id || "",
+            [p.name || p.id, p.role, p.neocorp].filter(Boolean).join(", ")
+          ])
+        ],
+        (v) => {
+          this._pagePlayer = v;
+        }
+      ) : ""}
+        ${toAll && this._pageAudience === "filter" ? html`${this._choice(
+        "Role",
+        this._pageRole,
+        [
+          ["", "Any"],
+          ["hunter", "Hunter"],
+          ["bounty", "Bounty"]
+        ],
+        (v) => {
+          this._pageRole = v;
+        }
+      )}
+            ${this._choice(
+        "NeoCorp",
+        this._pageNeocorp,
+        [
+          ["", "Any"],
+          ["freelancer", "Freelancer"],
+          ["helix", "Helix"],
+          ["endline", "Endline"],
+          ["reboot", "Reboot"]
+        ],
+        (v) => {
+          this._pageNeocorp = v;
+        }
+      )}` : ""}
+        <div class="wide">
+          <label for="message">Message</label>
+          <textarea
+            id="message"
+            rows="3"
+            .value=${this._pageMessage}
+            @input=${(e) => {
+        this._pageMessage = e.target.value;
+      }}
+          ></textarea>
+        </div>
+        ${this._number("Show for (seconds)", this._pageDuration, 1, 60, (n) => {
+        this._pageDuration = n;
+      })}
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${this._pageScroll}
+            @change=${(e) => {
+        this._pageScroll = e.target.checked;
+      }}
+          />
+          Scroll long text
+        </label>
+      </div>
+      <div class="row">
+        <button
+          type="button"
+          class="btn-primary"
+          @click=${() => this._sendPage()}
+        >
+          Send page
+        </button>
+      </div>`;
+    }
+    _ledForm() {
+      const html = window.McPanel.html;
+      return html`<div class="form">
+        <label class="check">
+          <input
+            type="checkbox"
+            .checked=${this._ledState}
+            @change=${(e) => {
+        this._ledState = e.target.checked;
+      }}
+          />
+          LED on
+        </label>
+        <div>
+          <label for="color">Color</label>
+          <input
+            id="color"
+            type="color"
+            .value=${this._ledColor}
+            @input=${(e) => {
+        this._ledColor = e.target.value;
+      }}
+          />
+        </div>
+        ${this._choice(
+        "Effect",
+        this._ledEffect,
+        [
+          ["solid", "Solid"],
+          ["blink", "Blink"],
+          ["pulse", "Pulse"],
+          ["rainbow", "Rainbow"]
+        ],
+        (v) => {
+          this._ledEffect = v;
+        }
+      )}
+        ${this._number("Brightness (0\u2013255)", this._ledBrightness, 0, 255, (n) => {
+        this._ledBrightness = n;
+      })}
+      </div>
+      <div class="row">
+        <button type="button" class="btn-primary" @click=${() => this._sendLed()}>
+          Set LED
+        </button>
+      </div>`;
+    }
+    _hapticForm() {
+      const html = window.McPanel.html;
+      return html`<div class="form">
+        ${this._choice(
+        "Pattern",
+        this._hapticPattern,
+        [
+          ["short", "Short"],
+          ["long", "Long"],
+          ["double", "Double"],
+          ["sos", "SOS"],
+          ["custom", "Custom"]
+        ],
+        (v) => {
+          this._hapticPattern = v;
+        }
+      )}
+        ${this._number("Intensity (0\u2013255)", this._hapticIntensity, 0, 255, (n) => {
+        this._hapticIntensity = n;
+      })}
+        ${this._number("Duration (ms)", this._hapticDuration, 1, 5e3, (n) => {
+        this._hapticDuration = n;
+      })}
+        ${this._number("Repeat", this._hapticRepeat, 1, 20, (n) => {
+        this._hapticRepeat = n;
+      })}
+      </div>
+      <div class="row">
+        <button
+          type="button"
+          class="btn-primary"
+          @click=${() => this._sendHaptic()}
+        >
+          Trigger haptic
+        </button>
+      </div>`;
+    }
+    _mainView() {
+      const html = window.McPanel.html;
+      const s = this._sel;
+      if (s.type === "overview") return this._overview();
+      if (s.type === "group") return this._groupView(s.id);
+      if (s.type === "all") {
+        return s.kind === "rdn" ? this._rdnTable() : html`${this._heading("All FDNs")} ${this._controls()}`;
+      }
+      const rdn = s.kind === "rdn" && this._rdns.find((d) => d.device_id === s.id);
+      if (rdn) return this._rdnView(rdn);
+      const fdn = s.kind === "dnn" && this._fdns.find((d) => d.device_id === s.id);
+      if (fdn) return this._fdnView(fdn);
+      return html`${this._heading(`${KIND_LABEL[s.kind]} ${s.id}`)}
+      <p class="hint">
+        This device is not connected. It was removed, or has not been seen since
+        Home Assistant restarted.
+      </p>`;
     }
     render() {
       const html = window.McPanel.html;
-      const mode = this._pageTargetMode;
       return html`
       <div class="wrap">
         <header class="page-header">
@@ -284,402 +1309,9 @@
             </button>
           </div>
         </header>
-
-        <div class="tabs">
-          <button
-            class="tab ${this._tab === "page" ? "active" : ""}"
-            @click=${() => {
-        this._tab = "page";
-      }}
-          >
-            Page
-          </button>
-          <button
-            class="tab ${this._tab === "led" ? "active" : ""}"
-            @click=${() => {
-        this._tab = "led";
-      }}
-          >
-            LED
-          </button>
-          <button
-            class="tab ${this._tab === "haptic" ? "active" : ""}"
-            @click=${() => {
-        this._tab = "haptic";
-      }}
-          >
-            Haptic
-          </button>
-        </div>
-
-        <div class="card" style="margin-bottom:16px">
-          <div class="card-header">FDNs</div>
-          <div class="card-body">
-            <div class="chip-row">
-              ${this._devices.length ? this._devices.map((d) => {
-        const selected = d.device_id === this._selectedDevice ? " selected" : "";
-        const presence = d.presence || "unknown";
-        return html`<button
-                      type="button"
-                      class="chip${selected}"
-                      @click=${() => {
-          this._selectedDevice = d.device_id;
-        }}
-                    >
-                      <span class="dot ${presence}"></span>${d.device_id}
-                      (${presence})
-                    </button>`;
-      }) : html`<span class="hint"
-                    >No devices yet — waiting for mc/dnn/status/…</span
-                  >`}
-            </div>
-          </div>
-        </div>
-
-        <div class="card ${this._tab !== "page" ? "hidden" : ""}">
-          <div class="card-header">Page</div>
-          <div class="card-body">
-            <div class="form-grid">
-              <div class="field wide">
-                <label for="page-message">Message</label>
-                <textarea
-                  id="page-message"
-                  placeholder="Message to page…"
-                  .value=${this._pageMessage}
-                  @input=${(e) => {
-        this._pageMessage = e.target.value;
-      }}
-                ></textarea>
-              </div>
-              <div class="field">
-                <label for="page-target-mode">Target</label>
-                <select
-                  id="page-target-mode"
-                  .value=${this._pageTargetMode}
-                  @change=${(e) => {
-        this._pageTargetMode = e.target.value;
-      }}
-                >
-                  <option value="device">Selected FDN</option>
-                  <option value="all">All FDNs</option>
-                  <option value="broadcast">Broadcast Group</option>
-                  <option value="player">Player</option>
-                  <option value="filter">Role / NeoCorp filter</option>
-                </select>
-              </div>
-              <div
-                class="field ${mode !== "broadcast" ? "hidden" : ""}"
-              >
-                <label for="page-broadcast">Broadcast Group ID</label>
-                <input
-                  id="page-broadcast"
-                  type="text"
-                  autocomplete="off"
-                  .value=${this._pageBroadcast}
-                  @input=${(e) => {
-        this._pageBroadcast = e.target.value;
-      }}
-                />
-              </div>
-              <div class="field ${mode !== "player" ? "hidden" : ""}">
-                <label for="page-player">Player</label>
-                <select
-                  id="page-player"
-                  .value=${this._pagePlayer}
-                  @change=${(e) => {
-        this._pagePlayer = e.target.value;
-      }}
-                >
-                  <option value="">Select player…</option>
-                  ${this._players.map((p) => {
-        const id = p.id || "";
-        const name = p.name || id;
-        return html`<option value=${id}>
-                      ${name} (${p.role || ""}/${p.neocorp || ""})
-                    </option>`;
-      })}
-                </select>
-              </div>
-              <div class="field ${mode !== "filter" ? "hidden" : ""}">
-                <label for="page-role">Role</label>
-                <select
-                  id="page-role"
-                  .value=${this._pageRole}
-                  @change=${(e) => {
-        this._pageRole = e.target.value;
-      }}
-                >
-                  <option value="">(any)</option>
-                  <option value="hunter">Hunter</option>
-                  <option value="bounty">Bounty</option>
-                </select>
-              </div>
-              <div class="field ${mode !== "filter" ? "hidden" : ""}">
-                <label for="page-neocorp">NeoCorp</label>
-                <select
-                  id="page-neocorp"
-                  .value=${this._pageNeocorp}
-                  @change=${(e) => {
-        this._pageNeocorp = e.target.value;
-      }}
-                >
-                  <option value="">(any)</option>
-                  <option value="freelancer">Freelancer</option>
-                  <option value="helix">Helix</option>
-                  <option value="endline">Endline</option>
-                  <option value="reboot">Reboot</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="page-duration">Duration (s)</label>
-                <input
-                  id="page-duration"
-                  type="number"
-                  min="1"
-                  max="60"
-                  .value=${String(this._pageDuration)}
-                  @input=${(e) => {
-        this._pageDuration = Number(
-          e.target.value || 10
-        );
-      }}
-                />
-              </div>
-              <div class="field">
-                <label for="page-scroll">Scroll</label>
-                <select
-                  id="page-scroll"
-                  .value=${this._pageScroll}
-                  @change=${(e) => {
-        this._pageScroll = e.target.value;
-      }}
-                >
-                  <option value="false">No</option>
-                  <option value="true">Yes</option>
-                </select>
-              </div>
-              <div class="field">
-                <button
-                  class="btn btn-primary"
-                  @click=${() => this._sendPage()}
-                >
-                  Send Page
-                </button>
-              </div>
-            </div>
-            <p class="hint">
-              Paging starts a state machine on the FDN. Player / filter stamps
-              travel in the payload; until placement exists they route on
-              cmd/all. Broker: official Mosquitto add-on via HA mqtt.
-            </p>
-          </div>
-        </div>
-
-        <div class="card ${this._tab !== "led" ? "hidden" : ""}">
-          <div class="card-header">LED</div>
-          <div class="card-body">
-            <div class="form-grid">
-              <div class="field">
-                <label for="led-target">Target</label>
-                <select
-                  id="led-target"
-                  .value=${this._ledTarget}
-                  @change=${(e) => {
-        this._ledTarget = e.target.value;
-      }}
-                >
-                  <option value="device">Selected FDN</option>
-                  <option value="all">All FDNs</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="led-state">State</label>
-                <select
-                  id="led-state"
-                  .value=${this._ledState}
-                  @change=${(e) => {
-        this._ledState = e.target.value;
-      }}
-                >
-                  <option value="true">On</option>
-                  <option value="false">Off</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="led-effect">Effect</label>
-                <select
-                  id="led-effect"
-                  .value=${this._ledEffect}
-                  @change=${(e) => {
-        this._ledEffect = e.target.value;
-      }}
-                >
-                  <option value="solid">Solid</option>
-                  <option value="blink">Blink</option>
-                  <option value="pulse">Pulse</option>
-                  <option value="rainbow">Rainbow</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="led-brightness">Brightness</label>
-                <input
-                  id="led-brightness"
-                  type="number"
-                  min="0"
-                  max="255"
-                  .value=${String(this._ledBrightness)}
-                  @input=${(e) => {
-        this._ledBrightness = Number(
-          e.target.value || 255
-        );
-      }}
-                />
-              </div>
-              <div class="field">
-                <label for="led-r">R</label>
-                <input
-                  id="led-r"
-                  type="number"
-                  min="0"
-                  max="255"
-                  .value=${String(this._ledR)}
-                  @input=${(e) => {
-        this._ledR = Number(
-          e.target.value || 0
-        );
-      }}
-                />
-              </div>
-              <div class="field">
-                <label for="led-g">G</label>
-                <input
-                  id="led-g"
-                  type="number"
-                  min="0"
-                  max="255"
-                  .value=${String(this._ledG)}
-                  @input=${(e) => {
-        this._ledG = Number(
-          e.target.value || 0
-        );
-      }}
-                />
-              </div>
-              <div class="field">
-                <label for="led-b">B</label>
-                <input
-                  id="led-b"
-                  type="number"
-                  min="0"
-                  max="255"
-                  .value=${String(this._ledB)}
-                  @input=${(e) => {
-        this._ledB = Number(
-          e.target.value || 0
-        );
-      }}
-                />
-              </div>
-              <div class="field">
-                <button
-                  class="btn btn-primary"
-                  @click=${() => this._sendLed()}
-                >
-                  Set LED
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="card ${this._tab !== "haptic" ? "hidden" : ""}">
-          <div class="card-header">Haptic</div>
-          <div class="card-body">
-            <div class="form-grid">
-              <div class="field">
-                <label for="haptic-target">Target</label>
-                <select
-                  id="haptic-target"
-                  .value=${this._hapticTarget}
-                  @change=${(e) => {
-        this._hapticTarget = e.target.value;
-      }}
-                >
-                  <option value="device">Selected FDN</option>
-                  <option value="all">All FDNs</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="haptic-pattern">Pattern</label>
-                <select
-                  id="haptic-pattern"
-                  .value=${this._hapticPattern}
-                  @change=${(e) => {
-        this._hapticPattern = e.target.value;
-      }}
-                >
-                  <option value="short">Short</option>
-                  <option value="long">Long</option>
-                  <option value="double">Double</option>
-                  <option value="sos">SOS</option>
-                  <option value="custom">Custom</option>
-                </select>
-              </div>
-              <div class="field">
-                <label for="haptic-intensity">Intensity</label>
-                <input
-                  id="haptic-intensity"
-                  type="number"
-                  min="0"
-                  max="255"
-                  .value=${String(this._hapticIntensity)}
-                  @input=${(e) => {
-        this._hapticIntensity = Number(
-          e.target.value || 255
-        );
-      }}
-                />
-              </div>
-              <div class="field">
-                <label for="haptic-duration">Duration (ms)</label>
-                <input
-                  id="haptic-duration"
-                  type="number"
-                  min="1"
-                  max="5000"
-                  .value=${String(this._hapticDuration)}
-                  @input=${(e) => {
-        this._hapticDuration = Number(
-          e.target.value || 100
-        );
-      }}
-                />
-              </div>
-              <div class="field">
-                <label for="haptic-repeat">Repeat</label>
-                <input
-                  id="haptic-repeat"
-                  type="number"
-                  min="1"
-                  max="20"
-                  .value=${String(this._hapticRepeat)}
-                  @input=${(e) => {
-        this._hapticRepeat = Number(
-          e.target.value || 1
-        );
-      }}
-                />
-              </div>
-              <div class="field">
-                <button
-                  class="btn btn-primary"
-                  @click=${() => this._sendHaptic()}
-                >
-                  Trigger Haptic
-                </button>
-              </div>
-            </div>
-          </div>
+        <div class="layout">
+          ${this._sidebar()}
+          <main class="main">${this._mainView()}</main>
         </div>
       </div>
     `;

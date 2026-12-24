@@ -292,7 +292,7 @@ class BroadcastGroupControllerPanel extends window.McPanel.Base {
       });
       if (result?.ack_supported === false) {
         this._feedback(
-          `Republished ${result.broadcast_group_id || storedBg} (dnn soft ack)`,
+          `Republished ${result.broadcast_group_id || storedBg} (${sel.kind} does not confirm yet)`,
           "ok"
         );
       } else if (result?.acked) {

@@ -132,6 +132,8 @@ devices = tracker.list_devices()
 
 On unload call `async_stop_presence_tracking(hass, "dnn")`.
 
+Pass `telemetry_parser=` to also read reports on `mc/{kind}/status/{device_id}/pb` (RDNs do). `list_devices()` then includes `telemetry` and `last_report_at`; `telemetry_attributes=` picks the slow-changing fields to show on the entity.
+
 ### 5. Panel kit (frontend)
 
 Load `mc-panel.js` via `extra_module_url` before your feature panel:
@@ -258,6 +260,8 @@ When you rename an identity string, update this section and `const.py` in the sa
 | Topic: device command | `mc/{kind}/cmd/device/{device_id}` | `resolve_cmd_segments(device_id=…)` → `mc_topic(kind, *segments, action)` |
 | Topic: all / broadcast | `mc/{kind}/cmd/all/…`, `mc/{kind}/cmd/broadcast/{id}/…` | same helper — always `broadcast`, never `zone` |
 | Topic: presence / LWT | `mc/{kind}/status/{device_id}` | `mc_topic(kind, "status", device_id)` |
+| RDN fabric kind | `rdn` | named in DNN `MQTT_KIND_RDN`, BGC `KIND_RDN` |
+| Topic: status report | `mc/{kind}/status/{device_id}/pb` | `TELEMETRY_SEGMENT` in `fabric.py` |
 | Topic: desired state | `mc/{kind}/desired/…` | `mc_topic(kind, "desired", …)` |
 | Presence: online | `online` | `PRESENCE_ONLINE` in `fabric.py` |
 | Presence: offline | `offline` | `PRESENCE_OFFLINE` in `fabric.py` |

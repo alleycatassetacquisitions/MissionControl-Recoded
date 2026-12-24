@@ -34,6 +34,8 @@ Membership delivery policy (D8) — three named paths, no silent watchdog:
 - **tv:** Pi client updates membership, resubscribes `cmd/broadcast/{id}/#` + desired playback, reflects group in status JSON.
 - **dnn:** FDN firmware should honor the same topic when present; HA stores membership for operator UI regardless.
 
+- **rdn:** stored and published like the others, so a group can mix RDNs and FDNs. RDN firmware does not act on it yet.
+
 ## Services
 
 | Service | Purpose |
@@ -93,6 +95,7 @@ When you rename an identity string, update this section and `const.py` in the sa
 | HA domain | `broadcast_group_controller` | `DOMAIN` in `const.py` |
 | TV fabric kind | `tv` | `KIND_TV` in `const.py` |
 | DNN fabric kind | `dnn` | `KIND_DNN` in `const.py` |
+| RDN fabric kind | `rdn` | `KIND_RDN` in `const.py` |
 | Storage key | `broadcast_group_controller.membership` | `STORAGE_KEY` in `const.py` |
 | MQTT membership topic | `mc/{kind}/cmd/device/{id}/membership` | built via `mc_topic` in `Shared_HA_Helpers` — uses retained=True |
 | WS namespace | `.../list_devices`, `.../list_areas`, `.../list_broadcast_groups`, `.../get_membership`, `.../force_republish_membership` | `WS_*` in `const.py` |

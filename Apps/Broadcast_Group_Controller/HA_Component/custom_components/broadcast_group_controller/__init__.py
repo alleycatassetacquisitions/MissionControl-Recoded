@@ -27,6 +27,7 @@ from .const import (
     DEFAULT_FORCE_ACK_TIMEOUT,
     DOMAIN,
     KIND_DOMAIN,
+    KIND_RDN,
     KIND_TV,
     SERVICE_CLEAR_BROADCAST_GROUP,
     SERVICE_FORCE_REPUBLISH_MEMBERSHIP,
@@ -49,9 +50,11 @@ CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
 from custom_components.shared_libraries.fabric import (
     PRESENCE_ONLINE,
+    TELEMETRY_SEGMENT,
     device_id_from_status_topic,
     get_presence_tracker,
     parse_presence_payload,
+    registry_device_id,
 )
 from custom_components.shared_libraries.http import async_request
 from custom_components.shared_libraries.mqtt import (
@@ -133,7 +136,9 @@ async def _write_area(
     if not domain:
         return
     registry = dr.async_get(hass)
-    device = registry.async_get_device(identifiers={(domain, device_id)})
+    device = registry.async_get_device(
+        identifiers={(domain, registry_device_id(kind, device_id))}
+    )
     if device:
         registry.async_update_device(device.id, area_id=area_id or None)
 
@@ -255,11 +260,22 @@ async def async_remove_fabric_device(
                     qos=1,
                     retain=True,
                 )
+                if kind == KIND_RDN:
+                    await async_publish(
+                        hass,
+                        kind,
+                        "status",
+                        device_id,
+                        TELEMETRY_SEGMENT,
+                        payload=b"",
+                        qos=1,
+                        retain=True,
+                    )
             registry = dr.async_get(hass)
             domain = KIND_DOMAIN.get(kind)
             if domain:
                 device = registry.async_get_device(
-                    identifiers={(domain, device_id)}
+                    identifiers={(domain, registry_device_id(kind, device_id))}
                 )
                 if device is not None:
                     registry.async_remove_device(device.id)
@@ -375,7 +391,7 @@ async def async_force_republish_membership(
             "republished": True,
             "acked": None,
             "ack_supported": False,
-            "detail": "dnn has no status-JSON membership ack yet",
+            "detail": f"{kind} has no membership ack yet",
         }
 
     acked = await _wait_tv_membership_ack(hass, device_id, bg, timeout)
@@ -438,6 +454,9 @@ async def _start_presence_republish(hass: HomeAssistant) -> None:
             "#",
             callback=_on_status,
             qos=1,
+            # RDN telemetry under this wildcard is binary; HA would log a
+            # decode warning for every report.
+            encoding=None,
         )
         unsubs.append(unsub)
 

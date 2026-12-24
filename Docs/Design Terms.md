@@ -45,6 +45,12 @@ FDNs talk to PDNs, the Central Server, and Home Assistant.
 
 - **Communication:** ESP-Now, HTTP, MQTT
 
+### RDN — Relay Data Node
+
+A device that extends the network. RDNs form a wireless tree whose root is on Ethernet, and report their status to Data Node Nexus.
+
+- **Communication:** ESP-Now, MQTT
+
 ### Core Configurator
 
 The Mission Control app that stores service URLs **and** shared API tokens/auth in one place. Other integrations read `get_url` / `get_extra` instead of keeping their own IPs or credentials.

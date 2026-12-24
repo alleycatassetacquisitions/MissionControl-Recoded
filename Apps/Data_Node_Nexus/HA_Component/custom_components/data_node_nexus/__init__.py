@@ -1,8 +1,9 @@
-"""Data Node Nexus — FDN paging / LED / haptic over the MQTT fabric.
+"""Data Node Nexus — FDN paging / LED / haptic and RDN status over the MQTT fabric.
 
 Design contracts:
   - Home Assistant is the only MQTT command publisher (via shared_libraries.mqtt).
   - Fabric owns presence (shared_libraries.fabric); DNN owns page/LED/haptic payloads.
+  - RDNs are receive-only here: presence + RdnStatus reports on ``mc/rdn/status/#``.
   - Roster for page targets comes from Registration (``registration/get_roster``).
   - Panels call HA services/websocket only — no LAN fetch.
 """
@@ -19,8 +20,15 @@ from homeassistant.exceptions import ConfigEntryNotReady, HomeAssistantError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
 
-from .const import DOMAIN, MQTT_KIND, WS_GET_DEVICES
+from .const import (
+    DOMAIN,
+    MQTT_KIND,
+    MQTT_KIND_RDN,
+    RDN_ENTITY_ATTRIBUTES,
+    WS_GET_DEVICES,
+)
 from .payloads import encode_haptic_cmd, encode_led_cmd, encode_page_cmd
+from .rdn_status import parse_rdn_status
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -141,6 +149,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             name_prefix="FDN",
             model="FDN",
         )
+        await async_start_presence_tracking(
+            hass,
+            MQTT_KIND_RDN,
+            config_entry_id=entry.entry_id,
+            domain=DOMAIN,
+            name_prefix="RDN",
+            model="RDN",
+            telemetry_parser=parse_rdn_status,
+            telemetry_attributes=RDN_ENTITY_ATTRIBUTES,
+        )
     except HomeAssistantError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
@@ -240,12 +258,20 @@ def _register_services(hass: HomeAssistant) -> None:
 @websocket_api.websocket_command({vol.Required("type"): WS_GET_DEVICES})
 @websocket_api.async_response
 async def ws_get_devices(hass: HomeAssistant, connection, msg) -> None:
-    """Return fabric-tracked FDN devices for the DNN panel."""
-    devices: list[dict] = []
-    tracker = get_presence_tracker(hass, MQTT_KIND)
-    if tracker is not None:
-        devices = tracker.list_devices()
-    connection.send_result(msg["id"], {"devices": devices})
+    """Return fabric-tracked devices for the DNN panel.
+
+    RDNs are listed apart from ``devices`` because those are page/LED/haptic
+    targets on ``mc/dnn/cmd/…``, which RDNs do not subscribe to.
+    """
+
+    def _tracked(kind: str) -> list[dict]:
+        tracker = get_presence_tracker(hass, kind)
+        return tracker.list_devices() if tracker is not None else []
+
+    connection.send_result(
+        msg["id"],
+        {"devices": _tracked(MQTT_KIND), "rdns": _tracked(MQTT_KIND_RDN)},
+    )
 
 
 @callback
@@ -259,5 +285,6 @@ def _register_ws(hass: HomeAssistant) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_stop_presence_tracking(hass, MQTT_KIND)
+    async_stop_presence_tracking(hass, MQTT_KIND_RDN)
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True

@@ -8,12 +8,14 @@ STORAGE_KEY = f"{DOMAIN}.membership"
 # Fabric kinds this controller can place / assign.
 KIND_TV = "tv"
 KIND_DNN = "dnn"
-SUPPORTED_KINDS = (KIND_TV, KIND_DNN)
+KIND_RDN = "rdn"
+SUPPORTED_KINDS = (KIND_TV, KIND_DNN, KIND_RDN)
 
 # Domain that owns the HA device registry entry for each kind.
 KIND_DOMAIN = {
     KIND_TV: "alleycattv",
     KIND_DNN: "data_node_nexus",
+    KIND_RDN: "data_node_nexus",
 }
 
 SERVICE_SET_AREA = "set_area"

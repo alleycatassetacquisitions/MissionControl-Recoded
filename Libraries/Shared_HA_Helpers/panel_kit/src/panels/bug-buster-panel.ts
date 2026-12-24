@@ -1256,6 +1256,7 @@ class BugBusterPanel extends window.McPanel.Base {
                 <button type="button" class="mqtt-preset is-active" data-mqtt-prefix="" title="show all subscribed topics">All mc/#</button>
                 <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/tv/" title="mc/tv/">AlleycatTV</button>
                 <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/dnn/" title="mc/dnn/">FDN / DNN</button>
+                <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/rdn/" title="mc/rdn/">RDN</button>
                 <button type="button" class="mqtt-preset" data-mqtt-prefix="" disabled title="Reserved for a later fabric slice">Coming Soon</button>
               </div>
               <input id="mqtt-filter" type="text" placeholder="filter topic…" />
@@ -1292,6 +1293,7 @@ class BugBusterPanel extends window.McPanel.Base {
                 <button type="button" class="mqtt-preset is-active" data-mqtt-prefix="" title="show all subscribed topics">All mc/#</button>
                 <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/tv/" title="mc/tv/">AlleycatTV</button>
                 <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/dnn/" title="mc/dnn/">FDN / DNN</button>
+                <button type="button" class="mqtt-preset" data-mqtt-prefix="mc/rdn/" title="mc/rdn/">RDN</button>
                 <button type="button" class="mqtt-preset" data-mqtt-prefix="" disabled title="Reserved for a later fabric slice">Coming Soon</button>
               </div>
               <input id="mqtt-filter-pop" type="text" placeholder="filter topic…" />

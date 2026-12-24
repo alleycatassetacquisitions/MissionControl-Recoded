@@ -116,7 +116,10 @@ def test_presence_online_triggers_republish():
 
         captured = {}
 
-        async def fake_subscribe(hass_arg, kind, *segments, callback=None, qos=0):
+        async def fake_subscribe(
+            hass_arg, kind, *segments, callback=None, qos=0, encoding="utf-8"
+        ):
+            assert encoding is None  # RDN reports under status/# are binary
             captured[kind] = callback
             return MagicMock(name=f"unsub-{kind}")
 
@@ -436,5 +439,63 @@ def test_remove_fabric_device_clears_membership_and_forgets():
             hass, "alleycattv_device_removed", "pi-old"
         )
         hass.data[DOMAIN]["store"].async_save.assert_awaited()
+
+    asyncio.run(_run())
+
+
+def test_rdn_can_join_a_broadcast_group():
+    device = {"kind": "rdn", "device_id": "07"}
+    assert bgc_mod._SET_BG_SCHEMA({**device, "broadcast_group_id": "lobby"})
+
+    async def _run():
+        publish = AsyncMock()
+        with patch.object(bgc_mod, "async_publish", publish):
+            await bgc_mod._publish_membership(MagicMock(), "rdn", "07", "lobby")
+        assert publish.await_args.args[1:] == (
+            "rdn",
+            "cmd",
+            "device",
+            "07",
+            "membership",
+        )
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize("tracked", [True, False])
+def test_remove_rdn_clears_every_retained_topic(tracked):
+    async def _run():
+        hass = MagicMock()
+        hass.data = {DOMAIN: {"membership": {}}}
+        tracker = MagicMock()
+        tracker.devices = {"07": SimpleNamespace(presence="offline")}
+        tracker.async_forget_device = AsyncMock(return_value=True)
+        publish = AsyncMock()
+        registry = MagicMock()
+        membership = ("rdn", "cmd", "device", "07", "membership")
+        with (
+            patch.object(
+                bgc_mod,
+                "get_presence_tracker",
+                return_value=tracker if tracked else None,
+            ),
+            patch.object(bgc_mod, "async_publish", publish),
+            patch.object(bgc_mod.dr, "async_get", return_value=registry),
+            patch("homeassistant.helpers.dispatcher.async_dispatcher_send"),
+        ):
+            await bgc_mod.async_remove_fabric_device(hass, "rdn", "07")
+
+        if tracked:
+            tracker.async_forget_device.assert_awaited_once_with("07")
+            assert [c.args[1:] for c in publish.await_args_list] == [membership]
+        else:
+            assert [c.args[1:] for c in publish.await_args_list] == [
+                membership,
+                ("rdn", "status", "07"),
+                ("rdn", "status", "07", "pb"),
+            ]
+            registry.async_get_device.assert_called_once_with(
+                identifiers={("data_node_nexus", "rdn_07")}
+            )
 
     asyncio.run(_run())

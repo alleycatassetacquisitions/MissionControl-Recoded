@@ -77,11 +77,18 @@ async def async_subscribe(
     *segments: str,
     callback: Callable[[Any], None],
     qos: int = 0,
+    encoding: str | None = "utf-8",
 ) -> Callable[[], None]:
-    """Subscribe to a Mission Control topic via HA's mqtt integration."""
+    """Subscribe to a Mission Control topic via HA's mqtt integration.
+
+    Pass ``encoding=None`` where a payload may be binary (``MC\\x01`` protobuf):
+    HA drops messages it cannot decode, and hands over raw ``bytes`` with None.
+    """
     topic = mc_topic(kind, *segments)
     _LOGGER.debug("shared_libraries.mqtt: subscribing to %s", topic)
-    return await mqtt.async_subscribe(hass, topic, callback, qos=qos)
+    return await mqtt.async_subscribe(
+        hass, topic, callback, qos=qos, encoding=encoding
+    )
 
 
 async def async_publish(
