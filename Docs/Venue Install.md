@@ -154,6 +154,23 @@ Offline update: `BUNDLE=/path/to/mission-control-venue bash …/update-mission-c
 
 Updates preserve CT IDs, IPs, and API tokens (in-place code push).
 
+### From a Windows PC (your working copy)
+
+Deploys what is in your repo folder, including uncommitted changes, to a venue that is already installed. In PowerShell, from the repo folder:
+
+```powershell
+# Show what would change
+powershell -ExecutionPolicy Bypass -File ProxmoxInstallFiles\deploy-from-pc.ps1 -Check
+# Deploy (shows the plan and asks first)
+powershell -ExecutionPolicy Bypass -File ProxmoxInstallFiles\deploy-from-pc.ps1
+```
+
+The default addresses are Proxmox `192.168.1.10` and Home Assistant `192.168.1.182`; change them with `-ProxmoxHost` and `-HomeAssistantHost`. Add `-Only ha` to deploy only Home Assistant. Home Assistant restarts only when its components or themes changed.
+
+Each deploy first saves the files it replaces in `/root/mission-control-backups/<time>/` on Proxmox. Run `restore.sh` in that folder to undo the deploy. Old backups are not removed automatically.
+
+After deploying unreleased work, do not install from **Check for GitHub Update** until that work is in a release: it would replace it with the released version.
+
 ## Building a release locally
 
 Same as Offline step 1 (Git Bash / WSL). Output:

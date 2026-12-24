@@ -91,6 +91,7 @@ bash <(curl -fsSL https://github.com/alleycatassetacquisitions/MissionControl-Re
 | --- | --- |
 | [`install-mission-control.sh`](ProxmoxInstallFiles/install-mission-control.sh) | Full venue: HAOS + LXCs + HA deploy + secrets + update agent |
 | [`update-mission-control.sh`](ProxmoxInstallFiles/update-mission-control.sh) | Check/apply GitHub (or local bundle) updates |
+| [`deploy-from-pc.ps1`](ProxmoxInstallFiles/deploy-from-pc.ps1) | Run on a Windows PC: deploy this working copy (including uncommitted changes) to an installed venue |
 | [`package-venue-bundle.sh`](ProxmoxInstallFiles/package-venue-bundle.sh) | Build offline tarball on a workstation / CI |
 | [`install-haos-proxmox.sh`](ProxmoxInstallFiles/install-haos-proxmox.sh) | Home Assistant OS VM (official KVM image) |
 | [`install-mcs-proxmox.sh`](ProxmoxInstallFiles/install-mcs-proxmox.sh) | Master Control Server Ubuntu LXC; prints URL + token for Core Configurator |
