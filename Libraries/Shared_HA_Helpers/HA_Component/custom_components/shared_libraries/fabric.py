@@ -50,6 +50,9 @@ _PREFIXED_KINDS = frozenset({"rdn"})
 # payload -> normalised report, or None when it cannot be read
 TelemetryParser = Callable[[bytes | str], dict[str, Any] | None]
 
+# (device_id, presence) on every status message; presence None = forgotten
+PresenceListener = Callable[[str, str | None], None]
+
 
 def registry_device_id(kind: str, device_id: str) -> str:
     """Return the id used in HA's device registry and entity ids."""
@@ -166,6 +169,7 @@ class PresenceTracker:
         name_prefix: str | None = None,
         telemetry_parser: TelemetryParser | None = None,
         telemetry_attributes: tuple[str, ...] = (),
+        on_presence: PresenceListener | None = None,
     ) -> None:
         self.hass = hass
         self.kind = kind
@@ -178,6 +182,7 @@ class PresenceTracker:
         # Only these go on the entity. Reports arrive every few seconds, and a
         # changing counter in the attributes would write a recorder row each time.
         self._telemetry_attributes = telemetry_attributes
+        self._on_presence = on_presence
         self._telemetry: dict[str, TelemetryReport] = {}
         self._unreadable: set[str] = set()
         self._devices: dict[str, PresenceDevice] = {}
@@ -270,6 +275,8 @@ class PresenceTracker:
                 qos=1,
                 retain=True,
             )
+        if self._on_presence is not None:
+            self._on_presence(device_id, None)
         _LOGGER.info(
             "fabric presence: forgot device %s/%s (domain %s)",
             self.kind,
@@ -409,6 +416,8 @@ class PresenceTracker:
         tracked.presence = presence
         tracked.attributes = attributes
         self._write_device(tracked)
+        if self._on_presence is not None:
+            self._on_presence(device_id, presence)
 
     @callback
     def _write_device(self, tracked: PresenceDevice) -> None:
@@ -452,11 +461,13 @@ async def async_start_presence_tracking(
     name_prefix: str | None = None,
     telemetry_parser: TelemetryParser | None = None,
     telemetry_attributes: tuple[str, ...] = (),
+    on_presence: PresenceListener | None = None,
 ) -> PresenceTracker:
     """Start (or return existing) presence tracking for ``mc/{kind}/status/#``.
 
     ``telemetry_parser`` turns on ``mc/{kind}/status/{id}/pb`` reports. The
     owning app supplies it because the app, not the fabric, owns its payloads.
+    ``on_presence`` is called with each status message, and with None on forget.
     """
     from .const import DOMAIN
 
@@ -477,6 +488,7 @@ async def async_start_presence_tracking(
         name_prefix=name_prefix,
         telemetry_parser=telemetry_parser,
         telemetry_attributes=telemetry_attributes,
+        on_presence=on_presence,
     )
     await tracker.async_start()
     by_kind[kind] = tracker

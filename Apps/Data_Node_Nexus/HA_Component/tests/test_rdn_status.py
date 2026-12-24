@@ -40,7 +40,27 @@ def test_parse_protobuf_restores_omitted_zeroes():
     assert report["role"] == "root"
     assert report["depth"] == 0
     assert report["frozen"] is False
-    assert report["load"]["devices_heard"] == 0
+    assert report["config_version"] == 0
+    assert report["time_synced"] is False
+
+
+def test_parse_keeps_an_unsent_block_apart_from_zeroes():
+    """Firmware does not measure load yet; that must not read as no traffic."""
+    report = parse_rdn_status(ROOT)
+    assert report["load"] is None
+    assert report["records"] is None
+
+
+def test_parse_config_and_time_fields():
+    # config_version 300, time_synced, age 12 s, utc_ms 1798070400000
+    extra = bytes.fromhex("b004ac02" "800501" "88050c" "9005") + bytes(
+        [0x80, 0xF0, 0xC4, 0xAC, 0xAA, 0x34]
+    )
+    report = parse_rdn_status(ROOT + extra)
+    assert report["config_version"] == 300
+    assert report["time_synced"] is True
+    assert report["time_sync_age_s"] == 12
+    assert report["utc_ms"] > 1_700_000_000_000
 
 
 def test_parse_without_fabric_prefix():

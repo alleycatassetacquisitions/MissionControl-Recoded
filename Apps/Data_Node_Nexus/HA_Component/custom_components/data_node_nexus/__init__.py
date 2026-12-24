@@ -3,7 +3,8 @@
 Design contracts:
   - Home Assistant is the only MQTT command publisher (via shared_libraries.mqtt).
   - Fabric owns presence (shared_libraries.fabric); DNN owns page/LED/haptic payloads.
-  - RDNs are receive-only here: presence + RdnStatus reports on ``mc/rdn/status/#``.
+  - RDNs report presence + RdnStatus on ``mc/rdn/status/#`` and take their
+    settings from a retained RdnConfig (rdn_config.py). They get no commands here.
   - Roster for page targets comes from Registration (``registration/get_roster``).
   - Panels call HA services/websocket only — no LAN fetch.
 """
@@ -26,8 +27,15 @@ from .const import (
     MQTT_KIND_RDN,
     RDN_ENTITY_ATTRIBUTES,
     WS_GET_DEVICES,
+    WS_SET_RDN_CONFIG,
 )
 from .payloads import encode_haptic_cmd, encode_led_cmd, encode_page_cmd
+from .rdn_config import (
+    LABEL_MAX,
+    SETTINGS_SCHEMA,
+    RdnConfigManager,
+    get_rdn_config_manager,
+)
 from .rdn_status import parse_rdn_status
 
 _LOGGER = logging.getLogger(__name__)
@@ -140,6 +148,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except HomeAssistantError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
+    rdn_config = RdnConfigManager(hass)
+    await rdn_config.async_load()
+
     try:
         await async_start_presence_tracking(
             hass,
@@ -158,9 +169,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             model="RDN",
             telemetry_parser=parse_rdn_status,
             telemetry_attributes=RDN_ENTITY_ATTRIBUTES,
+            on_presence=rdn_config.handle_presence,
         )
     except HomeAssistantError as err:
         raise ConfigEntryNotReady(str(err)) from err
+
+    hass.data[DOMAIN]["rdn_config"] = rdn_config
+    rdn_config.async_start()
 
     _register_services(hass)
     _register_ws(hass)
@@ -268,10 +283,40 @@ async def ws_get_devices(hass: HomeAssistant, connection, msg) -> None:
         tracker = get_presence_tracker(hass, kind)
         return tracker.list_devices() if tracker is not None else []
 
-    connection.send_result(
-        msg["id"],
-        {"devices": _tracked(MQTT_KIND), "rdns": _tracked(MQTT_KIND_RDN)},
-    )
+    result = {"devices": _tracked(MQTT_KIND), "rdns": _tracked(MQTT_KIND_RDN)}
+    manager = get_rdn_config_manager(hass)
+    if manager is not None:
+        for rdn in result["rdns"]:
+            rdn["config"] = manager.describe_node(rdn["device_id"])
+        result["rdn_config"] = manager.describe_fleet()
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_SET_RDN_CONFIG,
+        # Without a device_id the settings apply to every RDN.
+        vol.Optional("device_id"): cv.string,
+        vol.Optional("label"): vol.All(cv.string, vol.Length(max=LABEL_MAX)),
+        vol.Optional("settings", default=dict): SETTINGS_SCHEMA,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_set_rdn_config(hass: HomeAssistant, connection, msg) -> None:
+    """Change RDN settings and publish them. A null setting is cleared."""
+    manager = get_rdn_config_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Data Node Nexus is not loaded")
+        return
+    try:
+        await manager.async_update(
+            msg.get("device_id"), msg["settings"], label=msg.get("label")
+        )
+    except ValueError as err:
+        connection.send_error(msg["id"], "invalid_config", str(err))
+        return
+    connection.send_result(msg["id"])
 
 
 @callback
@@ -280,11 +325,15 @@ def _register_ws(hass: HomeAssistant) -> None:
     if store.get("ws_registered"):
         return
     websocket_api.async_register_command(hass, ws_get_devices)
+    websocket_api.async_register_command(hass, ws_set_rdn_config)
     store["ws_registered"] = True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_stop_presence_tracking(hass, MQTT_KIND)
     async_stop_presence_tracking(hass, MQTT_KIND_RDN)
+    rdn_config = hass.data.get(DOMAIN, {}).pop("rdn_config", None)
+    if rdn_config is not None:
+        rdn_config.async_stop()
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True

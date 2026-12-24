@@ -64,20 +64,36 @@ RDNs onboard like FDNs: the first presence message on `mc/rdn/status/{id}` creat
 
 ---
 
+## RDN settings
+
+Admins change RDN settings in the panel, for all RDNs or for one. `rdn_config.py` merges them and publishes one retained `RdnConfig` per node on `mc/rdn/desired/device/{id}/config`. Schema copy: [`docs/rdn_config.proto`](docs/rdn_config.proto).
+
+- A node's own setting wins over the one for all RDNs. A setting left blank in both is not sent, and the node keeps the value it already has. Clearing a setting does not undo it; set the value you want instead.
+- `pinned_parent` is always sent, as 0 when the node is not pinned, so clearing it does unpin the node.
+- `time_server` is the host of the Net Time URL in Core Configurator. It must be an IPv4 address; a host name is not sent, because nodes cannot rely on DNS.
+- `event_id` is Game Master's active event.
+- Configs go out when a node connects, and when a setting, the Net Time URL or the active event changes. Nothing is sent until Home Assistant has finished starting.
+- `version` changes with the content. The panel compares it with `config_version` in the node's report to show **Current**, **Out of date** or **Not applied** (version 0).
+- Labels ("Gate A") stay in Mission Control and are not sent.
+- Removing an RDN from the fabric clears its config topic, settings and label.
+- `hello_interval_ms` and `game_rules_version` are in the schema but not in the panel yet.
+
+---
+
 ## Panel
 
 Sidebar panel (`www/data_node_nexus/dnn-panel.js`):
 
 - Sidebar: FDNs, RDNs and Broadcast Groups, with live presence and a search box
 - FDN: details, Area and group, then Page / LED / Haptic for that device
-- RDN: connection, health, stability and traffic from its latest report, plus Area and group
+- RDN: connection, health, stability and traffic from its latest report, Area and group, and its settings
 - Broadcast Group: its FDNs and RDNs, add or remove members, page the group's FDNs
 - All FDNs: page everyone, one player, or a role|NeoCorp filter; LED and haptic for all
-- All RDNs: side-by-side comparison table
+- All RDNs: side-by-side comparison table, and the settings for all RDNs
 - Devices from websocket `data_node_nexus/get_devices` (fabric presence), polled every 5 s
 - Areas and groups through Broadcast Group Controller's websocket and services, which still own them
 - Roster from `registration/get_roster` (Registration SoR)
-- Writes only via `hass.callService` — no LAN `fetch`
+- Writes via `hass.callService`, and `data_node_nexus/set_rdn_config` for RDN settings (admin only) — no LAN `fetch`
 
 ---
 
@@ -90,6 +106,7 @@ HA_Component/
 │   ├── config_flow.py
 │   ├── const.py
 │   ├── payloads.py
+│   ├── rdn_config.py
 │   ├── rdn_status.py
 │   ├── services.yaml
 │   ├── strings.json
@@ -99,6 +116,7 @@ HA_Component/
 └── tests/
 docs/
 ├── dnn_commands.proto
+├── rdn_config.proto
 └── rdn_status.proto
 ```
 
@@ -157,6 +175,8 @@ When you rename an identity string, update this section and `const.py` in the sa
 | Role values | `hunter`, `bounty`, `unassigned` | `ROLES` tuple in `const.py` — HA aliases only |
 | NeoCorp values | `freelancer`, `helix`, `endline`, `reboot` | `NEOCORPS` tuple in `const.py` |
 | WS namespace | `data_node_nexus/get_devices` | `WS_GET_DEVICES` in `const.py` |
+| WS set RDN settings | `data_node_nexus/set_rdn_config` | `WS_SET_RDN_CONFIG` in `const.py` |
+| Active event changed (HA event) | `game_master_active_event_changed` | `EVENT_ACTIVE_CHANGED` in Game Master, `GAME_MASTER_ACTIVE_CHANGED` here |
 | Panel url_path | `data-node-nexus` | bare literal in `HomeAssist/configuration.yaml` |
 | MQTT topic root | `mc/dnn/cmd/device/…`, `mc/dnn/status/…` | `mc_topic` + `resolve_cmd_segments` in `Shared_HA_Helpers` |
 | Device cmd grammar | `mc/{kind}/cmd/device/{id}/…` | shared with AlleycatTV / BGC — FDN firmware must match |

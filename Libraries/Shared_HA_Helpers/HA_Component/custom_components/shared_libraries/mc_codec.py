@@ -19,9 +19,9 @@ WireFormat = Literal["json", "protobuf"]
 WIRE_MAGIC = b"MC\x01"
 
 # name -> {field_number: (json_key, wire_type)}
-# wire_type: string | int32 | int64 | sint32 | bool
-# Decode-only (device → HA reports): uint32 | uint64 | bytes (→ hex string) |
-#   repeated_uint32 | enum:<name> | message:<name>
+# wire_type: string | int32 | int64 | sint32 | bool | uint32 | uint64 |
+#   bytes (hex string in the dict) | enum:<name>
+# Decode-only (device → HA reports): repeated_uint32 | message:<name>
 _SCHEMAS: dict[str, dict[int, tuple[str, str]]] = {
     "PageCmd": {
         1: ("text", "string"),
@@ -82,6 +82,10 @@ _SCHEMAS: dict[str, dict[int, tuple[str, str]]] = {
         50: ("registry_size", "uint32"),
         51: ("records", "message:RdnStatus.RecordCounters"),
         60: ("load", "message:RdnStatus.Load"),
+        70: ("config_version", "uint32"),
+        80: ("time_synced", "bool"),
+        81: ("time_sync_age_s", "uint32"),
+        82: ("utc_ms", "uint64"),
     },
     "RdnStatus.LossCauses": {
         1: ("link", "uint32"),
@@ -107,7 +111,27 @@ _SCHEMAS: dict[str, dict[int, tuple[str, str]]] = {
         17: ("uplink_dropped", "uint32"),
         20: ("uplink_queue_peak", "uint32"),
     },
+    # HA → RDN. SoR is the firmware repo's rdn-config.proto; see the copy in
+    # Apps/Data_Node_Nexus/docs/rdn_config.proto.
+    "RdnConfig": {
+        1: ("version", "uint32"),
+        10: ("event_id", "bytes"),
+        11: ("game_rules_version", "uint32"),
+        20: ("time_server", "string"),
+        30: ("hello_interval_ms", "uint32"),
+        31: ("status_interval_s", "uint32"),
+        40: ("frozen", "bool"),
+        41: ("max_children", "uint32"),
+        42: ("pinned_parent", "uint32"),
+        43: ("max_depth", "uint32"),
+        50: ("record_rate_limit", "uint32"),
+        70: ("log_level", "enum:RdnConfig.LogLevel"),
+    },
 }
+
+# Messages whose fields are proto3 ``optional``: a zero or false is a real value
+# and is sent, and a missing field means "leave this as it is".
+_EXPLICIT_PRESENCE = frozenset({"RdnConfig"})
 
 _ENUMS: dict[str, dict[int, str]] = {
     "RdnStatus.Role": {
@@ -118,9 +142,22 @@ _ENUMS: dict[str, dict[int, str]] = {
         4: "joining",
         5: "child",
     },
+    "RdnConfig.LogLevel": {
+        0: "unspecified",
+        1: "error",
+        2: "warn",
+        3: "info",
+        4: "debug",
+    },
 }
 
-_ENCODABLE = frozenset({"string", "bool", "int32", "int64", "sint32"})
+_ENCODABLE = frozenset(
+    {"string", "bool", "int32", "int64", "sint32", "uint32", "uint64", "bytes"}
+)
+
+
+def _is_encodable(wire_name: str) -> bool:
+    return wire_name in _ENCODABLE or wire_name.startswith("enum:")
 
 ACTION_TO_MESSAGE: dict[str, str] = {
     "page": "PageCmd",
@@ -187,6 +224,14 @@ def _encode_field(field_number: int, wire_name: str, value: Any) -> bytes:
         return _encode_key(field_number, 0) + _encode_varint(
             _zigzag_encode(int(value)) & 0xFFFFFFFF
         )
+    if wire_name in ("uint32", "uint64"):
+        return _encode_key(field_number, 0) + _encode_varint(int(value))
+    if wire_name == "bytes":
+        raw = bytes.fromhex(value)
+        return _encode_key(field_number, 2) + _encode_varint(len(raw)) + raw
+    if wire_name.startswith("enum:"):
+        numbers = {name: num for num, name in _ENUMS[wire_name[5:]].items()}
+        return _encode_key(field_number, 0) + _encode_varint(numbers[value])
     raise ValueError(f"unsupported wire type {wire_name}")
 
 
@@ -200,7 +245,8 @@ def _default_for(wire_name: str) -> Any:
     if wire_name.startswith("enum:"):
         return _ENUMS[wire_name[5:]][0]
     if wire_name.startswith("message:"):
-        return _with_defaults({}, _SCHEMAS[wire_name[8:]])
+        # Unlike a scalar, a missing message was not sent at all: not zero.
+        return None
     return 0
 
 
@@ -224,6 +270,17 @@ def _coerce(wtype: str, val: Any) -> Any:
         return bool(val)
     if wtype in ("int32", "int64", "sint32"):
         return int(val)
+    if wtype in ("uint32", "uint64"):
+        number = int(val)
+        if not 0 <= number < 1 << int(wtype[4:]):
+            raise ValueError(f"{number} does not fit {wtype}")
+        return number
+    if wtype == "bytes":
+        return bytes.fromhex(val).hex()
+    if wtype.startswith("enum:"):
+        if val not in _ENUMS[wtype[5:]].values():
+            raise ValueError(f"unknown {wtype[5:]} {val!r}")
+        return val
     return "" if val is None else str(val)
 
 
@@ -237,19 +294,21 @@ def encode_message(
     """Encode a proto-named message to JSON or magic+protobuf bytes.
 
     ``fill_defaults`` matches historical HA JSON encoders that always emit
-    every schema key (empty messages still encode as ``{}``).
+    every schema key (empty messages still encode as ``{}``). It does not apply
+    to messages with ``optional`` fields, where a missing field has a meaning.
     """
     if message_name not in _SCHEMAS:
         raise KeyError(f"unknown message {message_name}")
     schema = _SCHEMAS[message_name]
-    if any(wtype not in _ENCODABLE for _key, wtype in schema.values()):
+    if any(not _is_encodable(wtype) for _key, wtype in schema.values()):
         raise ValueError(f"{message_name} is decode-only")
+    explicit = message_name in _EXPLICIT_PRESENCE
     src = fields or {}
     body: dict[str, Any] = {}
     for _num, (key, wtype) in sorted(schema.items()):
         if key in src and src[key] is not None:
             body[key] = _coerce(wtype, src[key])
-        elif fill_defaults:
+        elif fill_defaults and not explicit:
             body[key] = _default_for(wtype)
 
     if wire == "json":
@@ -260,11 +319,7 @@ def encode_message(
         if key not in body:
             continue
         val = body[key]
-        if wtype == "string" and val == "":
-            continue
-        if wtype == "bool" and not val:
-            continue
-        if wtype in ("int32", "int64", "sint32") and int(val) == 0:
+        if not explicit and val == _default_for(wtype):
             continue
         out.extend(_encode_field(num, wtype, val))
     return WIRE_MAGIC + bytes(out)

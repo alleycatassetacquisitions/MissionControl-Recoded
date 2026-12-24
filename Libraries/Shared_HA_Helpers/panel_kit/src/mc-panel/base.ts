@@ -20,6 +20,7 @@ export interface HomeAssistant {
     data?: Record<string, unknown>
   ) => Promise<unknown>;
   callWS: <T = unknown>(message: Record<string, unknown>) => Promise<T>;
+  user?: { is_admin?: boolean };
   states?: Record<
     string,
     { state: string; attributes: Record<string, unknown> }

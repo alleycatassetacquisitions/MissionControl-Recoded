@@ -11,7 +11,7 @@ Topics are **not** hardcoded per device at flash time. Each device builds its ow
 - Apps use Home Assistant’s `mqtt` integration (`async_subscribe` / `async_publish`). Do not open a second broker client inside Data Node Nexus, AlleycatTV, or Bug Buster.
 - Status and LWT create a Home Assistant device and a presence entity (`online` / `offline` / `unknown`). Status topics are retained; retiring a device requires clearing that retain (Broadcast Group Controller **Remove from fabric** / `remove_device` on offline devices only).
 - Commands target this device, `all`, or a Broadcast Group. Membership comes from Broadcast Group Controller, not from firmware flash and not from a scrape of another app. Membership assign topics are also retained; remove clears them. Delivery policy (D8): (1) retain on assign, (2) republish on offline→online, (3) operator `force_republish_membership` with tv status-JSON ack — no silent periodic watchdog.
-- Data Node Nexus owns FDN payloads (LED, haptic, page, protobuf) and reads RDN status reports. AlleycatTV owns playback payloads. The MQTT fabric owns presence and routing.
+- Data Node Nexus owns FDN payloads (LED, haptic, page, protobuf) reads RDN status reports and publishes RDN settings. AlleycatTV owns playback payloads. The MQTT fabric owns presence and routing.
 
 Bug Buster’s MQTT spy is debug-only. It does not become a second command path.
 
@@ -46,22 +46,28 @@ Schema SoR: [`Apps/Data_Node_Nexus/docs/dnn_commands.proto`](../Apps/Data_Node_N
 
 ## Relay Data Nodes (RDNs)
 
-RDN hardware uses its own `rdn` topic namespace. Data Node Nexus tracks it beside `dnn`. Apart from group membership, Mission Control only **receives** from RDNs today.
+RDN hardware uses its own `rdn` topic namespace. Data Node Nexus tracks it beside `dnn`. Mission Control reads their reports and publishes each node's settings.
 
 | What | Topic | Retained | Payload |
 | --- | --- | --- | --- |
 | Presence | `mc/rdn/status/{id}` | yes | plain `online`; Last Will `offline` |
 | Status report | `mc/rdn/status/{id}/pb` | yes | `RdnStatus` protobuf, about every 5 s |
+| Settings | `mc/rdn/desired/device/{id}/config` | yes | `RdnConfig` protobuf, published by Data Node Nexus |
 
 `{id}` is the node id as two digits (`07`).
 
 - **Presence decides whether the device exists.** A status report adds detail to a device; it never creates one or marks it online.
 - **Protobuf only:** the report is an encoded `RdnStatus`, with or without the `MC\x01` prefix. JSON is rejected with a log warning. HA subscribes without text decoding because it would otherwise drop binary payloads.
 - **Schema SoR:** `lib/alleycat-server/proto/rdn-status.proto` in the pdn firmware repo. Copy: [`rdn_status.proto`](../Apps/Data_Node_Nexus/docs/rdn_status.proto).
+- **Settings:** each message holds everything set in Mission Control. Data Node Nexus merges the settings for all RDNs, the node's own, and the values Mission Control fills in (Net Time address, active event). It is plain protobuf with no `MC\x01` prefix. Schema copy: [`rdn_config.proto`](../Apps/Data_Node_Nexus/docs/rdn_config.proto).
+  - A missing field is left unchanged on the node. To undo something, send a value (`pinned_parent` 0 unpins). The comments in the firmware's `rdn-config.proto` (`eaa1e69`) still say a missing field returns to the firmware default and need updating there.
+  - The node applies whatever is retained and never compares versions. It echoes the version in `RdnStatus.config_version`.
+  - `RdnConfig` is the only source for the event id, freeze and pinned parent. It replaces `mc/rdn/desired/event` and the `freeze` and `pin` commands. `reboot` stays a command.
+- **Time:** an RDN gets Net Time's IPv4 address in `time_server` and asks it over SNTP. No time is sent over MQTT.
 - **Broadcast Groups:** a group can hold RDNs and FDNs together. Broadcast Group Controller stores RDN membership and publishes it, retained, to `mc/rdn/cmd/device/{id}/membership`, as for every other kind. RDN firmware does not act on it yet.
-- **Removal:** removing an offline RDN from the fabric clears its status, report and membership topics.
+- **Removal:** removing an offline RDN from the fabric clears its status, report, settings and membership topics.
 
-**Firmware still to do:** RDN firmware subscribes to the flat `mc/rdn/cmd/{id}/#` and ignores retained commands. To follow its group it must subscribe to `mc/rdn/cmd/device/{id}/#`, accept the retained `membership` message, and then subscribe to `mc/rdn/cmd/broadcast/{group}/#`.
+**Firmware still to do:** as of pdn `eaa1e69` the firmware defines `RdnConfig` but does not subscribe to it, set its clock, or fill in the new status fields. It also subscribes to the flat `mc/rdn/cmd/{id}/#` and ignores retained commands. To follow its group it must subscribe to `mc/rdn/cmd/device/{id}/#`, accept the retained `membership` message, and then subscribe to `mc/rdn/cmd/broadcast/{group}/#`.
 
 ## AlleycatTV devices
 

@@ -418,6 +418,38 @@
   var POLL_MS = 5e3;
   var NEW_GROUP = ":new";
   var KIND_LABEL = { dnn: "FDN", rdn: "RDN" };
+  var RDN_SETTINGS = [
+    {
+      key: "frozen",
+      label: "Tree",
+      choices: [
+        ["true", "Frozen"],
+        ["false", "Free to move"]
+      ]
+    },
+    { key: "max_children", label: "Most RDNs below it", range: [0, 8] },
+    { key: "max_depth", label: "Most hops from root", range: [0, 8] },
+    {
+      key: "status_interval_s",
+      label: "Report every (seconds)",
+      range: [1, 3600]
+    },
+    {
+      key: "record_rate_limit",
+      label: "Records per second, per PDN (0 = no limit)",
+      range: [0, 1e3]
+    },
+    {
+      key: "log_level",
+      label: "Log level",
+      choices: [
+        ["error", "Error"],
+        ["warn", "Warning"],
+        ["info", "Info"],
+        ["debug", "Debug"]
+      ]
+    }
+  ];
   var GROUP_ID = /^[A-Za-z0-9_-]+$/;
   var DnnPanel = class extends window.McPanel.Base {
     constructor() {
@@ -425,6 +457,9 @@
       this._timer = null;
       this._fdns = [];
       this._rdns = [];
+      this._fleet = null;
+      this._cfgDraft = {};
+      this._cfgSaving = false;
       this._players = [];
       this._placements = [];
       this._areas = [];
@@ -458,6 +493,9 @@
         ...super.properties,
         _fdns: { state: true },
         _rdns: { state: true },
+        _fleet: { state: true },
+        _cfgDraft: { state: true },
+        _cfgSaving: { state: true },
         _players: { state: true },
         _placements: { state: true },
         _areas: { state: true },
@@ -518,11 +556,10 @@
     }
     async _loadDevices() {
       try {
-        const result = await this.hass.callWS({
-          type: "data_node_nexus/get_devices"
-        });
+        const result = await this.hass.callWS({ type: "data_node_nexus/get_devices" });
         this._fdns = result?.devices || [];
         this._rdns = result?.rdns || [];
+        this._fleet = result?.rdn_config || null;
       } catch (err) {
         this._feedback("Devices: " + this._formatErr(err), "err");
       }
@@ -566,6 +603,11 @@
     _devicesOf(kind) {
       return kind === "dnn" ? this._fdns : this._rdns;
     }
+    /** "RDN 07 · Gate A": the label is kept in Mission Control. */
+    _name(kind, id) {
+      const label = kind === "rdn" && this._rdns.find((d) => d.device_id === id)?.config?.label;
+      return `${KIND_LABEL[kind]} ${id}${label ? ` \xB7 ${label}` : ""}`;
+    }
     _placement(kind, id) {
       return this._placements.find((p) => p.kind === kind && p.device_id === id);
     }
@@ -590,6 +632,7 @@
     }
     _select(sel) {
       this._sel = sel;
+      this._cfgDraft = {};
       this._newGroup = "";
       this._addMember = "";
       if (sel.type === "device") {
@@ -668,6 +711,48 @@
         },
         "Haptic command sent"
       );
+    }
+    /** Save the settings edits for one RDN, or for all of them without an id. */
+    async _saveConfig(id) {
+      const { label, ...draft } = this._cfgDraft;
+      const settings = {};
+      for (const [key, raw] of Object.entries(draft)) {
+        const spec = RDN_SETTINGS.find((s) => s.key === key);
+        const text = raw.trim();
+        if (!text) {
+          settings[key] = null;
+        } else if (key === "frozen") {
+          settings[key] = text === "true";
+        } else if (spec?.choices) {
+          settings[key] = text;
+        } else {
+          const n = Number(text);
+          const [min, max] = spec?.range || [2, 99];
+          if (!Number.isInteger(n) || n < min || n > max) {
+            return this._feedback(
+              `${spec?.label || key}: use a whole number from ${min} to ${max}`,
+              "warn"
+            );
+          }
+          settings[key] = n;
+        }
+      }
+      this._cfgSaving = true;
+      try {
+        await this.hass.callWS({
+          type: "data_node_nexus/set_rdn_config",
+          ...id ? { device_id: id } : {},
+          ...label === void 0 ? {} : { label },
+          settings
+        });
+        await this._loadDevices();
+        this._cfgDraft = {};
+        this._feedback("Settings saved", "ok");
+      } catch (err) {
+        this._feedback("Save failed: " + this._formatErr(err), "err");
+      } finally {
+        this._cfgSaving = false;
+      }
     }
     _placementService(service, kind, id, data = {}) {
       return this.hass.callService("broadcast_group_controller", service, {
@@ -752,6 +837,24 @@
       if (!rdn.last_report_at) return "Stored report, time unknown";
       return `Last report ${new Date(rdn.last_report_at).toLocaleTimeString()}`;
     }
+    /** Whether the node's last report shows it running what was last sent. */
+    _configState(rdn) {
+      const running = rdn.telemetry?.config_version;
+      if (running == null || !rdn.config?.version) return "\u2014";
+      if (running === rdn.config.version) return "Current";
+      return running ? "Out of date" : "Not applied";
+    }
+    _clockSync(t) {
+      if (!t.time_synced) return "Not synced";
+      return `Synced ${this._uptime(t.time_sync_age_s)} ago`;
+    }
+    /** Node clock minus Home Assistant's, so it includes the network delay. */
+    _clockOffset(rdn) {
+      const { time_synced, utc_ms } = rdn.telemetry || {};
+      if (!time_synced || !utc_ms || !rdn.last_report_at) return "\u2014";
+      const s = (utc_ms - Date.parse(rdn.last_report_at)) / 1e3;
+      return `${s > 0 ? "+" : ""}${s.toFixed(1)} s`;
+    }
     // --- Building blocks ----------------------------------------------------
     _facts(title, rows) {
       const html = window.McPanel.html;
@@ -781,7 +884,7 @@
         const all = this._devicesOf(kind);
         const shown = all.filter(
           (d) => matches(
-            `${label} ${d.device_id}`,
+            this._name(kind, d.device_id),
             this._groupName(this._groupOf(kind, d.device_id))
           )
         );
@@ -792,7 +895,7 @@
         ${all.length && !find ? this._nav(`All ${label}s`, { type: "all", kind }) : ""}
         ${shown.map(
           (d) => this._nav(
-            `${label} ${d.device_id}`,
+            this._name(kind, d.device_id),
             { type: "device", kind, id: d.device_id },
             {
               presence: d.presence || "unknown",
@@ -877,7 +980,7 @@
         class="link"
         @click=${() => this._select({ type: "device", kind, id })}
       >
-        ${KIND_LABEL[kind]} ${id}
+        ${this._name(kind, id)}
       </button>
       ${note ? html`<span class="nav-note">${note}</span>` : ""}
       ${onRemove ? html`<button
@@ -960,6 +1063,100 @@
       </div>
     </section>`;
     }
+    /** Settings for one RDN, or for the whole fleet without `rdn`. */
+    _settingsCard(rdn) {
+      const html = window.McPanel.html;
+      const fleet = this._fleet;
+      if (!fleet) return "";
+      const saved = (rdn ? rdn.config?.settings : fleet.settings) || {};
+      const readOnly = !this.hass?.user?.is_admin || this._cfgSaving;
+      const value = (key) => this._cfgDraft[key] ?? String(saved[key] ?? "");
+      const set = (key, v) => {
+        this._cfgDraft = { ...this._cfgDraft, [key]: v };
+      };
+      const field = (key, label, choices, range) => {
+        const inherited = rdn ? fleet.settings?.[key] : void 0;
+        const shown = choices?.find(([v]) => v === String(inherited))?.[1] ?? inherited;
+        const unset = key === "pinned_parent" ? "Not pinned" : inherited === void 0 ? "Not set" : `Same as all RDNs (${shown})`;
+        return html`<div>
+        <label for=${`cfg-${key}`}>${label}</label>
+        ${choices ? html`<select
+              id=${`cfg-${key}`}
+              ?disabled=${readOnly}
+              @change=${(e) => set(key, e.target.value)}
+            >
+              ${options(value(key), [["", unset], ...choices])}
+            </select>` : html`<input
+              id=${`cfg-${key}`}
+              type="number"
+              min=${range[0]}
+              max=${range[1]}
+              placeholder=${unset}
+              ?disabled=${readOnly}
+              .value=${value(key)}
+              @input=${(e) => set(key, e.target.value)}
+            />`}
+      </div>`;
+      };
+      const parents = new Set(
+        this._rdns.map((d) => d.device_id).filter((id) => id !== rdn?.device_id).map((id) => String(Number(id)))
+      );
+      if (saved.pinned_parent) parents.add(String(saved.pinned_parent));
+      const changed = Object.keys(this._cfgDraft).length > 0;
+      return html`<section class="card">
+      <div class="card-header">
+        ${rdn ? "Settings for this RDN" : "Settings for all RDNs"}
+      </div>
+      <div class="card-body">
+        <div class="form">
+          ${rdn ? html`<div>
+                <label for="cfg-label">Label</label>
+                <input
+                  id="cfg-label"
+                  type="text"
+                  maxlength="32"
+                  autocomplete="off"
+                  placeholder="e.g. Gate A"
+                  ?disabled=${readOnly}
+                  .value=${this._cfgDraft.label ?? rdn.config?.label ?? ""}
+                  @input=${(e) => set("label", e.target.value)}
+                />
+              </div>` : ""}
+          ${RDN_SETTINGS.map((s) => field(s.key, s.label, s.choices, s.range))}
+          ${rdn ? field(
+        "pinned_parent",
+        "Pinned parent",
+        [...parents].map((id) => [
+          id,
+          this._name("rdn", id.padStart(2, "0"))
+        ])
+      ) : ""}
+        </div>
+        ${rdn ? html`<p class="hint">
+              Anything left blank follows the settings for all RDNs. If it is
+              not set there either, this RDN keeps the value it already has.
+            </p>` : html`<p class="hint">
+              Settings that are not set are not sent, so RDNs keep the value
+              they already have.
+            </p>
+            <p class="hint">
+              Also sent to every RDN: time server
+              ${fleet.time_server || "not set (Net Time needs an IP address in Core Configurator)"},
+              active event ${fleet.event_id ? "set" : "none"}.
+            </p>`}
+        ${this.hass?.user?.is_admin ? html`<div class="row">
+              <button
+                type="button"
+                class="btn-primary"
+                ?disabled=${!changed || this._cfgSaving}
+                @click=${() => this._saveConfig(rdn?.device_id)}
+              >
+                Save settings
+              </button>
+            </div>` : html`<p class="hint">Only administrators can change these.</p>`}
+      </div>
+    </section>`;
+    }
     _fdnView(fdn) {
       const html = window.McPanel.html;
       return html`${heading(
@@ -983,7 +1180,7 @@
       const t = rdn.telemetry;
       const id = rdn.device_id;
       const head = heading(
-        `RDN ${id}`,
+        this._name("rdn", id),
         rdn.presence || "unknown",
         this._lastReport(rdn)
       );
@@ -997,7 +1194,8 @@
             </div>
           </section>
           ${this._placementCard("rdn", id)}
-        </div>`;
+        </div>
+        ${this._settingsCard(rdn)}`;
       }
       const [strong, fair, weak] = t.load?.devices_by_signal || [];
       const causes = t.loss_causes || {};
@@ -1016,7 +1214,8 @@
           "Pinned parent",
           t.pinned_parent ? `RDN ${t.pinned_parent}` : "None"
         ],
-        ["Tree frozen", t.frozen ? "Yes" : "No"]
+        ["Tree frozen", t.frozen ? "Yes" : "No"],
+        ["Settings in use", this._configState(rdn)]
       ])}
         ${this._facts("Health", [
         ["Uptime", this._uptime(t.uptime_s)],
@@ -1024,6 +1223,8 @@
         ["Free memory", this._bytes(t.free_heap)],
         ["Longest loop stall", `${t.loop_stall_ms ?? "\u2014"} ms`],
         ["Longest parent gap", `${t.parent_gap_ms ?? "\u2014"} ms`],
+        ["Clock", this._clockSync(t)],
+        ["Clock vs Mission Control", this._clockOffset(rdn)],
         ["Firmware", t.firmware],
         ["MAC", t.mac?.match(/../g)?.join(":")]
       ])}
@@ -1056,7 +1257,8 @@
         ["Dropped, queue full", t.load?.uplink_dropped]
       ])}
         ${this._placementCard("rdn", id)}
-      </div>`;
+      </div>
+      ${this._settingsCard(rdn)}`;
     }
     _rdnTable() {
       const html = window.McPanel.html;
@@ -1072,6 +1274,8 @@
               <th>Devices heard</th>
               <th>Parent losses</th>
               <th>Uptime</th>
+              <th>Clock</th>
+              <th>Settings</th>
               <th>Firmware</th>
             </tr>
           </thead>
@@ -1089,8 +1293,8 @@
           id: r.device_id
         })}
                   >
-                    <span class="dot ${r.presence || "unknown"}"></span>RDN
-                    ${r.device_id}
+                    <span class="dot ${r.presence || "unknown"}"></span
+                    >${this._name("rdn", r.device_id)}
                   </button>
                 </td>
                 <td>${t.role ?? "\u2014"}</td>
@@ -1099,12 +1303,15 @@
                 <td>${t.load?.devices_heard ?? "\u2014"}</td>
                 <td>${t.parent_losses ?? "\u2014"}</td>
                 <td>${this._uptime(t.uptime_s)}</td>
+                <td>${r.telemetry ? this._clockSync(t) : "\u2014"}</td>
+                <td>${this._configState(r)}</td>
                 <td>${t.firmware ?? "\u2014"}</td>
               </tr>`;
       })}
           </tbody>
         </table>
-      </section>`;
+      </section>
+      ${this._settingsCard()}`;
     }
     _groupView(group) {
       const html = window.McPanel.html;
@@ -1129,7 +1336,7 @@
           const now = this._groupOf(kind, d.device_id);
           return [
             `${kind}:${d.device_id}`,
-            `${KIND_LABEL[kind]} ${d.device_id}` + (now ? ` (moves from ${this._groupName(now)})` : "")
+            this._name(kind, d.device_id) + (now ? ` (moves from ${this._groupName(now)})` : "")
           ];
         })
       );

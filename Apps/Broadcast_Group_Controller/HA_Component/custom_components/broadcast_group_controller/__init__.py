@@ -271,6 +271,17 @@ async def async_remove_fabric_device(
                         qos=1,
                         retain=True,
                     )
+                    await async_publish(
+                        hass,
+                        kind,
+                        "desired",
+                        "device",
+                        device_id,
+                        "config",
+                        payload=b"",
+                        qos=1,
+                        retain=True,
+                    )
             registry = dr.async_get(hass)
             domain = KIND_DOMAIN.get(kind)
             if domain:

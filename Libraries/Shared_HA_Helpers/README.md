@@ -132,7 +132,7 @@ devices = tracker.list_devices()
 
 On unload call `async_stop_presence_tracking(hass, "dnn")`.
 
-Pass `telemetry_parser=` to also read reports on `mc/{kind}/status/{device_id}/pb` (RDNs do). `list_devices()` then includes `telemetry` and `last_report_at`; `telemetry_attributes=` picks the slow-changing fields to show on the entity.
+Pass `telemetry_parser=` to also read reports on `mc/{kind}/status/{device_id}/pb` (RDNs do). `list_devices()` then includes `telemetry` and `last_report_at`; `telemetry_attributes=` picks the slow-changing fields to show on the entity. `on_presence=` is called with `(device_id, presence)` on every status message, and with `None` when the device is forgotten.
 
 ### 5. Panel kit (frontend)
 

@@ -153,3 +153,17 @@ async def test_set_active_event_calls_mcs(hass: HomeAssistant, loaded_entry):
     assert gbn_args.args[2] == "Test Event 2027"
     # active_event_id persisted
     assert hass.data[DOMAIN]["active_event_id"] == "e9"
+
+
+async def test_active_event_change_is_announced(hass, hass_storage):
+    """Data Node Nexus resends RDN configs on this event."""
+    from custom_components.game_master.const import EVENT_ACTIVE_CHANGED
+    from custom_components.game_master.events import load_event_store, remember_active
+
+    seen = []
+    hass.bus.async_listen(EVENT_ACTIVE_CHANGED, lambda e: seen.append(e.data["event_id"]))
+    await load_event_store(hass)
+    await remember_active(hass, "evt-1")
+    await load_event_store(hass)
+    await hass.async_block_till_done()
+    assert seen == ["evt-1", "evt-1"]

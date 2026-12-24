@@ -11,6 +11,8 @@ MCS peer fan-out can update `NET_TIME_HOST_CLOCK_URL` at runtime via Bearer `POS
 
 PDN/FDN client sync is owned by those firmware teams. This app ships the server and operator controls only. Point devices at the Net Time LXC IP on **UDP 123** (SNTP); time is always **UTC**.
 
+RDNs do not need the address typed in: Data Node Nexus sends it in their settings, from the Net Time URL in Core Configurator.
+
 ## PDN / FDN — grab time (SNTP)
 
 Replace `<NET_TIME_IP>` with the printed LXC IP from install (or Core Configurator Net Time URL host).

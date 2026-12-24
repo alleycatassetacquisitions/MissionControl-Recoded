@@ -18,6 +18,7 @@ from custom_components.shared_libraries.http import async_request, get_mcs_token
 from .const import (
     ACTIVE_EVENT_ID_KEY,
     DOMAIN,
+    EVENT_ACTIVE_CHANGED,
     EVENT_CACHE_KEY,
     EVENT_STORE,
     KEY_GBN,
@@ -122,11 +123,13 @@ async def load_event_store(hass: HomeAssistant) -> None:
     active_id = data.get("active_event_id")
     if active_id:
         hass.data[DOMAIN][ACTIVE_EVENT_ID_KEY] = str(active_id)
+        hass.bus.async_fire(EVENT_ACTIVE_CHANGED, {"event_id": str(active_id)})
 
 
 async def remember_active(hass: HomeAssistant, event_id: str | None) -> None:
     hass.data.setdefault(DOMAIN, {})[ACTIVE_EVENT_ID_KEY] = event_id
     await save_event_store(hass)
+    hass.bus.async_fire(EVENT_ACTIVE_CHANGED, {"event_id": event_id})
 
 
 # ---------------------------------------------------------------------------

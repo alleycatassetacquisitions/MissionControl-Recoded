@@ -32,6 +32,9 @@ EVENT_CACHE_KEY = "event_cache"
 EVENT_STORE = "event_store"
 ACTIVE_EVENT_ID_KEY = "active_event_id"
 
+# Fired on the HA bus when the active event id is set or loaded.
+EVENT_ACTIVE_CHANGED = f"{DOMAIN}_active_event_changed"
+
 # Persist known events + last active across HA restarts.
 STORAGE_VERSION = 1
 STORAGE_KEY = f"{DOMAIN}.events"

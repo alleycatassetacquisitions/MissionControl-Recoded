@@ -493,6 +493,7 @@ def test_remove_rdn_clears_every_retained_topic(tracked):
                 membership,
                 ("rdn", "status", "07"),
                 ("rdn", "status", "07", "pb"),
+                ("rdn", "desired", "device", "07", "config"),
             ]
             registry.async_get_device.assert_called_once_with(
                 identifiers={("data_node_nexus", "rdn_07")}
