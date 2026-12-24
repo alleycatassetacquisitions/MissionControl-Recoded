@@ -47,6 +47,7 @@ if [[ "$FROM_ENV" -eq 1 ]]; then
   MQTT_PASS="${ALLEYCATV_MQTT_PASS:-}"
   BG_ID="${ALLEYCATV_BROADCAST_GROUP_ID:-}"
   PHOTO_INTERVAL="${ALLEYCATV_PHOTO_INTERVAL:-5}"
+  NTP_HOST="${ALLEYCATV_NTP:-}"
   if [[ -z "$PI_ID" || -z "$SERVER_URL" || -z "$MQTT_IP" ]]; then
     echo "--from-env requires ALLEYCATV_PI_ID, ALLEYCATV_SERVER, ALLEYCATV_MQTT" >&2
     exit 1
@@ -83,6 +84,7 @@ if [[ "$FROM_ENV" -eq 0 ]]; then
   read -rp "Optional Broadcast Group ID for playlist (blank until Phase 7): " BG_ID
   read -rp "Photo interval (videos between photos, default 5): " PHOTO_INTERVAL
   PHOTO_INTERVAL="${PHOTO_INTERVAL:-5}"
+  read -rp "Net Time host (LAN NTP; blank = internet time): " NTP_HOST
 
   echo ""
   echo "Configuration:"
@@ -92,6 +94,7 @@ if [[ "$FROM_ENV" -eq 0 ]]; then
   echo "  MQTT_USER:      ${MQTT_USER:-<none>}"
   echo "  BROADCAST_GROUP:${BG_ID:-<none>}"
   echo "  PHOTO_INTERVAL: $PHOTO_INTERVAL"
+  echo "  NET_TIME:       ${NTP_HOST:-<internet pool>}"
   echo ""
   read -rp "Continue? [y/N]: " CONFIRM
   [[ "${CONFIRM,,}" == "y" ]] || { echo "Aborted."; exit 0; }
@@ -103,6 +106,7 @@ else
   echo "  MQTT_USER:      ${MQTT_USER:-<none>}"
   echo "  BROADCAST_GROUP:${BG_ID:-<none>}"
   echo "  PHOTO_INTERVAL: $PHOTO_INTERVAL"
+  echo "  NET_TIME:       ${NTP_HOST:-<internet pool>}"
   echo ""
 fi
 
@@ -116,16 +120,65 @@ render_unit() {
 }
 
 # â”€â”€ System packages â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+# Pi 4 has no RTC: first boot starts at the image's build date, and apt then
+# rejects repo signatures as "not live yet" and installs from stale indexes.
+wait_for_clock() {
+  if [[ -n "${NTP_HOST:-}" ]] && systemctl list-unit-files systemd-timesyncd.service >/dev/null 2>&1; then
+    mkdir -p /etc/systemd/timesyncd.conf.d
+    printf '[Time]\nNTP=%s\n' "$NTP_HOST" > /etc/systemd/timesyncd.conf.d/alleycattv.conf
+    systemctl restart systemd-timesyncd 2>/dev/null || true
+  fi
+  echo "Waiting for clock sync..."
+  for _ in $(seq 1 60); do
+    if [[ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" == "yes" ]]; then
+      echo "Clock synchronized: $(date -Is)"
+      return 0
+    fi
+    sleep 5
+  done
+  echo "WARNING: clock not synchronized after 5 min — apt may reject repo signatures." >&2
+}
+wait_for_clock
+
 echo "Installing packages..."
-apt-get update -qq
+apt-get update -qq --error-on=any
 BASE_PKGS=(
   mpv python3 python3-pip python3-venv
   labwc seatd dbus-user-session
   fonts-liberation alsa-utils
+  chrony
 )
 apt-get install -y --no-install-recommends "${BASE_PKGS[@]}"
 if ! apt-get install -y --no-install-recommends chromium; then
   apt-get install -y --no-install-recommends chromium-browser
+fi
+
+# Wi-Fi power save adds tens of ms of latency spikes, which degrades NTP sync.
+mkdir -p /etc/NetworkManager/conf.d
+cat > /etc/NetworkManager/conf.d/alleycattv-wifi-powersave.conf <<'EOF'
+[connection]
+wifi.powersave = 2
+EOF
+if command -v iw >/dev/null 2>&1 && [[ -e /sys/class/net/wlan0 ]]; then
+  iw dev wlan0 set power_save off || true
+fi
+
+# ── Time sync (Net Time) ─────────────────────────────────────────────────────
+# Synced video walls schedule playback by wall-clock time, so every Pi must
+# follow the same single reference — Net Time only, no pool / DHCP sources.
+if [[ -n "${NTP_HOST:-}" ]]; then
+  echo "Pointing chrony at Net Time ($NTP_HOST)..."
+  sed -i -E 's@^(pool|server|sourcedir /run/chrony-dhcp)([[:space:]])@#\1\2@' \
+    /etc/chrony/chrony.conf
+  mkdir -p /etc/chrony/sources.d
+  grep -q '^sourcedir /etc/chrony/sources.d' /etc/chrony/chrony.conf \
+    || echo 'sourcedir /etc/chrony/sources.d' >> /etc/chrony/chrony.conf
+  echo "server $NTP_HOST iburst minpoll 4 maxpoll 6" \
+    > /etc/chrony/sources.d/alleycattv-net-time.sources
+  systemctl enable chrony >/dev/null 2>&1 || true
+  systemctl restart chrony
+else
+  echo "WARNING: no Net Time host — chrony uses internet pool; not suitable for video walls."
 fi
 
 # HDMI / DRM access for the kiosk user
@@ -177,6 +230,7 @@ ALLEYCATV_MQTT_USER=$MQTT_USER
 ALLEYCATV_MQTT_PASS=$MQTT_PASS
 ALLEYCATV_PHOTO_INTERVAL=$PHOTO_INTERVAL
 ALLEYCATV_OS_USER=$TARGET_USER
+ALLEYCATV_NTP=${NTP_HOST:-}
 EOF
 chmod 640 /etc/alleycattv.env
 chown root:"$TARGET_USER" /etc/alleycattv.env
@@ -209,6 +263,7 @@ echo "Kiosk:   systemctl status alleycattv-kiosk"
 echo "Player:  systemctl status alleycattv-player"
 echo "Logs:    journalctl -u alleycattv-kiosk -u alleycattv-player -f"
 echo "Env:     /etc/alleycattv.env"
+echo "Time:    chronyc tracking   (Net Time: ${NTP_HOST:-not set})"
 echo ""
 echo "HDMI needs the labwc kiosk (no desktop). SSH and Pi Connect are unchanged."
 echo "MQTT topics use mc/tv/… — Home Assistant is the only command publisher."
