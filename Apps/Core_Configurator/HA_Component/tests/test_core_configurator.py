@@ -18,10 +18,11 @@ Design contract under test:
 from __future__ import annotations
 
 import pytest
+import voluptuous as vol
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownStep
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.core_configurator.const import (
@@ -799,3 +800,68 @@ async def test_ensure_proxmoxve_import_creates_entry(hass: HomeAssistant):
         result = await ensure_proxmoxve_entry(hass)
     assert result["status"] == "created"
     assert result["detail"] == "10.10.50.205"
+
+
+@pytest.mark.asyncio
+async def test_ensure_proxmoxve_falls_back_when_import_step_missing(
+    hass: HomeAssistant,
+):
+    """Core without an import step raises UnknownStep; use the user flow."""
+    from custom_components.core_configurator.proxmoxve_bootstrap import (
+        ensure_proxmoxve_entry,
+    )
+
+    hass.data[DOMAIN] = {
+        "services": {
+            KEY_PROXMOX: {
+                "url": "https://10.10.50.205:8006",
+                "extra": {
+                    "node": "pve",
+                    "token_id": "hass@pve!missioncontrol",
+                    "token_secret": "uuid-secret",
+                },
+            }
+        },
+        "entry_id": None,
+    }
+    sources = []
+    steps = []
+
+    async def _fake_init(domain, context=None, data=None):
+        sources.append(context["source"])
+        if context["source"] == "import":
+            raise UnknownStep(
+                "Handler ProxmoxveConfigFlow doesn't support step import"
+            )
+        return {
+            "type": FlowResultType.FORM,
+            "flow_id": "flow-1",
+            "data_schema": vol.Schema({vol.Required("auth_method"): str}),
+        }
+
+    async def _fake_configure(flow_id, user_input=None):
+        assert flow_id == "flow-1"
+        steps.append(user_input)
+        if len(steps) == 1:
+            return {"type": FlowResultType.FORM, "flow_id": flow_id}
+        return {"type": FlowResultType.CREATE_ENTRY}
+
+    with (
+        patch.object(hass.config_entries.flow, "async_init", side_effect=_fake_init),
+        patch.object(
+            hass.config_entries.flow, "async_configure", side_effect=_fake_configure
+        ),
+        patch(
+            "custom_components.core_configurator.proxmoxve_bootstrap."
+            "_token_flow_supported",
+            return_value=True,
+        ),
+    ):
+        result = await ensure_proxmoxve_entry(hass)
+
+    assert result == {"status": "created", "detail": "10.10.50.205"}
+    assert sources == ["import", "user"]
+    assert steps[0]["auth_method"] == "pve"
+    assert steps[0]["token"] is True
+    assert steps[0]["verify_ssl"] is False
+    assert steps[1] == {"token_id": "missioncontrol", "token_value": "uuid-secret"}

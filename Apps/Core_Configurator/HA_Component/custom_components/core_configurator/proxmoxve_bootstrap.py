@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 
 from homeassistant.config_entries import SOURCE_IMPORT, SOURCE_USER
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, UnknownStep
 
 from .const import (
     DOMAIN,
@@ -225,12 +225,17 @@ async def ensure_proxmoxve_entry(hass: HomeAssistant) -> dict[str, str]:
             "token_value": creds["token_value"],
         }
 
-        # 2026.4+ exposes SOURCE_IMPORT; newer Core may not — fall back to user flow.
-        result = await hass.config_entries.flow.async_init(
-            PROXMOXVE_DOMAIN,
-            context={"source": SOURCE_IMPORT},
-            data=import_data,
-        )
+        # Some Core builds expose SOURCE_IMPORT; others (e.g. 2026.12) have no
+        # import step and raise UnknownStep — fall back to the user flow.
+        try:
+            result = await hass.config_entries.flow.async_init(
+                PROXMOXVE_DOMAIN,
+                context={"source": SOURCE_IMPORT},
+                data=import_data,
+            )
+        except UnknownStep:
+            _LOGGER.debug("Core Proxmox VE has no import step; using user flow")
+            result = {"type": FlowResultType.ABORT, "reason": "not_supported"}
         rtype = result.get("type")
         reason = str(result.get("reason") or "")
         if rtype == FlowResultType.CREATE_ENTRY:
