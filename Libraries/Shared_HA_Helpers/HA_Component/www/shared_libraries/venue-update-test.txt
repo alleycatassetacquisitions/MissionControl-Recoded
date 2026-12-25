@@ -1,0 +1,7 @@
+Mission Control venue update test
+
+marker: venue-update-test-2026-12-24-01
+
+If Home Assistant serves this file at /local/shared_libraries/venue-update-test.txt,
+the venue picked it up from the GitHub release through Core Configurator ->
+Venue updates -> Install update. Safe to delete once the test is done.
