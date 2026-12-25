@@ -145,7 +145,9 @@ RESUME=ha-deploy bash /root/mission-control-venue/install-mission-control.sh
 
 ## Updates
 
-**UI:** Core Configurator → **Venue updates** card → **Check for GitHub Update** → Install if available.
+**UI:** Core Configurator → **Venue updates** → **Check for updates** → **Install update** if one is offered.
+
+The card shows what is installed in plain terms: **Build N** for a GitHub release (N is the release workflow's run number), or **Test build** for one sent with `deploy-from-pc.ps1`. When an update is offered it shows the build, when it was released, which parts it updates, and **See what changed** (the commit, or the comparison with the installed build, on GitHub). Errors show a short sentence; the technical text is under **Show details**. Once releases are tagged `vX.Y.Z`, the card shows that name instead (`versionLabel` in `core-configurator-panel.ts`).
 
 The check downloads the latest GitHub release and compares it, component by component, with what this venue is running (as recorded by the last install, update or PC deploy). If the venue runs a local build from `deploy-from-pc.ps1`, it says so and lists the parts that differ from the release; installing then replaces that local work with the release.
 
@@ -177,7 +179,7 @@ Before uploading, it compares the commit the venue last recorded with your branc
 
 Each deploy first saves the files it replaces in `/root/mission-control-backups/<time>/` on Proxmox. Run `restore.sh` in that folder to undo the deploy. Old backups are not removed automatically.
 
-After deploying unreleased work, do not install from **Check for GitHub Update** until that work is in a release: it would replace it with the released version.
+After deploying unreleased work, do not run **Install update** until that work is in a release: it would replace it with the released version.
 
 ## Building a release locally
 

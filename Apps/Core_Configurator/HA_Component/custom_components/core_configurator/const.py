@@ -136,7 +136,7 @@ SERVICE_CATALOG = (
     {
         "key": KEY_VENUE_UPDATER,
         "label": "Venue updates",
-        "hint": "Proxmox host agent — Check for GitHub Update / install (port 8722)",
+        "hint": "Checks for and installs Mission Control updates (agent on the Proxmox host, port 8722)",
         "apps": ["Venue installer"],
         "placeholder": "http://192.168.1.1:8722",
         "extra_fields": (

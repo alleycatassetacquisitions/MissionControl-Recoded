@@ -61,7 +61,7 @@ NEW_ROOT="$(resolve_bundle)"
 REMOTE_MANIFEST="$NEW_ROOT/manifest.json"
 [[ -f "$REMOTE_MANIFEST" ]] || mc_die "No manifest in $NEW_ROOT"
 
-python3 - "$MC_STATE_FILE" "$REMOTE_MANIFEST" "$ONLY" "$CHECK_ONLY" "$JSON_OUT" "$APPLY_YES" "$NEW_ROOT" "$SCRIPT_DIR" <<'PY'
+MC_RELEASE_REPO="$MC_RELEASE_REPO" python3 - "$MC_STATE_FILE" "$REMOTE_MANIFEST" "$ONLY" "$CHECK_ONLY" "$JSON_OUT" "$APPLY_YES" "$NEW_ROOT" "$SCRIPT_DIR" <<'PY'
 import json, os, subprocess, sys
 
 state_path, remote_path, only, check_only, json_out, apply_yes, new_root, script_dir = sys.argv[1:9]
@@ -99,6 +99,8 @@ result = {
     "commit": remote.get("commit"),
     "summary": remote.get("summary") or remote.get("release") or "",
     "changed_components": changed,
+    # Lets Core Configurator link to the commit / comparison on GitHub.
+    "repo_url": "https://github.com/" + os.environ.get("MC_RELEASE_REPO", ""),
 }
 
 if check_only or not changed:
