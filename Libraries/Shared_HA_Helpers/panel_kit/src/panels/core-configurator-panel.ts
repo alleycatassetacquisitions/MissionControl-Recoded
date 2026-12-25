@@ -66,6 +66,67 @@ const NET_TIME_TIMEZONES: { value: string; label: string }[] = [
   { value: "Pacific/Auckland", label: "New Zealand (Auckland)" },
 ];
 
+/** What the venue runs and what GitHub offers (Software update card). */
+type UpdState = {
+  phase: "idle" | "checking" | "up_to_date" | "update_available" | "applying" | "installed" | "error";
+  installedRelease?: string;
+  installedCommit?: string;
+  installedAt?: string;
+  latestRelease?: string;
+  latestCommit?: string;
+  latestAt?: string;
+  changed: string[];
+  repoUrl?: string;
+  error?: string;
+  /** Plain sentence shown above the technical error text. */
+  errorTitle?: string;
+};
+
+/** Plain names for the parts of a venue update. */
+const PART_NAMES: Record<string, string> = {
+  ha: "Home Assistant panels and integrations",
+  mcs: "Master Control Server",
+  alleycattv: "AlleycatTV content server",
+  gbn: "Galactic Bounty Network",
+  net_time: "Net Time",
+  scripts: "Venue installer tools",
+};
+
+/**
+ * Friendly version label. Release names today are venue-<build>-<sha> (GitHub)
+ * or local-<time> (sent from a PC); a vX.Y.Z name is shown as-is once we tag those.
+ */
+function versionLabel(release = ""): string {
+  const semver = release.match(/^v?(\d+\.\d+\.\d+.*)$/);
+  if (semver) return `v${semver[1]}`;
+  const build = release.match(/^venue-(\d+)-/);
+  if (build) return `Build ${build[1]}`;
+  if (release.startsWith("local-")) return "Test build";
+  return release ? release.slice(0, 24) : "Unknown version";
+}
+
+function shortCommit(commit = ""): string {
+  const sha = commit.replace(/-uncommitted$/, "");
+  return /^[0-9a-f]{7,40}$/.test(sha) ? sha.slice(0, 7) : "";
+}
+
+function niceDate(iso = ""): string {
+  const d = new Date(iso);
+  if (!iso || Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function timeAgo(iso = ""): string {
+  const ms = new Date(iso).getTime();
+  if (!iso || Number.isNaN(ms)) return "";
+  const mins = Math.round((Date.now() - ms) / 60000);
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  if (Math.abs(mins) < 60) return rtf.format(-mins, "minute");
+  const hours = Math.round(mins / 60);
+  if (Math.abs(hours) < 48) return rtf.format(-hours, "hour");
+  return rtf.format(-Math.round(hours / 24), "day");
+}
+
 class CoreConfiguratorPanel extends window.McPanel.Base {
   static get properties() {
     return {
@@ -82,11 +143,7 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
       _netTimeOfflineDate: { state: true },
       _netTimeOfflineTime: { state: true },
       _updateBusy: { state: true },
-      _updateStatus: { state: true },
-      _updateDetail: { state: true },
-      _updateLastAt: { state: true },
-      _updateLatest: { state: true },
-      _updateChanged: { state: true },
+      _upd: { state: true },
     };
   }
 
@@ -106,11 +163,8 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
   declare _netTimeOfflineTime: string;
   declare _updateBusy: boolean;
   /** null | up_to_date | update_available | error | applying */
-  declare _updateStatus: string | null;
-  declare _updateDetail: string;
-  declare _updateLastAt: string;
-  declare _updateLatest: string;
-  declare _updateChanged: string[];
+  declare _upd: UpdState;
+  private _updLoaded = false;
   private _unsub: (() => void) | null = null;
 
   constructor() {
@@ -127,11 +181,7 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
     this._netTimeOfflineDate = "";
     this._netTimeOfflineTime = "";
     this._updateBusy = false;
-    this._updateStatus = null;
-    this._updateDetail = "";
-    this._updateLastAt = "";
-    this._updateLatest = "";
-    this._updateChanged = [];
+    this._upd = { phase: "idle", changed: [] };
   }
 
   static get styles() {
@@ -151,6 +201,41 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
         }
         .status.err {
           color: var(--mc-color-err);
+        }
+        .installed {
+          margin: 0 0 12px;
+          font-size: 14px;
+        }
+        .update-box {
+          margin-top: 14px;
+          padding: 12px 14px;
+          border: 1px solid color-mix(in srgb, var(--mc-accent) 40%, transparent);
+          border-radius: var(--mc-radius-card);
+        }
+        .update-title {
+          font-size: 16px;
+          font-weight: 600;
+        }
+        .update-box .hint {
+          margin: 4px 0 0;
+        }
+        a.btn-ghost {
+          display: inline-block;
+          text-decoration: none;
+        }
+        details.tech {
+          margin-top: 8px;
+          font-size: 13px;
+          color: var(--mc-text-secondary);
+        }
+        details.tech summary {
+          cursor: pointer;
+        }
+        details.tech code {
+          display: block;
+          margin-top: 6px;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
         }
         .offline {
           margin-top: 14px;
@@ -326,69 +411,75 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
     return new Date(guess).toISOString();
   }
 
+  /** What is installed now; shown as soon as the card opens. */
+  async _venueUpdateStatus() {
+    if (!this.hass) return;
+    try {
+      const st = (await this.hass.connection.sendMessagePromise({
+        type: "core_configurator/update_status",
+      })) as { status?: string; installed_release?: string; commit?: string; last_updated_at?: string };
+      if (st.status === "error") return; // not set up yet; Check explains why
+      this._upd = {
+        ...this._upd,
+        installedRelease: st.installed_release || "",
+        installedCommit: st.commit || "",
+        installedAt: st.last_updated_at || "",
+      };
+    } catch {
+      /* the Check button reports problems */
+    }
+  }
+
   async _venueUpdateCheck() {
     if (!this.hass || this._updateBusy) return;
     this._updateBusy = true;
-    this._updateDetail = "Checking GitHub for updates…";
+    this._upd = { ...this._upd, phase: "checking", error: "" };
     try {
-      const result = (await this.hass.connection.sendMessagePromise({
+      const r = (await this.hass.connection.sendMessagePromise({
         type: "core_configurator/update_check",
       })) as {
         status?: string;
         detail?: string;
         installed_release?: string;
         installed_commit?: string;
-        installed_is_local?: boolean;
         latest_release?: string;
         latest_published_at?: string;
         last_updated_at?: string;
-        summary?: string;
+        commit?: string;
         changed_components?: string[];
+        repo_url?: string;
       };
-      this._updateStatus = result.status || "error";
-      this._updateLastAt = result.last_updated_at || "";
-      this._updateLatest =
-        result.summary || result.latest_release || result.installed_release || "";
-      this._updateChanged = result.changed_components || [];
-      const published = (result.latest_published_at || "").slice(0, 10);
-      const release = [result.latest_release || this._updateLatest, published && `published ${published}`]
-        .filter(Boolean)
-        .join(", ");
-      const running = result.installed_is_local
-        ? `a local build (${result.installed_release}${
-            result.installed_commit ? `, commit ${result.installed_commit}` : ""
-          })`
-        : result.installed_release || "an unrecorded version";
-      const when = this._updateLastAt ? ` · last updated ${this._updateLastAt}` : "";
-      if (result.status === "up_to_date") {
-        this._updateDetail = `Up to date: the running code matches the latest release${
-          release ? ` (${release})` : ""
-        }${when}`;
-        this._feedback("Up to date", "ok");
-      } else if (result.status === "update_available") {
-        const parts = this._updateChanged.length
-          ? ` in ${this._updateChanged.join(", ")}`
-          : "";
-        this._updateDetail = result.installed_is_local
-          ? `This venue runs ${running}. The latest GitHub release${
-              release ? ` (${release})` : ""
-            } differs from it${parts}. Installing replaces that local work with the release${when}.`
-          : `Update available: the latest release${
-              release ? ` (${release})` : ""
-            } differs from what is running (${running})${parts}${when}. Would you like to install?`;
-        this._feedback(
-          result.installed_is_local ? "Running a local build" : "Update available",
-          result.installed_is_local ? "warn" : "ok"
-        );
-      } else {
-        this._updateDetail = result.detail || "Update check failed";
-        this._feedback(this._updateDetail, "err");
+      if (r.status !== "up_to_date" && r.status !== "update_available") {
+        this._upd = {
+          ...this._upd,
+          phase: "error",
+          errorTitle: "Couldn't check for updates.",
+          error: r.detail || "No answer from the update service.",
+        };
+        this._feedback("Could not check for updates", "err");
+        return;
       }
+      this._upd = {
+        phase: r.status,
+        installedRelease: r.installed_release || this._upd.installedRelease,
+        installedCommit: r.installed_commit || this._upd.installedCommit,
+        installedAt: r.last_updated_at || this._upd.installedAt,
+        latestRelease: r.latest_release || "",
+        latestCommit: r.commit || "",
+        latestAt: r.latest_published_at || "",
+        changed: r.changed_components || [],
+        repoUrl: r.repo_url || "",
+      };
+      this._feedback(r.status === "up_to_date" ? "You're up to date" : "An update is available", "ok");
     } catch (err) {
-      this._updateStatus = "error";
       const e = err as { message?: string };
-      this._updateDetail = e.message || "Update check failed";
-      this._feedback(this._updateDetail, "err");
+      this._upd = {
+        ...this._upd,
+        phase: "error",
+        errorTitle: "Couldn't check for updates.",
+        error: e.message || String(err),
+      };
+      this._feedback("Could not check for updates", "err");
     } finally {
       this._updateBusy = false;
     }
@@ -397,20 +488,17 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
   async _venueUpdateApply() {
     if (!this.hass || this._updateBusy) return;
     this._updateBusy = true;
-    this._updateStatus = "applying";
-    this._updateDetail = "Installing update on Proxmox host…";
+    this._upd = { ...this._upd, phase: "applying", error: "" };
+    const fail = (msg: string) => {
+      this._upd = { ...this._upd, phase: "error", errorTitle: "The update didn't finish.", error: msg };
+      this._feedback("The update did not finish", "err");
+    };
     try {
       const started = (await this.hass.connection.sendMessagePromise({
         type: "core_configurator/update_apply",
       })) as { status?: string; detail?: string };
-      if (started.status === "error") {
-        this._updateStatus = "error";
-        this._updateDetail = started.detail || "Apply failed to start";
-        this._feedback(this._updateDetail, "err");
-        return;
-      }
-      // Poll status until apply finishes
-      for (let i = 0; i < 60; i++) {
+      if (started.status === "error") return fail(started.detail || "The update could not start.");
+      for (let i = 0; i < 100; i++) {
         await new Promise((r) => setTimeout(r, 3000));
         const st = (await this.hass.connection.sendMessagePromise({
           type: "core_configurator/update_status",
@@ -419,74 +507,110 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
           last_apply?: { status?: string; detail?: string; errors?: string[] };
           last_updated_at?: string;
           installed_release?: string;
+          commit?: string;
         };
         if (st.apply_running) continue;
         const last = st.last_apply || {};
-        this._updateLastAt = st.last_updated_at || this._updateLastAt;
-        if (last.status === "ok" || (!last.errors?.length && last.status !== "error")) {
-          this._updateStatus = "up_to_date";
-          this._updateLatest = st.installed_release || this._updateLatest;
-          this._updateChanged = [];
-          this._updateDetail = `Up to date${
-            this._updateLatest ? `: ${this._updateLatest}` : ""
-          }${this._updateLastAt ? ` · last updated ${this._updateLastAt}` : ""}`;
-          this._feedback("Update installed", "ok");
-        } else {
-          this._updateStatus = "error";
-          this._updateDetail =
-            last.detail ||
-            (last.errors || []).join("; ") ||
-            "Update apply failed";
-          this._feedback(this._updateDetail, "err");
+        if (last.status === "error" || last.errors?.length) {
+          return fail(last.detail || (last.errors || []).join("; ") || "The update reported an error.");
         }
+        this._upd = {
+          ...this._upd,
+          phase: "installed",
+          installedRelease: st.installed_release || this._upd.latestRelease,
+          installedCommit: st.commit || this._upd.latestCommit,
+          installedAt: st.last_updated_at || "",
+          changed: [],
+        };
+        this._feedback("Update installed", "ok");
         return;
       }
-      this._updateStatus = "error";
-      this._updateDetail = "Timed out waiting for apply — check Proxmox host";
-      this._feedback(this._updateDetail, "err");
+      fail("The update is taking longer than expected. It may still finish; check again in a few minutes.");
     } catch (err) {
-      this._updateStatus = "error";
       const e = err as { message?: string };
-      this._updateDetail = e.message || "Apply failed";
-      this._feedback(this._updateDetail, "err");
+      fail(e.message || String(err));
     } finally {
       this._updateBusy = false;
     }
   }
 
+  _installedLine() {
+    const u = this._upd;
+    if (!u.installedRelease && !u.installedAt) return "";
+    const when = niceDate(u.installedAt);
+    if ((u.installedRelease || "").startsWith("local-")) {
+      return `Test build sent from a computer${when ? `, installed ${when}` : ""}`;
+    }
+    return `${versionLabel(u.installedRelease)}${when ? `, installed ${when}` : ""}`;
+  }
+
+  _changesUrl() {
+    const u = this._upd;
+    if (!u.repoUrl || !u.latestCommit) return "";
+    const from = shortCommit(u.installedCommit);
+    return from && !(u.installedRelease || "").startsWith("local-")
+      ? `${u.repoUrl}/compare/${from}...${u.latestCommit}`
+      : `${u.repoUrl}/commit/${u.latestCommit}`;
+  }
+
   _renderVenueUpdateOps() {
     const html = window.McPanel.html;
-    const cls =
-      { up_to_date: "ok", update_available: "warn", error: "err" }[
-        this._updateStatus || ""
-      ] || "";
+    if (!this._updLoaded) {
+      this._updLoaded = true;
+      void this._venueUpdateStatus();
+    }
+    const u = this._upd;
+    const installed = this._installedLine();
+    const local = (u.installedRelease || "").startsWith("local-");
+    const changesUrl = this._changesUrl();
+    const parts = u.changed.map((k) => PART_NAMES[k] || k);
+
+    let body: unknown = "";
+    if (u.phase === "checking") {
+      body = html`<p class="status">Checking for updates…</p>`;
+    } else if (u.phase === "up_to_date") {
+      body = html`<p class="status ok">✓ You're up to date.</p>`;
+    } else if (u.phase === "installed") {
+      body = html`<p class="status ok">✓ Update installed. You're on ${versionLabel(u.installedRelease)}.</p>`;
+    } else if (u.phase === "applying") {
+      body = html`<p class="status">Installing the update… This usually takes a minute or two. You can stay on this page.</p>`;
+    } else if (u.phase === "update_available") {
+      const released = niceDate(u.latestAt);
+      body = html`<div class="update-box">
+        <div class="update-title">Update available: ${versionLabel(u.latestRelease)}</div>
+        ${released ? html`<p class="hint">Released ${released} (${timeAgo(u.latestAt)})</p>` : ""}
+        ${parts.length ? html`<p class="hint">Updates: ${parts.join(", ")}</p>` : ""}
+        ${local
+          ? html`<p class="status warn">This venue is running a test build that was sent from a computer. Installing switches it to the official release.</p>`
+          : ""}
+        <div class="actions">
+          <button type="button" class="btn-primary" ?disabled=${this._updateBusy}
+            @click=${() => void this._venueUpdateApply()}>Install update</button>
+          ${changesUrl
+            ? html`<a class="btn-ghost" href=${changesUrl} target="_blank" rel="noopener noreferrer">See what changed</a>`
+            : ""}
+        </div>
+      </div>`;
+    } else if (u.phase === "error") {
+      body = html`<p class="status err">${u.errorTitle || "Something went wrong."}</p>
+        <details class="tech">
+          <summary>Show details</summary>
+          <code>${u.error}</code>
+        </details>`;
+    }
+
     return html`
       <section class="card">
         <div class="card-header">Software update</div>
         <div class="card-body">
+          ${installed ? html`<p class="installed"><span class="hint">Installed:</span> ${installed}</p>` : ""}
           <div class="actions" style="margin-top:0">
-            <button
-              type="button"
-              class="btn-ghost"
-              ?disabled=${this._updateBusy}
-              @click=${() => void this._venueUpdateCheck()}
-            >
-              Check for GitHub Update
+            <button type="button" class="btn-ghost" ?disabled=${this._updateBusy}
+              @click=${() => void this._venueUpdateCheck()}>
+              ${u.phase === "checking" ? "Checking…" : "Check for updates"}
             </button>
-            ${this._updateStatus === "update_available"
-              ? html`<button
-                  type="button"
-                  class="btn-primary"
-                  ?disabled=${this._updateBusy}
-                  @click=${() => void this._venueUpdateApply()}
-                >
-                  Install update
-                </button>`
-              : ""}
           </div>
-          ${this._updateDetail
-            ? html`<p class="status ${cls}">${this._updateDetail}</p>`
-            : ""}
+          ${body}
         </div>
       </section>
     `;

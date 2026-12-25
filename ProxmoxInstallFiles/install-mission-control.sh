@@ -527,7 +527,7 @@ Still optional / venue-specific:
   4. Flash AlleycatTV Pis / point FDN firmware at HA MQTT (alleycatTV / alleycat)
 
 Updates later:
-  Core Configurator → Check for GitHub Update
+  Core Configurator → Venue updates → Check for updates
   or: bash /root/mission-control-src/ProxmoxInstallFiles/update-mission-control.sh --check
 """)
 PY
