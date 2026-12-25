@@ -63,6 +63,12 @@ Panels talk to **Home Assistant** (services / websocket). They do not `fetch` LA
 
 Code domains and forbidden aliases: [`Docs/Design Terms.md`](Docs/Design%20Terms.md).
 
+### Projects in their own repos
+
+| Project | Repo | What it does |
+| --- | --- | --- |
+| **Photo Booth** | [`photobooth`](https://github.com/alleycatassetacquisitions/photobooth) | Bullet-time headshot rig: ESP32-CAM cameras, an ESP32-S3 Ethernet controller, and a Photo Booth server in its own Proxmox LXC. Its firmware and server live in that repo. Not yet connected to HA or Core Configurator. |
+
 ### Libraries
 
 | Library | Path | What it does |
@@ -178,6 +184,7 @@ Same pattern for each companion — copy the script to Proxmox `/root/`, run it,
 | AlleycatTV content | [`install-alleycattv-proxmox.sh`](ProxmoxInstallFiles/install-alleycattv-proxmox.sh) | [`Docs/AlleycatTV Config Steps.md`](Docs/AlleycatTV%20Config%20Steps.md) |
 | GBN posters | [`install-gbn-proxmox.sh`](ProxmoxInstallFiles/install-gbn-proxmox.sh) | [`Docs/GBN Config Steps.md`](Docs/GBN%20Config%20Steps.md) |
 | Net Time | [`install-net-time-proxmox.sh`](ProxmoxInstallFiles/install-net-time-proxmox.sh) | [`Docs/Net Time Config Steps.md`](Docs/Net%20Time%20Config%20Steps.md) |
+| Photo Booth | [`install-photobooth-proxmox.sh`](https://github.com/alleycatassetacquisitions/photobooth/blob/main/server/setup/install-photobooth-proxmox.sh) (in the `photobooth` repo) | [Server on Proxmox](https://github.com/alleycatassetacquisitions/photobooth#server-on-proxmox) |
 
 ### 4. Add the rest of the HA stack
 
