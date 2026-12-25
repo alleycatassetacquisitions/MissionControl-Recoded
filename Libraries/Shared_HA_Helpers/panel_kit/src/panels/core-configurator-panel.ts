@@ -498,26 +498,41 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
         type: "core_configurator/update_apply",
       })) as { status?: string; detail?: string };
       if (started.status === "error") return fail(started.detail || "The update could not start.");
+      const target = this._upd.latestRelease || "";
+      let quiet = 0; // polls where the agent (restarting after a self-update) knows no result yet
       for (let i = 0; i < 100; i++) {
         await new Promise((r) => setTimeout(r, 3000));
-        const st = (await this.hass.connection.sendMessagePromise({
-          type: "core_configurator/update_status",
-        })) as {
+        let st: {
           apply_running?: boolean;
-          last_apply?: { status?: string; detail?: string; errors?: string[] };
+          last_apply?: { status?: string; detail?: string; errors?: string[] } | null;
           last_updated_at?: string;
           installed_release?: string;
           commit?: string;
         };
+        try {
+          st = (await this.hass.connection.sendMessagePromise({
+            type: "core_configurator/update_status",
+          })) as typeof st;
+        } catch {
+          continue; // the agent restarts at the end of an update that includes it
+        }
         if (st.apply_running) continue;
-        const last = st.last_apply || {};
-        if (last.status === "error" || last.errors?.length) {
+        const last = st.last_apply;
+        if (last && (last.status === "error" || last.errors?.length)) {
           return fail(last.detail || (last.errors || []).join("; ") || "The update reported an error.");
+        }
+        // Done only when the venue records the new build, not just when nothing is running.
+        if (target && st.installed_release !== target) {
+          if (++quiet < 10) continue;
+          return fail(
+            "The update stopped before it finished, so the venue still records " +
+              `${versionLabel(st.installed_release)}. Check for updates and install again.`
+          );
         }
         this._upd = {
           ...this._upd,
           phase: "installed",
-          installedRelease: st.installed_release || this._upd.latestRelease,
+          installedRelease: st.installed_release || target,
           installedCommit: st.commit || this._upd.latestCommit,
           installedAt: st.last_updated_at || "",
           changed: [],

@@ -797,20 +797,33 @@
           type: "core_configurator/update_apply"
         });
         if (started.status === "error") return fail(started.detail || "The update could not start.");
+        const target = this._upd.latestRelease || "";
+        let quiet = 0;
         for (let i = 0; i < 100; i++) {
           await new Promise((r) => setTimeout(r, 3e3));
-          const st = await this.hass.connection.sendMessagePromise({
-            type: "core_configurator/update_status"
-          });
+          let st;
+          try {
+            st = await this.hass.connection.sendMessagePromise({
+              type: "core_configurator/update_status"
+            });
+          } catch {
+            continue;
+          }
           if (st.apply_running) continue;
-          const last = st.last_apply || {};
-          if (last.status === "error" || last.errors?.length) {
+          const last = st.last_apply;
+          if (last && (last.status === "error" || last.errors?.length)) {
             return fail(last.detail || (last.errors || []).join("; ") || "The update reported an error.");
+          }
+          if (target && st.installed_release !== target) {
+            if (++quiet < 10) continue;
+            return fail(
+              `The update stopped before it finished, so the venue still records ${versionLabel(st.installed_release)}. Check for updates and install again.`
+            );
           }
           this._upd = {
             ...this._upd,
             phase: "installed",
-            installedRelease: st.installed_release || this._upd.latestRelease,
+            installedRelease: st.installed_release || target,
             installedCommit: st.commit || this._upd.latestCommit,
             installedAt: st.last_updated_at || "",
             changed: []

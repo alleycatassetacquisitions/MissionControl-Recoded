@@ -130,6 +130,7 @@ def run(cmd, env=None):
 
 applied = []
 errors = []
+restart_agent = False
 
 # Component → CT push map
 MAP = {
@@ -179,11 +180,13 @@ for key in changed:
         else:
             errors.append("ha: deploy-ha-components.sh missing")
     elif key == "scripts":
-        # Refresh staged scripts + venue update agent
+        # Refresh staged scripts + venue update agent. The agent is restarted only
+        # after the state is saved: Core Configurator installs run inside the agent's
+        # service, so restarting it here would stop this very update.
         agent_src = os.path.join(new_root, "ProxmoxInstallFiles/venue_update_agent.py")
         if os.path.isfile(agent_src):
             run(["install", "-m", "0755", agent_src, "/usr/local/sbin/mc-venue-update"])
-            run(["systemctl", "restart", "mc-venue-update"])
+            restart_agent = True
         applied.append("scripts")
 
 # Update staged source tree
@@ -217,6 +220,18 @@ for key in applied:
 with open(state_path, "w", encoding="utf-8") as f:
     json.dump(state, f, indent=2)
     f.write("\n")
+
+if restart_agent:
+    # A transient timer runs outside this service, so the restart cannot cut this
+    # script off; 3 s leaves time to print the result for the agent to read.
+    try:
+        subprocess.run(
+            ["systemd-run", "--quiet", "--on-active=3", "--unit=mc-venue-update-restart-" + now.replace(":", ""),
+             "systemctl", "restart", "mc-venue-update"],
+            check=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as exc:
+        errors.append(f"scripts: could not schedule the update agent restart ({exc})")
 
 result["status"] = "ok" if not errors else "error"
 result["applied"] = applied
