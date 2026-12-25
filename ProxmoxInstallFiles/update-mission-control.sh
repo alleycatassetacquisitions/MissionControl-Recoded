@@ -131,6 +131,10 @@ def run(cmd, env=None):
 applied = []
 errors = []
 restart_agent = False
+# Still the previous release here (replaced after the apply); deploys compare
+# against it to remove files this release dropped.
+src_root = os.environ.get("MC_SRC_ROOT", "/root/mission-control-src")
+prev_root = src_root if os.path.isdir(src_root) and os.path.abspath(src_root) != os.path.abspath(new_root) else ""
 
 # Component → CT push map
 MAP = {
@@ -153,7 +157,8 @@ for key in changed:
             continue
         src = os.path.join(new_root, rel)
         env = os.environ.copy()
-        env.update({"CTID": ctid, "UNIT": unit, "DEST": dest, "SRC": src})
+        env.update({"CTID": ctid, "UNIT": unit, "DEST": dest, "SRC": src,
+                    "PREV_SRC": os.path.join(prev_root, rel) if prev_root else ""})
         try:
             run(["bash", push], env=env)
             applied.append(key)
@@ -173,7 +178,7 @@ for key in changed:
         deploy = os.path.join(script_dir, "lib", "deploy-ha-components.sh")
         if os.path.isfile(deploy):
             try:
-                run(["bash", deploy, ha_ip, new_root])
+                run(["bash", deploy, ha_ip, new_root], env={**os.environ, "MC_PREV_SRC": prev_root})
                 applied.append("ha")
             except subprocess.CalledProcessError as exc:
                 errors.append(f"ha: deploy failed ({exc})")
@@ -191,7 +196,6 @@ for key in changed:
 
 # Update staged source tree
 import shutil
-src_root = os.environ.get("MC_SRC_ROOT", "/root/mission-control-src")
 if os.path.isdir(new_root) and os.path.abspath(new_root) != os.path.abspath(src_root):
     os.makedirs(src_root, exist_ok=True)
     # Copy over key trees

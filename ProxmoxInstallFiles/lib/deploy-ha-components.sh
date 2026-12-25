@@ -11,6 +11,11 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=mc-install-common.sh
 source "${SCRIPT_DIR}/mc-install-common.sh"
 
+# MC_PREV_SRC: the previous release's tree (the updater passes /root/mission-control-src
+# before replacing it). Files it shipped that this release dropped are removed from HA.
+PREV="${MC_PREV_SRC:-}"
+prev_of() { [[ -n "$PREV" ]] && printf '%s' "${PREV}${1#"$SRC"}"; return 0; }
+
 mc_ensure_ha_keypair
 mc_say "Deploying HA components to ${HA_IP}"
 
@@ -21,12 +26,12 @@ deploy_pair() {
   local name
   name="$(basename "$cc_src")"
   if [[ -d "$cc_src" ]]; then
-    mc_ha_rsync_tree "$HA_IP" "$cc_src" "custom_components/${name}"
+    mc_ha_rsync_tree "$HA_IP" "$cc_src" "custom_components/${name}" "$(prev_of "$cc_src")"
   fi
   if [[ -n "$www_src" && -d "$www_src" ]]; then
     local wname
     wname="$(basename "$www_src")"
-    mc_ha_rsync_tree "$HA_IP" "$www_src" "www/${wname}"
+    mc_ha_rsync_tree "$HA_IP" "$www_src" "www/${wname}" "$(prev_of "$www_src")"
   fi
 }
 
@@ -71,7 +76,8 @@ deploy_pair \
   "$SRC/Apps/Net_Time/HA_Component/www/net_time"
 
 if [[ -d "$SRC/HomeAssist/themes" ]]; then
-  mc_ha_rsync_tree "$HA_IP" "$SRC/HomeAssist/themes" "themes"
+  # Only theme files an earlier release shipped can be removed; other themes stay.
+  mc_ha_rsync_tree "$HA_IP" "$SRC/HomeAssist/themes" "themes" "$(prev_of "$SRC/HomeAssist/themes")"
 fi
 if [[ -f "$SRC/HomeAssist/www/alleycat-scanlines.js" ]]; then
   scp -i "$MC_HA_KEY" \
@@ -89,7 +95,7 @@ if [[ -f "$SRC/HomeAssist/www/custom-sidebar-config.yaml" ]]; then
 fi
 # Vendored custom-sidebar + card-mod (Mission Control title + Alleycat card-mod)
 if [[ -d "$SRC/HomeAssist/www/mc-shell" ]]; then
-  mc_ha_rsync_tree "$HA_IP" "$SRC/HomeAssist/www/mc-shell" "www/mc-shell"
+  mc_ha_rsync_tree "$HA_IP" "$SRC/HomeAssist/www/mc-shell" "www/mc-shell" "$(prev_of "$SRC/HomeAssist/www/mc-shell")"
 elif [[ -f "${SCRIPT_DIR}/fetch-ha-shell.sh" ]]; then
   mc_say "mc-shell missing — fetching custom-sidebar + card-mod"
   bash "${SCRIPT_DIR}/fetch-ha-shell.sh" "${SRC}/HomeAssist/www/mc-shell" \

@@ -170,13 +170,50 @@ mc_ha_scp() {
     "$@" "root@${ha_ip}:/config/"
 }
 
+# Files under $1 (the previous release's copy of a folder) that $2 (the new
+# release's copy) no longer has, one ./relative path per line. Only files a
+# release shipped can be listed, so data, venvs and databases are never touched.
+mc_removed_files() {
+  local prev="$1" new="$2"
+  [[ -n "$prev" && -d "$prev" && -d "$new" ]] || return 0
+  [[ "$(cd "$prev" && pwd -P)" != "$(cd "$new" && pwd -P)" ]] || return 0
+  _mc_shipped() {
+    (cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -path '*/.venv/*' \
+      ! -path '*/.pytest_cache/*' ! -path '*/.git/*' ! -name '*.pyc' | LC_ALL=C sort)
+  }
+  LC_ALL=C comm -23 <(_mc_shipped "$prev") <(_mc_shipped "$new")
+}
+
+# Safety stop: a release that drops more than half of a folder was probably
+# restructured, so leave the old files for a person to check.
+mc_prune_ok() { # <removed_count> <prev_dir> <label>
+  local total
+  total="$(find "$2" -type f | wc -l)"
+  if (( $1 > 20 && $1 * 2 > total )); then
+    mc_say "Not removing $1 old files from $3 (more than half of it) — check by hand"
+    return 1
+  fi
+}
+
 mc_ha_rsync_tree() {
-  # Usage: mc_ha_rsync_tree <ha_ip> <local_src_dir> <remote_rel_under_config>
+  # Usage: mc_ha_rsync_tree <ha_ip> <local_src_dir> <remote_rel_under_config> [prev_src_dir]
   # Prefer tar|ssh — HA Terminal & SSH add-on usually has no rsync binary.
-  local ha_ip="$1" src="$2" dest_rel="$3"
+  # With prev_src_dir (the previous release's copy), files it shipped that src no
+  # longer has are removed afterwards, so deleted or renamed files do not linger.
+  local ha_ip="$1" src="$2" dest_rel="$3" prev="${4:-}"
   [[ -d "$src" ]] || return 0
   mc_ha_ssh "$ha_ip" "mkdir -p /config/${dest_rel}"
   if tar -C "$src" -cf - . | mc_ha_ssh "$ha_ip" "tar -C /config/${dest_rel} --no-same-owner -xf -"; then
+    local removed n
+    removed="$(mc_removed_files "$prev" "$src")"
+    if [[ -n "$removed" ]]; then
+      n="$(printf '%s\n' "$removed" | wc -l)"
+      if mc_prune_ok "$n" "$prev" "$dest_rel"; then
+        mc_say "Removing $n file(s) from ${dest_rel} that this release no longer ships"
+        printf '%s\n' "$removed" | mc_ha_ssh "$ha_ip" \
+          "cd /config/${dest_rel} && while IFS= read -r f; do rm -f -- \"\$f\"; done"
+      fi
+    fi
     return 0
   fi
   # Optional fallback if tar path failed and both sides somehow support rsync
