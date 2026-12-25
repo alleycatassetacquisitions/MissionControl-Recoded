@@ -33,6 +33,10 @@ UPDATE_SCRIPT = Path(
     )
 )
 SRC_ROOT = Path(os.environ.get("MC_SRC_ROOT", "/root/mission-control-src"))
+# Kept on disk: an update that refreshes this agent restarts it right after.
+LAST_APPLY_FILE = Path(
+    os.environ.get("MC_LAST_APPLY_FILE", "/root/mission-control-last-apply.json")
+)
 
 _lock = threading.Lock()
 _last_check: dict | None = None
@@ -47,6 +51,20 @@ def _load_state() -> dict:
         return json.loads(STATE_FILE.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
+
+
+def _load_last_apply() -> dict | None:
+    try:
+        return json.loads(LAST_APPLY_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _save_last_apply(body: dict) -> None:
+    try:
+        LAST_APPLY_FILE.write_text(json.dumps(body), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _run_update(*args: str, timeout: int = 600) -> tuple[int, str, str]:
@@ -189,13 +207,18 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001
                 _last_apply = {"status": "error", "detail": str(exc)}
             finally:
+                _save_last_apply(_last_apply or {"status": "error", "detail": "no result"})
                 _apply_running = False
 
+        _last_apply = None
+        LAST_APPLY_FILE.unlink(missing_ok=True)
         threading.Thread(target=_job, daemon=True).start()
         self._send(202, {"status": "started", "detail": "apply running"})
 
 
 def main() -> None:
+    global _last_apply
+    _last_apply = _load_last_apply()
     if not TOKEN:
         sys.stderr.write("VENUE_UPDATER_TOKEN is required\n")
         sys.exit(1)
