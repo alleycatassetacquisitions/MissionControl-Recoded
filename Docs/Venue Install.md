@@ -162,6 +162,8 @@ Offline update: `BUNDLE=/path/to/mission-control-venue bash …/update-mission-c
 
 Updates preserve CT IDs, IPs, and API tokens (in-place code push).
 
+An update also removes files the new release no longer ships: before replacing `/root/mission-control-src` it compares that previous release with the new one, folder by folder, and deletes from the containers and from Home Assistant only the files that were dropped or renamed. Data, databases, Python environments and themes Mission Control never shipped are never listed, so they are never removed. If a release would remove more than half of a folder (a sign it was restructured), that folder is skipped and the update log says to check it by hand. `deploy-from-pc.ps1` does the same.
+
 ### From a Windows PC (your working copy)
 
 Deploys what is in your repo folder, including uncommitted changes, to a venue that is already installed. In PowerShell, from the repo folder:

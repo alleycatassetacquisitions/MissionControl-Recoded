@@ -7,8 +7,14 @@
 #     bash ProxmoxInstallFiles/lib/push-server-component.sh
 #
 # Optional: EXCLUDE_GLOBS="*.pyc __pycache__ .venv"
+# Optional: PREV_SRC=/root/mission-control-src/<same Server_Component> — files the
+#   previous release shipped that SRC no longer has are removed from DEST.
+#   Data, databases and the venv are never listed, so they are never removed.
 
 set -euo pipefail
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=mc-install-common.sh
+source "${SCRIPT_DIR}/mc-install-common.sh"
 
 CTID="${CTID:?CTID required}"
 UNIT="${UNIT:?UNIT required (systemd unit name)}"
@@ -31,6 +37,16 @@ tar -C "$SRC" \
   --exclude='.pytest_cache' \
   --exclude='.git' \
   -cf - . | pct exec "$CTID" -- tar -C "$DEST" --no-same-owner -xf -
+
+removed="$(mc_removed_files "${PREV_SRC:-}" "$SRC")"
+if [[ -n "$removed" ]]; then
+  n="$(printf '%s\n' "$removed" | wc -l)"
+  if mc_prune_ok "$n" "$PREV_SRC" "CT $CTID:$DEST"; then
+    say "Removing $n file(s) from CT $CTID:$DEST that this release no longer ships"
+    printf '%s\n' "$removed" | pct exec "$CTID" -- sh -c \
+      "cd '$DEST' && while IFS= read -r f; do rm -f -- \"\$f\"; done"
+  fi
+fi
 
 # Reinstall deps if a venv + requirements/pyproject exists
 if pct exec "$CTID" -- test -x "${DEST}/.venv/bin/pip"; then
