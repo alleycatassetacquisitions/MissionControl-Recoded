@@ -436,7 +436,7 @@ Mission Control runs **Home Assistant OS**. Install HACS via the official add-on
 
 1. Open **HACS** in the sidebar → **Frontend**.
 2. Search **custom-sidebar** → **Download** (needed to rename the sidebar to Mission Control).
-3. Search **card-mod** (Thomas Lovén) → **Download** (needed for Alleycat theme scanline / card extras).
+3. Search **card-mod** (Thomas Lovén) → **Download** (needed for Alleycat theme header / card extras; scanlines come from `alleycat-scanlines.js`).
 4. Restart Home Assistant after both downloads (or at least hard-refresh after the config merge below).
 
 #### 10b — Deploy Alleycat theme + Mission Control title
@@ -482,5 +482,5 @@ Order matters: custom-sidebar → card-mod → alleycat-scanlines → mc-panel �
 1. Restart Home Assistant. Hard-refresh the browser (Ctrl+Shift+R).
 2. Profile → Themes → **Alleycat**.
 3. Confirm the upper-left sidebar header reads **Mission Control** (`title` in `custom-sidebar-config.yaml` + plugin in `extra_module_url`).
-4. Confirm Lovelace Overview shows CRT scanlines and dark form fields (not white inputs).
+4. Confirm Lovelace Overview shows CRT scanlines at the same level as the Mission Control panels, and dark form fields (not white inputs).
 

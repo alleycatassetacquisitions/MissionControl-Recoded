@@ -470,6 +470,21 @@
     );
   }
 
+  // src/shared/players.ts
+  function playerRole(player) {
+    if (!player) return "neither";
+    const r = String(player.mode || player.role || "").toLowerCase();
+    if (r === "hunter") return "hunter";
+    if (r === "bounty") return "bounty";
+    if (["unassigned", "gbn", "neither", "other", "custom"].includes(r)) return "neither";
+    const team = String(player.team_name || "").toLowerCase();
+    if (team.includes("hunter")) return "hunter";
+    if (team.includes("bounty")) return "bounty";
+    if (player.hunter === 1) return "hunter";
+    if (player.hunter === 2) return "bounty";
+    return "neither";
+  }
+
   // src/panels/registration-panel.ts
   var PLAYER_NAME_MAX = 32;
   var RegistrationPanel = class extends window.McPanel.Base {
@@ -586,6 +601,69 @@
           cursor: default;
           background: transparent;
         }
+        .stats {
+          display: grid;
+          grid-template-columns: 340px minmax(0, 1fr);
+          gap: 20px;
+          margin-bottom: 20px;
+        }
+        .stat-value {
+          display: block;
+          margin-top: 8px;
+          font-size: 40px;
+          line-height: 1;
+          font-variant-numeric: tabular-nums;
+        }
+        .meter-labels {
+          display: flex;
+          justify-content: space-between;
+          gap: 12px;
+          margin-top: 12px;
+          font-size: 14px;
+          font-variant-numeric: tabular-nums;
+        }
+        .meter-labels b {
+          font-size: 20px;
+        }
+        .swatch {
+          display: inline-block;
+          width: 10px;
+          height: 10px;
+          margin-right: 6px;
+          border-radius: 2px;
+        }
+        .swatch.bounty,
+        .seg.bounty {
+          background: var(--mc-magenta);
+        }
+        .swatch.hunter,
+        .seg.hunter {
+          background: var(--mc-accent);
+        }
+        .meter {
+          position: relative;
+          display: flex;
+          gap: 2px;
+          height: 14px;
+          margin-top: 8px;
+          border-radius: 4px;
+          overflow: hidden;
+          background: var(--mc-bg-secondary);
+        }
+        .seg {
+          min-width: 0;
+          transition: flex-grow 0.4s ease;
+        }
+        .meter-mid {
+          position: absolute;
+          top: -3px;
+          bottom: -3px;
+          left: 50%;
+          width: 2px;
+          margin-left: -1px;
+          background: var(--mc-text-primary);
+          opacity: 0.6;
+        }
         .roster {
           max-height: calc(100vh - 230px);
           min-height: 240px;
@@ -640,6 +718,9 @@
           .side {
             position: static;
             max-height: none;
+          }
+          .stats {
+            grid-template-columns: minmax(0, 1fr);
           }
         }
       `
@@ -1241,6 +1322,57 @@
       </td>
     </tr>`;
     }
+    /** Active players in the active event (every event when none is set). */
+    _livePlayers() {
+      const eventId = this._activeEventId ? String(this._activeEventId) : "";
+      return this._roster.filter(
+        (p) => p.active !== false && (!eventId || !p.event_id || String(p.event_id) === eventId)
+      );
+    }
+    _statsRow() {
+      const html = window.McPanel.html;
+      const live = this._livePlayers();
+      let bounty = 0;
+      let hunter = 0;
+      for (const p of live) {
+        const role = playerRole(p);
+        if (role === "bounty") bounty += 1;
+        else if (role === "hunter") hunter += 1;
+      }
+      const sides = bounty + hunter;
+      const pct = (n) => sides ? Math.round(n / sides * 100) : 0;
+      const gap = Math.abs(bounty - hunter);
+      const lead = !sides ? "No bounties or hunters yet" : gap === 0 ? "Even" : `${bounty > hunter ? "Bounties" : "Hunters"} lead by ${gap}`;
+      const other = live.length - sides;
+      return html`<div class="stats">
+      <section class="card">
+        <div class="card-header">Players live</div>
+        <b class="stat-value">${live.length}</b>
+        <p class="hint">
+          ${this._activeEventId ? `Active in ${this._activeLabel()}` : "Active, all events"}
+        </p>
+      </section>
+      <section class="card">
+        <div class="card-top">
+          <div class="card-header">Bounties vs Hunters</div>
+          <span class="hint">${lead}${other ? ` \xB7 ${other} without a side` : ""}</span>
+        </div>
+        <div class="meter-labels">
+          <span><span class="swatch bounty"></span>Bounties <b>${bounty}</b> · ${pct(bounty)}%</span>
+          <span>${pct(hunter)}% · <b>${hunter}</b> Hunters<span class="swatch hunter" style="margin:0 0 0 6px"></span></span>
+        </div>
+        <div
+          class="meter"
+          role="img"
+          aria-label=${`Bounties ${bounty} (${pct(bounty)}%), Hunters ${hunter} (${pct(hunter)}%)`}
+        >
+          ${sides ? html`<div class="seg bounty" style="flex-grow:${bounty}" title=${`Bounties: ${bounty} (${pct(bounty)}%)`}></div>
+                <div class="seg hunter" style="flex-grow:${hunter}" title=${`Hunters: ${hunter} (${pct(hunter)}%)`}></div>` : ""}
+          <div class="meter-mid"></div>
+        </div>
+      </section>
+    </div>`;
+    }
     render() {
       const html = window.McPanel.html;
       const count = this._roster.length;
@@ -1257,6 +1389,7 @@
             </button>
           </div>
         </header>
+        ${this._statsRow()}
         <div class="layout">
           ${this._formCard()}
           <main class="main">

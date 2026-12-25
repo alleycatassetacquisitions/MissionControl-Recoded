@@ -789,6 +789,20 @@
       ].join("");
       page.innerHTML = `
       <div class="title"><h2>${this._esc(z.name || gid)}</h2><span class="hint">Group ID: ${this._esc(gid)}</span></div>
+      <section class="card">
+        <div class="card-header">Playback settings</div>
+        <div class="card-body">
+          <div class="form">
+            <div><label for="mode">Order</label><select id="mode">
+              <option value="manual" ${pl.mode === "auto" ? "" : "selected"}>As listed</option>
+              <option value="auto" ${pl.mode === "auto" ? "selected" : ""}>Shuffle</option>
+            </select></div>
+            <div><label for="photo">Videos between photos</label><input id="photo" type="number" min="0" max="99" value="${pl.photo_interval ?? 5}" /></div>
+            <div><label for="bumper">Transition bumper</label><select id="bumper">${bumperOpts}</select></div>
+          </div>
+          <div class="actions"><button type="button" class="btn-primary save">Save settings</button></div>
+        </div>
+      </section>
       <div class="cols">
         <section class="card playlist">
           <div class="card-header">Playlist (${items.length})</div>
@@ -824,21 +838,7 @@
             </div>
           </div>
         </section>
-      </div>
-      <section class="card">
-        <div class="card-header">Playback settings</div>
-        <div class="card-body">
-          <div class="form">
-            <div><label for="mode">Order</label><select id="mode">
-              <option value="manual" ${pl.mode === "auto" ? "" : "selected"}>As listed</option>
-              <option value="auto" ${pl.mode === "auto" ? "selected" : ""}>Shuffle</option>
-            </select></div>
-            <div><label for="photo">Videos between photos</label><input id="photo" type="number" min="0" max="99" value="${pl.photo_interval ?? 5}" /></div>
-            <div><label for="bumper">Transition bumper</label><select id="bumper">${bumperOpts}</select></div>
-          </div>
-          <div class="actions"><button type="button" class="btn-primary save">Save settings</button></div>
-        </div>
-      </section>`;
+      </div>`;
       const on = (sel, fn) => page.querySelector(sel).addEventListener("click", () => this._run(fn));
       on(".save", () => this._saveSettings(gid, page));
       on(".score", () => this._addScoreboard(gid));

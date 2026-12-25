@@ -666,41 +666,6 @@ class GameMasterPanel extends window.McPanel.Base {
     const choices = cat.affiliations || [];
     const defaultId = String(cat.default_affiliation_id || "");
     return html`${heading(cat.name || catId)}
-      <section class="card">
-        <div class="card-header">Choices (${choices.length})</div>
-        <div class="card-body">
-          ${choices.length
-            ? choices.map((c) =>
-                this._choiceRow(catId, c, defaultId === String(c.id))
-              )
-            : html`<span class="hint">No choices yet. Add the first one below.</span>`}
-          <div class="inline" style="margin-top:14px">
-            <input
-              type="text"
-              aria-label="New choice"
-              placeholder="New choice, e.g. Helix Industries"
-              .value=${this._choiceDrafts[catId] || ""}
-              ?disabled=${this._busy}
-              @input=${(e: Event) => {
-                this._choiceDrafts = {
-                  ...this._choiceDrafts,
-                  [catId]: (e.target as HTMLInputElement).value,
-                };
-              }}
-              @keydown=${(e: KeyboardEvent) => {
-                if (e.key === "Enter") void this._createChoice(catId);
-              }}
-            />
-            <button
-              class="btn-primary"
-              ?disabled=${this._busy}
-              @click=${() => this._createChoice(catId)}
-            >
-              Add choice
-            </button>
-          </div>
-        </div>
-      </section>
       <div class="cols">
         <section class="card">
           <div class="card-header">Default for new players</div>
@@ -747,7 +712,42 @@ class GameMasterPanel extends window.McPanel.Base {
             </button>
           </div>
         </section>
-      </div>`;
+      </div>
+      <section class="card">
+        <div class="card-header">Choices (${choices.length})</div>
+        <div class="card-body">
+          ${choices.length
+            ? choices.map((c) =>
+                this._choiceRow(catId, c, defaultId === String(c.id))
+              )
+            : html`<span class="hint">No choices yet. Add the first one below.</span>`}
+          <div class="inline" style="margin-top:14px">
+            <input
+              type="text"
+              aria-label="New choice"
+              placeholder="New choice, e.g. Helix Industries"
+              .value=${this._choiceDrafts[catId] || ""}
+              ?disabled=${this._busy}
+              @input=${(e: Event) => {
+                this._choiceDrafts = {
+                  ...this._choiceDrafts,
+                  [catId]: (e.target as HTMLInputElement).value,
+                };
+              }}
+              @keydown=${(e: KeyboardEvent) => {
+                if (e.key === "Enter") void this._createChoice(catId);
+              }}
+            />
+            <button
+              class="btn-primary"
+              ?disabled=${this._busy}
+              @click=${() => this._createChoice(catId)}
+            >
+              Add choice
+            </button>
+          </div>
+        </div>
+      </section>`;
   }
 
   // -------------------------------------------------------------------------

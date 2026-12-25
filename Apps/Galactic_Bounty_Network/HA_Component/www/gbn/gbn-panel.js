@@ -447,6 +447,21 @@
   </button>`;
   }
 
+  // src/shared/players.ts
+  function playerRole(player) {
+    if (!player) return "neither";
+    const r = String(player.mode || player.role || "").toLowerCase();
+    if (r === "hunter") return "hunter";
+    if (r === "bounty") return "bounty";
+    if (["unassigned", "gbn", "neither", "other", "custom"].includes(r)) return "neither";
+    const team = String(player.team_name || "").toLowerCase();
+    if (team.includes("hunter")) return "hunter";
+    if (team.includes("bounty")) return "bounty";
+    if (player.hunter === 1) return "hunter";
+    if (player.hunter === 2) return "bounty";
+    return "neither";
+  }
+
   // src/panels/gbn-panel.ts
   var ACCENT_OPTIONS = [
     ["blue", "Blue"],
@@ -490,6 +505,8 @@
       this.legacyPaint = true;
       this._panel = null;
       this._players = [];
+      this._playerQuery = "";
+      this._playerActive = -1;
       this._selected = null;
       this._serverUrl = null;
       this._stream = null;
@@ -515,8 +532,35 @@
       return withLayout(
         super.styles,
         window.McPanel.css`
-        #player-list {
+        .combo {
+          position: relative;
+        }
+        .combo input {
+          padding-right: 32px;
+        }
+        .combo-toggle {
+          position: absolute;
+          top: 0;
+          right: 0;
+          width: 32px;
+          height: 100%;
+          border: 0;
+          background: transparent;
+          color: var(--mc-text-secondary);
+          font: inherit;
+          cursor: pointer;
+        }
+        .combo-list {
+          max-height: 50vh;
+          overflow-y: auto;
           margin-top: 4px;
+          border: 1px solid var(--mc-border-input);
+          border-radius: var(--mc-radius-input);
+          background: var(--mc-bg-secondary);
+        }
+        .combo-list .nav.kbd {
+          outline: 1px solid var(--mc-accent);
+          outline-offset: -1px;
         }
         textarea {
           min-height: 5.5rem;
@@ -706,19 +750,7 @@
       return neocorpSlugFromName(String(v || "")) || String(v || "").trim();
     }
     _playerRole(player) {
-      if (!player) return "neither";
-      const r = String(player.mode || player.role || "").toLowerCase();
-      if (r === "hunter") return "hunter";
-      if (r === "bounty") return "bounty";
-      if (r === "unassigned" || r === "gbn" || r === "neither" || r === "other" || r === "custom") {
-        return "neither";
-      }
-      const team = String(player.team_name || "").toLowerCase();
-      if (team.includes("hunter")) return "hunter";
-      if (team.includes("bounty")) return "bounty";
-      if (player.hunter === 1) return "hunter";
-      if (player.hunter === 2) return "bounty";
-      return "neither";
+      return playerRole(player);
     }
     _getRole() {
       return this._selected ? this._playerRole(this._selected) : "neither";
@@ -1169,26 +1201,94 @@
         );
       }
     }
+    _playerMatches() {
+      const q = this._playerQuery.trim().toLowerCase();
+      return this._players.filter(
+        (p) => !q || String(p.name || "").toLowerCase().includes(q)
+      );
+    }
     _renderPlayerList() {
       const root = this.shadowRoot;
       const list = root.getElementById("player-list");
       if (!list) return;
-      const q = root.getElementById("player-search").value.trim().toLowerCase();
-      const shown = this._players.filter(
-        (p) => !q || String(p.name || "").toLowerCase().includes(q)
-      );
-      root.getElementById("player-count").textContent = q ? `${shown.length} of ${this._players.length}` : String(this._players.length);
+      const input = root.getElementById("player-search");
+      const shown = this._playerMatches();
+      root.getElementById("player-count").textContent = this._playerQuery.trim() ? `${shown.length} of ${this._players.length}` : String(this._players.length);
       const current = this._page === "player" ? String(this._selected?.id ?? "") : "";
+      if (root.activeElement !== input) {
+        input.value = current ? this._selected.name || current : "";
+      }
       list.innerHTML = shown.length ? shown.map(
-        (p) => navHtml(`player:${p.id}`, p.name || String(p.id), String(p.id) === current, {
+        (p, i) => navHtml(`player:${p.id}`, p.name || String(p.id), String(p.id) === current, {
           note: p.neocorp || p.allegiance || ""
-        })
+        }).replace('class="nav ', `role="option" class="nav ${i === this._playerActive ? "kbd " : ""}`)
       ).join("") : `<p class="hint">${this._players.length ? "No match" : "No players yet. Add them in Registration."}</p>`;
+      list.querySelector(".kbd")?.scrollIntoView({ block: "nearest" });
       root.getElementById("nav-pages").innerHTML = navHtml(
         "media",
         "Event media",
         this._page === "media"
       );
+    }
+    /** Players picker: drop it down to pick, or type to narrow it. */
+    _setPlayerListOpen(open) {
+      const root = this.shadowRoot;
+      root.getElementById("player-list").hidden = !open;
+      root.getElementById("player-search").setAttribute("aria-expanded", String(open));
+      if (!open) {
+        this._playerQuery = "";
+        this._playerActive = -1;
+      }
+      this._renderPlayerList();
+    }
+    _wirePlayerPicker() {
+      const root = this.shadowRoot;
+      const input = root.getElementById("player-search");
+      const list = root.getElementById("player-list");
+      input.onfocus = () => {
+        input.select();
+        this._setPlayerListOpen(true);
+      };
+      input.oninput = () => {
+        this._playerQuery = input.value;
+        this._playerActive = this._playerQuery.trim() ? 0 : -1;
+        list.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+        this._renderPlayerList();
+      };
+      input.onkeydown = (ev) => {
+        const shown = this._playerMatches();
+        if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+          ev.preventDefault();
+          list.hidden = false;
+          const step = ev.key === "ArrowDown" ? 1 : -1;
+          this._playerActive = Math.max(0, Math.min(shown.length - 1, this._playerActive + step));
+          this._renderPlayerList();
+        } else if (ev.key === "Enter") {
+          ev.preventDefault();
+          const pick = shown[this._playerActive >= 0 ? this._playerActive : 0];
+          if (pick && (this._playerActive >= 0 || shown.length === 1)) this._pickPlayer(String(pick.id));
+        } else if (ev.key === "Escape") {
+          this._setPlayerListOpen(false);
+          input.blur();
+        }
+      };
+      list.onmousedown = (ev) => ev.preventDefault();
+      const toggle = root.getElementById("player-toggle");
+      toggle.onmousedown = (ev) => ev.preventDefault();
+      toggle.onclick = () => {
+        if (!list.hidden) return this._setPlayerListOpen(false);
+        input.focus();
+        this._setPlayerListOpen(true);
+      };
+      root.getElementById("player-combo").addEventListener("focusout", (ev) => {
+        if (!ev.currentTarget.contains(ev.relatedTarget)) this._setPlayerListOpen(false);
+      });
+    }
+    _pickPlayer(id) {
+      this.shadowRoot.getElementById("player-search").blur();
+      this._setPlayerListOpen(false);
+      this._selectPlayerById(id);
     }
     _showPage(page) {
       this._page = page;
@@ -1944,8 +2044,11 @@
             <button type="button" class="nav" id="btn-manage-templates">Poster templates</button>
             <button type="button" class="nav" id="btn-server">Server address</button>
             <div class="side-title"><span>Players</span><span id="player-count"></span></div>
-            <input id="player-search" type="search" autocomplete="off" placeholder="Search players" aria-label="Search players" />
-            <div id="player-list"><p class="hint">Loading\u2026</p></div>
+            <div class="combo" id="player-combo">
+              <input id="player-search" type="text" role="combobox" autocomplete="off" aria-autocomplete="list" aria-controls="player-list" aria-expanded="false" placeholder="Pick or type a player" aria-label="Player" />
+              <button type="button" class="combo-toggle" id="player-toggle" tabindex="-1" aria-label="Show all players">\u25BE</button>
+              <div id="player-list" class="combo-list" role="listbox" hidden><p class="hint">Loading\u2026</p></div>
+            </div>
           </nav>
 
           <main class="main">
@@ -2163,10 +2266,10 @@
       root.getElementById("side").addEventListener("click", (ev) => {
         const key = ev.target.closest("[data-nav]")?.dataset.nav;
         if (!key) return;
-        if (key.startsWith("player:")) this._selectPlayerById(key.slice(7));
+        if (key.startsWith("player:")) this._pickPlayer(key.slice(7));
         else this._showPage(key);
       });
-      root.getElementById("player-search").oninput = () => this._renderPlayerList();
+      this._wirePlayerPicker();
       root.getElementById("btn-server").onclick = () => {
         root.getElementById("server-url-input").value = this._serverUrl || "";
         root.getElementById("server-url-dialog").hidden = false;
