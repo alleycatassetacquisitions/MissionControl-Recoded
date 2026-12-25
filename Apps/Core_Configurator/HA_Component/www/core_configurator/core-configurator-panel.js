@@ -673,13 +673,20 @@
         this._updateLastAt = result.last_updated_at || "";
         this._updateLatest = result.summary || result.latest_release || result.installed_release || "";
         this._updateChanged = result.changed_components || [];
+        const published = (result.latest_published_at || "").slice(0, 10);
+        const release = [result.latest_release || this._updateLatest, published && `published ${published}`].filter(Boolean).join(", ");
+        const running = result.installed_is_local ? `a local build (${result.installed_release}${result.installed_commit ? `, commit ${result.installed_commit}` : ""})` : result.installed_release || "an unrecorded version";
+        const when = this._updateLastAt ? ` \xB7 last updated ${this._updateLastAt}` : "";
         if (result.status === "up_to_date") {
-          this._updateDetail = `Up to date with the latest release${this._updateLatest ? `: ${this._updateLatest}` : ""}${this._updateLastAt ? ` \xB7 last updated ${this._updateLastAt}` : ""}`;
+          this._updateDetail = `Up to date: the running code matches the latest release${release ? ` (${release})` : ""}${when}`;
           this._feedback("Up to date", "ok");
         } else if (result.status === "update_available") {
-          const changed = this._updateChanged.length ? ` (${this._updateChanged.join(", ")})` : "";
-          this._updateDetail = `Update available${changed}${this._updateLatest ? ` \u2014 ${this._updateLatest}` : ""}. Would you like to install?`;
-          this._feedback("Update available", "ok");
+          const parts = this._updateChanged.length ? ` in ${this._updateChanged.join(", ")}` : "";
+          this._updateDetail = result.installed_is_local ? `This venue runs ${running}. The latest GitHub release${release ? ` (${release})` : ""} differs from it${parts}. Installing replaces that local work with the release${when}.` : `Update available: the latest release${release ? ` (${release})` : ""} differs from what is running (${running})${parts}${when}. Would you like to install?`;
+          this._feedback(
+            result.installed_is_local ? "Running a local build" : "Update available",
+            result.installed_is_local ? "warn" : "ok"
+          );
         } else {
           this._updateDetail = result.detail || "Update check failed";
           this._feedback(this._updateDetail, "err");

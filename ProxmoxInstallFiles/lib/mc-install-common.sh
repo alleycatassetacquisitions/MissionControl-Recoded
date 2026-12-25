@@ -371,7 +371,8 @@ mc_fetch_latest_release() {
   curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer ${GH_TOKEN}"} -o "${dest}/mission-control-venue.tar.gz" "$tar_url" \
     || mc_die "Failed to download mission-control-venue.tar.gz — use offline BUNDLE= path"
   if curl -fsSL ${GH_TOKEN:+-H "Authorization: Bearer ${GH_TOKEN}"} -o "${dest}/SHA256SUMS" "$sums_url" 2>/dev/null; then
-    (cd "$dest" && sha256sum -c SHA256SUMS --ignore-missing) || mc_die "Checksum verification failed"
+    # stdout is the extract path callers capture, so sha256sum's "OK" lines go to stderr.
+    (cd "$dest" && sha256sum -c SHA256SUMS --ignore-missing) >&2 || mc_die "Checksum verification failed"
   else
     mc_say "SHA256SUMS not available — skipping checksum verify"
   fi

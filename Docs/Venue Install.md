@@ -143,6 +143,8 @@ RESUME=ha-deploy bash /root/mission-control-venue/install-mission-control.sh
 
 **UI:** Core Configurator → **Venue updates** card → **Check for GitHub Update** → Install if available.
 
+The check downloads the latest GitHub release and compares it, component by component, with what this venue is running (as recorded by the last install, update or PC deploy). If the venue runs a local build from `deploy-from-pc.ps1`, it says so and lists the parts that differ from the release; installing then replaces that local work with the release.
+
 **CLI:**
 
 ```bash
