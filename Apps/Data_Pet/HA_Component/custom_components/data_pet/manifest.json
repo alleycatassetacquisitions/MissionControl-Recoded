@@ -1,0 +1,11 @@
+{
+  "domain": "data_pet",
+  "name": "DataPet",
+  "documentation": "https://github.com/DLightmedia/MissionControl",
+  "requirements": ["protobuf>=6.31.1"],
+  "dependencies": ["http", "frontend", "core_configurator", "shared_libraries"],
+  "codeowners": [],
+  "version": "0.1.0",
+  "iot_class": "local_polling",
+  "config_flow": true
+}

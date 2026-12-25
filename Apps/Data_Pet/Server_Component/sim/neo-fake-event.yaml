@@ -1,0 +1,8 @@
+# A pretend 4-day Neo, shaped like the MCS event details block.
+name: neo-fake
+timezone: America/Los_Angeles
+schedule:
+  - { date: 2027-05-13, opens_at: "10:00", closes_at: "22:00" }
+  - { date: 2027-05-14, opens_at: "10:00", closes_at: "22:00" }
+  - { date: 2027-05-15, opens_at: "10:00", closes_at: "22:00" }
+  - { date: 2027-05-16, opens_at: "10:00", closes_at: "22:00" }
