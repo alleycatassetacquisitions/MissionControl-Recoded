@@ -173,6 +173,8 @@ powershell -ExecutionPolicy Bypass -File ProxmoxInstallFiles\deploy-from-pc.ps1
 
 The default addresses are Proxmox `192.168.1.10` and Home Assistant `192.168.1.182`; change them with `-ProxmoxHost` and `-HomeAssistantHost`. Add `-Only ha` to deploy only Home Assistant. Home Assistant restarts only when its components or themes changed.
 
+Before uploading, it compares the commit the venue last recorded with your branch. If the venue runs commits your branch does not have (work deployed from another app's branch, or a newer `main`), it lists them with the parts a deploy would put back to an older copy, and stops. Rebase onto that work first (`git pull --rebase origin main`), narrow the deploy with `-Only`, or pass `-AllowRevert` if you mean it. Apps that are not on your branch at all are left alone.
+
 Each deploy first saves the files it replaces in `/root/mission-control-backups/<time>/` on Proxmox. Run `restore.sh` in that folder to undo the deploy. Old backups are not removed automatically.
 
 After deploying unreleased work, do not install from **Check for GitHub Update** until that work is in a release: it would replace it with the released version.
