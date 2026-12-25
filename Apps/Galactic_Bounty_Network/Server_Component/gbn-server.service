@@ -8,7 +8,7 @@ User=gbn
 Group=gbn
 WorkingDirectory=/opt/gbn
 EnvironmentFile=-/etc/gbn.env
-ExecStart=/opt/gbn/.venv/bin/uvicorn app.main:app --host ${GBN_HOST:-0.0.0.0} --port ${GBN_PORT:-8100}
+ExecStart=/opt/gbn/.venv/bin/uvicorn app.main:app --host ${GBN_HOST} --port ${GBN_PORT}
 Restart=on-failure
 RestartSec=3
 

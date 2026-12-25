@@ -46,3 +46,6 @@ When you rename an identity string, update this section in the same PR.
 | Delayed scores | `/delayed-scores` | `central_client._delayed_scores_url` |
 | Teams (Central) | `/teams` | `central_client._teams_url` |
 | Game state | `/game-state` | `central_client._game_state_url` |
+| Event details (MCS-owned) | `/events/{id}/details`, `?copy_details_from=` | `main.py`, `event_details.py` |
+| Event details store | `/opt/mcs/event_details.db` / `MCS_EVENT_DETAILS_DB` | `event_details.DEFAULT_DB` |
+| Wire contract | `alleycat.mcs.v1` in `docs/mcs.proto` | `mcs_pb/` (generated), `mcs_wire.PROTOBUF` |

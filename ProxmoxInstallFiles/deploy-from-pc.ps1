@@ -13,8 +13,14 @@
 #   -Yes         Do not ask before deploying
 #   -NoRestart   Copy the files but do not restart Home Assistant
 #   -SkipBuild   Use the panel files as they are instead of rebuilding them
+#   -AllowRevert Deploy even though the venue runs commits this branch does not have
 #
 # Uncommitted changes ARE deployed.
+#
+# Before uploading it compares the commit the venue last recorded with this branch.
+# If the venue runs work this branch lacks (another app's branch, or a newer main),
+# it lists what would be reverted and stops. Merge or rebase onto that work first,
+# narrow the deploy with -Only, or pass -AllowRevert.
 param(
   [string]$ProxmoxHost = "192.168.1.10",
   [string]$HomeAssistantHost = "192.168.1.182",
@@ -23,7 +29,8 @@ param(
   [switch]$Check,
   [switch]$Yes,
   [switch]$NoRestart,
-  [switch]$SkipBuild
+  [switch]$SkipBuild,
+  [switch]$AllowRevert
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,6 +53,65 @@ foreach ($name in $Only) {
 foreach ($tool in "git", "ssh", "scp") {
   if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "$tool is not installed or not on PATH." }
 }
+
+# Component a repo path deploys as, or "" when a deploy from this branch leaves it alone.
+function Get-DeployComponent([string]$Path) {
+  $top = ($Path -split "/")[0..1] -join "/"
+  if ($Path -like "Apps/*" -and -not (Test-Path (Join-Path $Repo $top))) { return "" }  # app not on this branch: untouched
+  switch -Wildcard ($Path) {
+    "Apps/Master_Control_Server/Server_Component/*" { return "mcs" }
+    "Apps/AlleycatTV/Server_Component/*" { return "alleycattv" }
+    "Apps/Galactic_Bounty_Network/Server_Component/*" { return "gbn" }
+    "Apps/Net_Time/Server_Component/*" { return "net_time" }
+    "Apps/*/HA_Component/custom_components/*" { return "ha" }
+    "Apps/*/HA_Component/www/*" { return "ha" }
+    "Libraries/*/HA_Component/*" { return "ha" }
+    "HomeAssist/*" { return "ha" }
+    "ProxmoxInstallFiles/*" { return "scripts" }
+  }
+  return ""
+}
+
+# Stop before deploying an older copy of work the venue already runs.
+function Assert-NoRevert {
+  $ErrorActionPreference = "Continue"  # git and ssh write to stderr; 5.1 turns that into errors under Stop
+  Write-Host "==> Comparing the venue's code with this branch"
+  # Parsed here: Windows PowerShell drops inner quotes from native command arguments.
+  $raw = (ssh $Remote "cat /root/mission-control-install-state.json" 2>$null) -join "`n"
+  $venue = ""
+  if ($LASTEXITCODE -eq 0 -and $raw) { try { $venue = [string](ConvertFrom-Json $raw).commit } catch { $venue = "" } }
+  if (-not $venue) { Write-Host "    The venue has no recorded commit; skipping this check."; return }
+  $venue = ($venue.Trim() -replace "-uncommitted$", "")
+  if ($venue -notmatch '^[0-9a-f]{7,40}$') { Write-Host "    The venue records '$venue', not a commit; skipping this check."; return }
+
+  git -C $Repo cat-file -e "$venue^{commit}" 2>$null
+  if ($LASTEXITCODE -ne 0) { git -C $Repo fetch -q origin; git -C $Repo cat-file -e "$venue^{commit}" 2>$null }
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "The venue runs commit $venue, which is not in this repo or on GitHub. Deploying may revert work that was never pushed."
+    if (-not $AllowRevert) { throw "Stopped. Push that work first, or pass -AllowRevert." }
+    return
+  }
+  git -C $Repo merge-base --is-ancestor $venue HEAD
+  if ($LASTEXITCODE -eq 0) { return }
+
+  $base = git -C $Repo merge-base HEAD $venue
+  $missing = @(git -C $Repo log --format="%h %s" "HEAD..$venue")
+  $parts = @(git -C $Repo diff --name-only $base $venue | ForEach-Object { Get-DeployComponent $_ } |
+    Where-Object { $_ -and (-not $Only.Count -or $Only -contains $_) } | Sort-Object -Unique)
+  if (-not $parts.Count) {
+    Write-Host "    The venue runs $($missing.Count) commit(s) this branch lacks, but none in the parts being deployed."
+    return
+  }
+  Write-Host ""
+  Write-Warning "The venue runs $($missing.Count) commit(s) this branch does not have:"
+  $missing | Select-Object -First 10 | ForEach-Object { Write-Host "      $_" }
+  if ($missing.Count -gt 10) { Write-Host "      ... and $($missing.Count - 10) more" }
+  Write-Host "    Deploying would put these parts back to this branch's older copy: $($parts -join ', ')"
+  Write-Host "    Merge or rebase onto that work (git pull --rebase origin main), or limit the deploy with -Only."
+  if (-not $AllowRevert) { throw "Stopped before changing anything. Pass -AllowRevert to deploy anyway." }
+}
+
+Assert-NoRevert
 
 if (-not $SkipBuild) {
   Write-Host "==> Building panels"
