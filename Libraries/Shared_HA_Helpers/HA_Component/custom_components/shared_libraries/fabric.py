@@ -1,11 +1,14 @@
 """MQTT fabric presence — status/LWT → HA devices and presence entities.
 
-Reusable by Digital Node Nexus (``dnn``) and later AlleycatTV (``tv``).
+Reusable by Data Node Nexus (``dnn`` FDNs, ``rdn`` RDNs) and AlleycatTV (``tv``).
 
 Design contracts
 ----------------
 - Status and LWT create a Home Assistant device and a presence entity
   (``online`` / ``offline`` / ``unknown``).
+- Presence comes only from the plain status topic. A kind may also report
+  telemetry on ``mc/{kind}/status/{id}/pb``; it decorates a device that
+  presence created and never creates one or marks it online.
 - Integrations do not open a private MQTT client; this module uses
   ``shared_libraries.mqtt.async_subscribe``.
 - Calling integrations own the config entry id passed into
@@ -22,6 +25,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
 
 from .mqtt import async_subscribe, mc_topic
 
@@ -35,6 +39,24 @@ _VALID_PRESENCE = frozenset({PRESENCE_ONLINE, PRESENCE_OFFLINE, PRESENCE_UNKNOWN
 
 # hass.data[DOMAIN]["presence"][kind] → PresenceTracker
 DATA_PRESENCE = "presence"
+
+# Telemetry sits beside presence: mc/{kind}/status/{device_id}/pb
+TELEMETRY_SEGMENT = "pb"
+
+# Kinds that share an HA domain with another kind. Their ids are prefixed in HA
+# so RDN "07" and an FDN "07" (both data_node_nexus) stay separate devices.
+_PREFIXED_KINDS = frozenset({"rdn"})
+
+# payload -> normalised report, or None when it cannot be read
+TelemetryParser = Callable[[bytes | str], dict[str, Any] | None]
+
+# (device_id, presence) on every status message; presence None = forgotten
+PresenceListener = Callable[[str, str | None], None]
+
+
+def registry_device_id(kind: str, device_id: str) -> str:
+    """Return the id used in HA's device registry and entity ids."""
+    return f"{kind}_{device_id}" if kind in _PREFIXED_KINDS else device_id
 
 
 def _slug_device_id(device_id: str) -> str:
@@ -106,6 +128,23 @@ def device_id_from_status_topic(kind: str, topic: str) -> str | None:
     return device_id
 
 
+def device_id_from_telemetry_topic(kind: str, topic: str) -> str | None:
+    """Extract device_id from ``mc/{kind}/status/{device_id}/pb``."""
+    suffix = f"/{TELEMETRY_SEGMENT}"
+    if not topic.endswith(suffix):
+        return None
+    return device_id_from_status_topic(kind, topic[: -len(suffix)])
+
+
+@dataclass
+class TelemetryReport:
+    """Latest telemetry report from one endpoint."""
+
+    data: dict[str, Any]
+    # Arrival time (ISO). None for a retained replay: its real age is unknown.
+    received_at: str | None
+
+
 @dataclass
 class PresenceDevice:
     """Tracked fabric endpoint."""
@@ -128,6 +167,9 @@ class PresenceTracker:
         manufacturer: str = "Alleycat",
         model: str | None = None,
         name_prefix: str | None = None,
+        telemetry_parser: TelemetryParser | None = None,
+        telemetry_attributes: tuple[str, ...] = (),
+        on_presence: PresenceListener | None = None,
     ) -> None:
         self.hass = hass
         self.kind = kind
@@ -136,6 +178,13 @@ class PresenceTracker:
         self.manufacturer = manufacturer
         self.model = model or kind.upper()
         self.name_prefix = name_prefix or kind.upper()
+        self._telemetry_parser = telemetry_parser
+        # Only these go on the entity. Reports arrive every few seconds, and a
+        # changing counter in the attributes would write a recorder row each time.
+        self._telemetry_attributes = telemetry_attributes
+        self._on_presence = on_presence
+        self._telemetry: dict[str, TelemetryReport] = {}
+        self._unreadable: set[str] = set()
         self._devices: dict[str, PresenceDevice] = {}
         # After forget, ignore offline/empty status echoes until a real online.
         self._forgotten: set[str] = set()
@@ -151,19 +200,36 @@ class PresenceTracker:
             {
                 "device_id": device.device_id,
                 "presence": device.presence,
-                "entity_id": presence_entity_id(self.domain, device.device_id),
+                "entity_id": self._entity_id(device.device_id),
                 **device.attributes,
+                **self._telemetry_fields(device.device_id),
             }
             for device in sorted(
                 self._devices.values(), key=lambda item: item.device_id
             )
         ]
 
+    def _entity_id(self, device_id: str) -> str:
+        return presence_entity_id(
+            self.domain, registry_device_id(self.kind, device_id)
+        )
+
+    def _telemetry_fields(self, device_id: str) -> dict[str, Any]:
+        """Full latest report for panels; empty for kinds without telemetry."""
+        if self._telemetry_parser is None:
+            return {}
+        report = self._telemetry.get(device_id)
+        return {
+            "telemetry": report.data if report else None,
+            "last_report_at": report.received_at if report else None,
+        }
+
     async def async_forget_device(self, device_id: str) -> bool:
         """Remove a fabric device so its id can be reused or retired.
 
         Clears the in-memory tracker entry, HA device registry row, presence
-        state, and the retained ``mc/{kind}/status/{device_id}`` topic. Offline
+        state, and the retained ``mc/{kind}/status/{device_id}`` topic (plus its
+        ``/pb`` telemetry for kinds that report it). Offline
         or empty MQTT echoes are ignored until the device publishes online again.
         """
         device_id = (device_id or "").strip()
@@ -172,13 +238,17 @@ class PresenceTracker:
 
         self._forgotten.add(device_id)
         self._devices.pop(device_id, None)
+        self._telemetry.pop(device_id, None)
+        self._unreadable.discard(device_id)
 
         registry = dr.async_get(self.hass)
-        device = registry.async_get_device(identifiers={(self.domain, device_id)})
+        device = registry.async_get_device(
+            identifiers={(self.domain, registry_device_id(self.kind, device_id))}
+        )
         if device is not None:
             registry.async_remove_device(device.id)
 
-        entity_id = presence_entity_id(self.domain, device_id)
+        entity_id = self._entity_id(device_id)
         if self.hass.states.get(entity_id) is not None:
             self.hass.states.async_remove(entity_id)
 
@@ -194,6 +264,19 @@ class PresenceTracker:
             qos=1,
             retain=True,
         )
+        if self._telemetry_parser is not None:
+            await async_publish(
+                self.hass,
+                self.kind,
+                "status",
+                device_id,
+                TELEMETRY_SEGMENT,
+                payload=b"",
+                qos=1,
+                retain=True,
+            )
+        if self._on_presence is not None:
+            self._on_presence(device_id, None)
         _LOGGER.info(
             "fabric presence: forgot device %s/%s (domain %s)",
             self.kind,
@@ -215,6 +298,8 @@ class PresenceTracker:
         def _on_message(msg: Any) -> None:
             self._handle_message(msg)
 
+        # Telemetry may be binary, so take raw bytes for kinds that report it.
+        raw = {"encoding": None} if self._telemetry_parser is not None else {}
         self._unsub = await async_subscribe(
             self.hass,
             self.kind,
@@ -222,6 +307,7 @@ class PresenceTracker:
             "#",
             callback=_on_message,
             qos=1,
+            **raw,
         )
         _LOGGER.debug(
             "fabric presence: tracking mc/%s/status/# for domain %s",
@@ -239,6 +325,13 @@ class PresenceTracker:
     def _handle_message(self, msg: Any) -> None:
         topic = getattr(msg, "topic", "") or ""
         payload = getattr(msg, "payload", None)
+        if self._telemetry_parser is not None:
+            reporter = device_id_from_telemetry_topic(self.kind, topic)
+            if reporter is not None:
+                self._handle_telemetry(
+                    reporter, payload, bool(getattr(msg, "retain", False))
+                )
+                return
         device_id = device_id_from_status_topic(self.kind, topic)
         if device_id is None:
             _LOGGER.debug("fabric presence: ignoring topic %s", topic)
@@ -274,6 +367,41 @@ class PresenceTracker:
         self._apply_presence(device_id, presence, attributes)
 
     @callback
+    def _handle_telemetry(
+        self, device_id: str, payload: bytes | str | None, retained: bool
+    ) -> None:
+        """Store a report. Presence decides whether the device exists."""
+        if device_id in self._forgotten:
+            return
+        if not payload:
+            # The retained report was cleared.
+            self._telemetry.pop(device_id, None)
+        else:
+            current = self._telemetry.get(device_id)
+            if retained and current is not None and current.received_at:
+                # A broker replay must not replace a report we saw arrive.
+                return
+            data = self._telemetry_parser(payload)
+            if data is None:
+                if device_id not in self._unreadable:
+                    self._unreadable.add(device_id)
+                    _LOGGER.warning(
+                        "fabric telemetry: unreadable report from %s/%s, "
+                        "starts with %r",
+                        self.kind,
+                        device_id,
+                        payload[:24],
+                    )
+                return
+            self._unreadable.discard(device_id)
+            self._telemetry[device_id] = TelemetryReport(
+                data, None if retained else dt_util.utcnow().isoformat()
+            )
+        # Retained topics replay in any order; wait for presence if it is later.
+        if device_id in self._devices:
+            self._write_device(self._devices[device_id])
+
+    @callback
     def _apply_presence(
         self,
         device_id: str,
@@ -287,25 +415,37 @@ class PresenceTracker:
 
         tracked.presence = presence
         tracked.attributes = attributes
+        self._write_device(tracked)
+        if self._on_presence is not None:
+            self._on_presence(device_id, presence)
+
+    @callback
+    def _write_device(self, tracked: PresenceDevice) -> None:
+        """Mirror a tracked device into the device registry and its entity."""
+        device_id = tracked.device_id
+        report = self._telemetry.get(device_id)
+        data = report.data if report else {}
+        firmware = data.get("firmware")
 
         registry = dr.async_get(self.hass)
         registry.async_get_or_create(
             config_entry_id=self.config_entry_id,
-            identifiers={(self.domain, device_id)},
+            identifiers={(self.domain, registry_device_id(self.kind, device_id))},
             manufacturer=self.manufacturer,
             model=self.model,
             name=f"{self.name_prefix} {device_id}",
+            **({"sw_version": firmware} if firmware else {}),
         )
 
-        entity_id = presence_entity_id(self.domain, device_id)
         self.hass.states.async_set(
-            entity_id,
-            presence,
+            self._entity_id(device_id),
+            tracked.presence,
             {
                 "friendly_name": f"{self.name_prefix} {device_id} presence",
                 "device_class": "enum",
                 "options": [PRESENCE_ONLINE, PRESENCE_OFFLINE, PRESENCE_UNKNOWN],
-                **attributes,
+                **tracked.attributes,
+                **{k: data[k] for k in self._telemetry_attributes if k in data},
             },
         )
 
@@ -319,8 +459,16 @@ async def async_start_presence_tracking(
     manufacturer: str = "Alleycat",
     model: str | None = None,
     name_prefix: str | None = None,
+    telemetry_parser: TelemetryParser | None = None,
+    telemetry_attributes: tuple[str, ...] = (),
+    on_presence: PresenceListener | None = None,
 ) -> PresenceTracker:
-    """Start (or return existing) presence tracking for ``mc/{kind}/status/#``."""
+    """Start (or return existing) presence tracking for ``mc/{kind}/status/#``.
+
+    ``telemetry_parser`` turns on ``mc/{kind}/status/{id}/pb`` reports. The
+    owning app supplies it because the app, not the fabric, owns its payloads.
+    ``on_presence`` is called with each status message, and with None on forget.
+    """
     from .const import DOMAIN
 
     store = hass.data.setdefault(DOMAIN, {})
@@ -338,6 +486,9 @@ async def async_start_presence_tracking(
         manufacturer=manufacturer,
         model=model,
         name_prefix=name_prefix,
+        telemetry_parser=telemetry_parser,
+        telemetry_attributes=telemetry_attributes,
+        on_presence=on_presence,
     )
     await tracker.async_start()
     by_kind[kind] = tracker

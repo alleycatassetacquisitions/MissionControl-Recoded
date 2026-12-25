@@ -1,0 +1,67 @@
+// COPY — the SoR is lib/alleycat-server/proto/rdn-config.proto in the pdn firmware
+// repo (copied at 01baddf). Change it there first, then update this copy and the
+// RdnConfig schema in shared_libraries/mc_codec.py together.
+//
+// Ahead of that commit: the meaning of an empty time_server. Copy the file again
+// once that firmware is pushed.
+
+syntax = "proto3";
+
+package alleycat.rdn;
+
+// The settings the backend holds for one relay data node (RDN).
+// One file per RDN message: this one holds RdnConfig only.
+//
+// Owned by this repository, not synced from alleycat-rs. Consumers take a copy.
+// Field numbers are permanent: add new fields with new numbers, and reserve the
+// number and name of any field that is removed.
+//
+// A setting belongs here only when an operator changes it during an event and
+// both the firmware and the backend already act on it. Anything that is the
+// same for every node all event long is a firmware constant, not a setting.
+
+// How one RDN should currently behave.
+//
+// The backend publishes one per node, retained, on
+// mc/rdn/desired/device/{node}/config, where {node} is the node id as two
+// digits.
+//
+// The message is the whole truth. The backend sends every setting every time,
+// and the node runs exactly what the message says:
+//   - Nothing carries over from an earlier message. A setting at its zero value
+//     (false, 0, empty) means "off" or "none", whether it was sent or not.
+//   - The node applies whatever is retained, when it arrives, without a
+//     restart. It does not compare versions.
+//   - An empty payload is a message with every setting at zero and version 0.
+//   - The node keeps the last message it applied across restarts, and runs on
+//     it until the broker delivers one.
+//   - It reports the version it runs in RdnStatus.config_version.
+//
+// Every field has a fixed upper size (see rdn-config.options), so the encoded
+// message never exceeds alleycat_rdn_RdnConfig_size bytes.
+message RdnConfig {
+  // Removed 2026-12-24, before any event used them. The child limit, depth
+  // limit and status interval are firmware constants (4, 3 and 5 s). The rest
+  // return, with new numbers, when the feature that reads them is built.
+  reserved 11, 30, 31, 41, 43, 50, 70;
+  reserved "game_rules_version", "hello_interval_ms", "status_interval_s", "max_children",
+           "max_depth", "record_rate_limit", "log_level";
+
+  // A label the writer changes whenever a setting changes. The node only
+  // echoes it back. 0 is reserved for "no config".
+  uint32 version = 1;
+
+  // The event in progress, a 16-byte UUID. Empty or all zeroes: no event.
+  bytes event_id = 10;
+
+  // Address of the NTP server, as an IPv4 address in text ("192.168.1.20").
+  // At most 64 characters. Empty: use the address the firmware was built with, if
+  // any.
+  string time_server = 20;
+
+  // True holds the tree still: the node changes parent only on losing one.
+  bool frozen = 40;
+
+  // Node id of the parent this node must use. 0: not pinned.
+  uint32 pinned_parent = 42;
+}

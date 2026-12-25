@@ -10,9 +10,9 @@ What Mission Control used, skipped, and deferred for Phase 10 (Lit + TypeScript 
 | **Lit + TypeScript**                              | HA’s own frontend stack. One typed `McPanelBase` (`Libraries/Shared_HA_Helpers/panel_kit`) with a Vite/esbuild build to static `www/`. Same design tokens and feedback helpers as the pre-Lit kit.   |
 | **Vite + esbuild**                                | Workstation build only; HAOS never runs Node. `mc-panel.js` embeds Lit once; feature panels are IIFE bundles that extend `window.McPanel.Base`.                                                      |
 | **HACS custom-sidebar**                           | Proven in ProjectMissionControl for renaming the sidebar/header. Needs both `HomeAssist/www/custom-sidebar-config.yaml` (`title: "Mission Control"`) **and** `/hacsfiles/custom-sidebar/custom-sidebar-plugin.js` on `frontend.extra_module_url` (YAML alone does nothing). |
-| **HACS card-mod**                                 | Required for Alleycat theme `card-mod-theme` / `card-mod-root` / `card-mod-card` / `card-mod-view` scanline and card chrome on Lovelace.                                                             |
+| **HACS card-mod**                                 | Required for Alleycat theme `card-mod-theme` / `card-mod-root` / `card-mod-card` header and card chrome on Lovelace.                                                                                 |
 | **Alleycat HA theme**                             | Port of `ProjectMissionControl/.../themes/alleycat.yaml` → `HomeAssist/themes/alleycat.yaml`. Cyan `#00e5ff`, magenta `#ff2bd6`, dark surfaces, Share Tech Mono, HA 2026 form tokens + `modes.dark`. |
-| **alleycat-scanlines.js**                         | Extra CRT overlay + dark native `<input>` fills (not expressible in theme YAML alone). Loaded via `frontend.extra_module_url`.                                                                       |
+| **alleycat-scanlines.js**                         | The only CRT scanline overlay (dashboards and panels get the same level; do not add more in the theme or panels) + dark native `<input>` fills. Loaded via `frontend.extra_module_url`. |
 | **McPanel shared chrome**                         | Folded former `alleycat-panel.css` neon header/card rules into Lit `sharedStyles` so every panel shares one Alleycat look without a second competing stylesheet as the source of truth.              |
 | **HA Areas**                                      | Already the venue placement model (Phase 7 Broadcast Group Controller).                                                                                                                              |
 | **HA Core Proxmox VE**                            | Already owns monitoring sensors/buttons (Phase 9); Bug Buster stays console + MQTT spy + companion health + device logs (via MCS).                                                                   |
@@ -37,7 +37,7 @@ What Mission Control used, skipped, and deferred for Phase 10 (Lit + TypeScript 
 | **home-assistant-js-websocket as a panel dependency** | Panels still use `hass.callWS` / `hass.callService`. Typed WS client stays optional until a panel outgrows those wrappers.                                |
 | **Stock / light HA theme**                            | Rejected for in-universe ops; Alleycat cyberpunk is the product look.                                                                                     |
 | **Sidebar title “Alleycat Registration”**             | Legacy ProjectMissionControl title. Product name is **Mission Control**.                                                                                  |
-| **Second neon stylesheet as SoR**                     | Per-app `alleycat-panel.css` copies may remain as optional `@import` on large legacyPaint panels; McPanel Lit styles are the shared contract.             |
+| **Second neon stylesheet as SoR**                     | Per-app `alleycat-panel.css` copies are removed. McPanel Lit styles plus `panel_kit/src/shared/layout.ts` are the shared contract.             |
 
 
 

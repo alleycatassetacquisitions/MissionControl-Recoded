@@ -86,9 +86,13 @@ for key, meta in remote_comps.items():
     if want and want != have:
         changed.append(key)
 
+installed_release = state.get("release") or ""
 result = {
     "status": "update_available" if changed else "up_to_date",
-    "installed_release": state.get("release"),
+    "installed_release": installed_release,
+    "installed_commit": state.get("commit"),
+    # deploy-from-pc.ps1 records releases as local-<time>: unreleased work is running.
+    "installed_is_local": installed_release.startswith("local-"),
     "latest_release": remote.get("release"),
     "latest_published_at": remote.get("created_at"),
     "last_updated_at": state.get("last_updated_at"),

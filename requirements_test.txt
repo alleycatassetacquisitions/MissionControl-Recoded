@@ -8,6 +8,10 @@
 
 pytest==9.0.3
 pytest-homeassistant-custom-component==0.13.346
+# Pinned to the version HA 2026.7.2 ships (its package_constraints.txt). The test
+# plugin patches habluetooth.util.recover_adapter, which newer releases dropped.
+# Update together with the HA pin above.
+habluetooth==6.26.5
 pytest-cov==7.1.0
 
 # Phase 4 — MCS server test client (FastAPI + httpx).

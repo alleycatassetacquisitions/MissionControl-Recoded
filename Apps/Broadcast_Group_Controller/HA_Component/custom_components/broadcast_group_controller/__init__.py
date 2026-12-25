@@ -8,6 +8,7 @@ Design contracts:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 
@@ -23,15 +24,20 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
+    DEFAULT_FORCE_ACK_TIMEOUT,
     DOMAIN,
     KIND_DOMAIN,
+    KIND_RDN,
+    KIND_TV,
     SERVICE_CLEAR_BROADCAST_GROUP,
+    SERVICE_FORCE_REPUBLISH_MEMBERSHIP,
     SERVICE_REMOVE_DEVICE,
     SERVICE_SET_AREA,
     SERVICE_SET_BROADCAST_GROUP,
     STORAGE_KEY,
     STORAGE_VERSION,
     SUPPORTED_KINDS,
+    WS_FORCE_REPUBLISH_MEMBERSHIP,
     WS_GET_MEMBERSHIP,
     WS_LIST_AREAS,
     WS_LIST_BROADCAST_GROUPS,
@@ -42,26 +48,21 @@ _LOGGER = logging.getLogger(__name__)
 
 CONFIG_SCHEMA = cv.empty_config_schema(DOMAIN)
 
-try:
-    from custom_components.shared_libraries.fabric import (
-        PRESENCE_ONLINE,
-        device_id_from_status_topic,
-        get_presence_tracker,
-        parse_presence_payload,
-    )
-    from custom_components.shared_libraries.mqtt import (
-        async_ensure_mqtt,
-        async_publish,
-        async_subscribe,
-    )
-except ImportError:  # pragma: no cover
-    PRESENCE_ONLINE = "online"  # type: ignore[assignment]
-    device_id_from_status_topic = None  # type: ignore[assignment]
-    get_presence_tracker = None  # type: ignore[assignment]
-    parse_presence_payload = None  # type: ignore[assignment]
-    async_ensure_mqtt = None  # type: ignore[assignment]
-    async_publish = None  # type: ignore[assignment]
-    async_subscribe = None  # type: ignore[assignment]
+from custom_components.shared_libraries.fabric import (
+    PRESENCE_ONLINE,
+    TELEMETRY_SEGMENT,
+    device_id_from_status_topic,
+    get_presence_tracker,
+    parse_presence_payload,
+    registry_device_id,
+)
+from custom_components.shared_libraries.http import async_request
+from custom_components.shared_libraries.mqtt import (
+    async_ensure_mqtt,
+    async_publish,
+    async_subscribe,
+    resolve_cmd_segments,
+)
 
 
 _KIND_DEVICE = {
@@ -78,6 +79,14 @@ _SET_BG_SCHEMA = vol.Schema(
     }
 )
 _CLEAR_BG_SCHEMA = vol.Schema(_KIND_DEVICE)
+_FORCE_REPUBLISH_SCHEMA = vol.Schema(
+    {
+        **_KIND_DEVICE,
+        vol.Optional("timeout", default=DEFAULT_FORCE_ACK_TIMEOUT): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=60)
+        ),
+    }
+)
 _REMOVE_DEVICE_SCHEMA = vol.Schema(_KIND_DEVICE)
 
 
@@ -127,7 +136,9 @@ async def _write_area(
     if not domain:
         return
     registry = dr.async_get(hass)
-    device = registry.async_get_device(identifiers={(domain, device_id)})
+    device = registry.async_get_device(
+        identifiers={(domain, registry_device_id(kind, device_id))}
+    )
     if device:
         registry.async_update_device(device.id, area_id=area_id or None)
 
@@ -141,18 +152,14 @@ async def _publish_membership(
     with ``broadcast_group_id: null`` so the broker topic is overwritten and
     late subscribers do not keep a stale group.
     """
-    if async_publish is None:
-        _LOGGER.error("BGC: shared_libraries.mqtt not available")
-        return
     payload = json.dumps(
         {"broadcast_group_id": broadcast_group_id or None}
     ).encode("utf-8")
+    segments = resolve_cmd_segments(device_id=device_id)
     await async_publish(
         hass,
         kind,
-        "cmd",
-        "device",
-        device_id,
+        *segments,
         "membership",
         payload=payload,
         qos=1,
@@ -164,15 +171,11 @@ async def _clear_retained_membership(
     hass: HomeAssistant, kind: str, device_id: str
 ) -> None:
     """Wipe the retained membership topic entirely (empty payload)."""
-    if async_publish is None:
-        _LOGGER.error("BGC: shared_libraries.mqtt not available")
-        return
+    segments = resolve_cmd_segments(device_id=device_id)
     await async_publish(
         hass,
         kind,
-        "cmd",
-        "device",
-        device_id,
+        *segments,
         "membership",
         payload=b"",
         qos=1,
@@ -182,8 +185,6 @@ async def _clear_retained_membership(
 
 def _presence_for(hass: HomeAssistant, kind: str, device_id: str) -> str:
     """Return current fabric presence, or unknown if not tracked."""
-    if get_presence_tracker is None:
-        return "unknown"
     tracker = get_presence_tracker(hass, kind)
     if tracker is None:
         return "unknown"
@@ -259,11 +260,33 @@ async def async_remove_fabric_device(
                     qos=1,
                     retain=True,
                 )
+                if kind == KIND_RDN:
+                    await async_publish(
+                        hass,
+                        kind,
+                        "status",
+                        device_id,
+                        TELEMETRY_SEGMENT,
+                        payload=b"",
+                        qos=1,
+                        retain=True,
+                    )
+                    await async_publish(
+                        hass,
+                        kind,
+                        "desired",
+                        "device",
+                        device_id,
+                        "config",
+                        payload=b"",
+                        qos=1,
+                        retain=True,
+                    )
             registry = dr.async_get(hass)
             domain = KIND_DOMAIN.get(kind)
             if domain:
                 device = registry.async_get_device(
-                    identifiers={(domain, device_id)}
+                    identifiers={(domain, registry_device_id(kind, device_id))}
                 )
                 if device is not None:
                     registry.async_remove_device(device.id)
@@ -287,6 +310,117 @@ async def _republish_stored_membership(
         bg,
     )
     await _publish_membership(hass, kind, device_id, bg)
+
+
+async def _wait_tv_membership_ack(
+    hass: HomeAssistant,
+    device_id: str,
+    expected_bg: str,
+    timeout: float,
+) -> bool:
+    """Wait until Pi status JSON reports the expected broadcast_group_id."""
+    loop = asyncio.get_running_loop()
+    done: asyncio.Future[bool] = loop.create_future()
+
+    @callback
+    def _on_status_json(msg) -> None:
+        if done.done():
+            return
+        raw = getattr(msg, "payload", None) or b""
+        try:
+            if isinstance(raw, bytes):
+                text = raw.decode("utf-8") or "{}"
+            else:
+                text = str(raw) or "{}"
+            data = json.loads(text)
+        except Exception:  # noqa: BLE001
+            return
+        if not isinstance(data, dict):
+            return
+        got = (data.get("broadcast_group_id") or "").strip()
+        if got == expected_bg:
+            done.set_result(True)
+
+    if async_subscribe is None:
+        return False
+    unsub = await async_subscribe(
+        hass,
+        KIND_TV,
+        "status",
+        device_id,
+        "json",
+        callback=_on_status_json,
+        qos=0,
+    )
+    try:
+        await asyncio.wait_for(done, timeout=timeout)
+        return True
+    except asyncio.TimeoutError:
+        return False
+    finally:
+        try:
+            unsub()
+        except Exception:  # noqa: BLE001
+            pass
+
+
+async def async_force_republish_membership(
+    hass: HomeAssistant,
+    kind: str,
+    device_id: str,
+    *,
+    timeout: float = DEFAULT_FORCE_ACK_TIMEOUT,
+) -> dict:
+    """Force-republish Store membership; tv waits for status-JSON ack."""
+    device_id = (device_id or "").strip()
+    if not device_id:
+        raise HomeAssistantError("device_id is required")
+    if kind not in SUPPORTED_KINDS:
+        raise HomeAssistantError(f"Unsupported kind: {kind}")
+
+    mem = _get_entry(hass, kind, device_id)
+    bg = (mem.get("broadcast_group_id") or "").strip()
+    if not bg:
+        raise HomeAssistantError(
+            f"No stored Broadcast Group membership for {kind}/{device_id}"
+        )
+
+    presence = _presence_for(hass, kind, device_id)
+    if presence != PRESENCE_ONLINE:
+        raise HomeAssistantError(
+            f"Cannot force-republish {kind}/{device_id} while it is not online "
+            f"(presence={presence})"
+        )
+
+    await _publish_membership(hass, kind, device_id, bg)
+
+    if kind != KIND_TV:
+        return {
+            "kind": kind,
+            "device_id": device_id,
+            "broadcast_group_id": bg,
+            "republished": True,
+            "acked": None,
+            "ack_supported": False,
+            "detail": f"{kind} has no membership ack yet",
+        }
+
+    acked = await _wait_tv_membership_ack(hass, device_id, bg, timeout)
+    result = {
+        "kind": kind,
+        "device_id": device_id,
+        "broadcast_group_id": bg,
+        "republished": True,
+        "acked": acked,
+        "ack_supported": True,
+        "detail": "ok" if acked else f"no status-JSON ack within {timeout}s",
+    }
+    if not acked:
+        raise HomeAssistantError(
+            f"Membership republished for {kind}/{device_id} but ack timed out "
+            f"({timeout}s) waiting for status JSON"
+        )
+    return result
 
 
 async def _start_presence_republish(hass: HomeAssistant) -> None:
@@ -331,6 +465,9 @@ async def _start_presence_republish(hass: HomeAssistant) -> None:
             "#",
             callback=_on_status,
             qos=1,
+            # RDN telemetry under this wildcard is binary; HA would log a
+            # decode warning for every report.
+            encoding=None,
         )
         unsubs.append(unsub)
 
@@ -359,9 +496,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN]["membership"] = membership
     hass.data[DOMAIN]["entry_id"] = entry.entry_id
 
-    if async_ensure_mqtt is None:
-        _LOGGER.error("BGC: shared_libraries not available")
-        return False
 
     _register_services(hass)
     _register_ws(hass)
@@ -413,10 +547,23 @@ def _register_services(hass: HomeAssistant) -> None:
             hass, call.data["kind"], call.data["device_id"]
         )
 
+    async def handle_force_republish(call: ServiceCall) -> None:
+        await async_force_republish_membership(
+            hass,
+            call.data["kind"],
+            call.data["device_id"],
+            timeout=float(call.data.get("timeout") or DEFAULT_FORCE_ACK_TIMEOUT),
+        )
+
     for name, handler, schema in (
         (SERVICE_SET_AREA, handle_set_area, _SET_AREA_SCHEMA),
         (SERVICE_SET_BROADCAST_GROUP, handle_set_bg, _SET_BG_SCHEMA),
         (SERVICE_CLEAR_BROADCAST_GROUP, handle_clear_bg, _CLEAR_BG_SCHEMA),
+        (
+            SERVICE_FORCE_REPUBLISH_MEMBERSHIP,
+            handle_force_republish,
+            _FORCE_REPUBLISH_SCHEMA,
+        ),
         (SERVICE_REMOVE_DEVICE, handle_remove_device, _REMOVE_DEVICE_SCHEMA),
     ):
         if not hass.services.has_service(DOMAIN, name):
@@ -492,39 +639,29 @@ async def _list_broadcast_groups(hass: HomeAssistant) -> list[dict]:
     by_id: dict[str, dict] = {}
 
     try:
-        from custom_components.shared_libraries.http import async_request
-    except ImportError:  # pragma: no cover
-        async_request = None  # type: ignore[assignment]
-
-    if async_request is not None:
-        try:
-            resp = await async_request(
-                hass, "alleycattv", "GET", "/api/broadcast_groups/"
+        resp = await async_request(
+            hass, "alleycattv", "GET", "/api/broadcast_groups/"
+        )
+        if resp is not None and resp.status < 400:
+            rows = await resp.json()
+            if isinstance(rows, list):
+                for row in rows:
+                    if not isinstance(row, dict):
+                        continue
+                    gid = (row.get("broadcast_group_id") or "").strip()
+                    if not gid:
+                        continue
+                    by_id[gid] = {
+                        "broadcast_group_id": gid,
+                        "name": (row.get("name") or gid).strip() or gid,
+                        "source": "content",
+                    }
+        elif resp is not None:
+            _LOGGER.debug(
+                "BGC: content broadcast_groups HTTP %s", resp.status
             )
-            if resp is not None and resp.status < 400:
-                rows = await resp.json()
-                if isinstance(rows, list):
-                    for row in rows:
-                        if not isinstance(row, dict):
-                            continue
-                        gid = (
-                            row.get("broadcast_group_id")
-                            or row.get("zone_id")
-                            or ""
-                        ).strip()
-                        if not gid:
-                            continue
-                        by_id[gid] = {
-                            "broadcast_group_id": gid,
-                            "name": (row.get("name") or gid).strip() or gid,
-                            "source": "content",
-                        }
-            elif resp is not None:
-                _LOGGER.debug(
-                    "BGC: content broadcast_groups HTTP %s", resp.status
-                )
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.debug("BGC: could not list content broadcast groups: %s", err)
+    except Exception as err:  # noqa: BLE001
+        _LOGGER.debug("BGC: could not list content broadcast groups: %s", err)
 
     for mem in _membership_map(hass).values():
         gid = (mem.get("broadcast_group_id") or "").strip()
@@ -554,6 +691,33 @@ async def ws_get_membership(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], {"membership": _membership_map(hass)})
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_FORCE_REPUBLISH_MEMBERSHIP,
+        vol.Required("kind"): vol.In(list(SUPPORTED_KINDS)),
+        vol.Required("device_id"): cv.string,
+        vol.Optional("timeout", default=DEFAULT_FORCE_ACK_TIMEOUT): vol.All(
+            vol.Coerce(float), vol.Range(min=1, max=60)
+        ),
+    }
+)
+@websocket_api.async_response
+async def ws_force_republish_membership(
+    hass: HomeAssistant, connection, msg
+) -> None:
+    try:
+        result = await async_force_republish_membership(
+            hass,
+            msg["kind"],
+            msg["device_id"],
+            timeout=float(msg.get("timeout") or DEFAULT_FORCE_ACK_TIMEOUT),
+        )
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "force_republish_failed", str(err))
+        return
+    connection.send_result(msg["id"], result)
+
+
 @callback
 def _register_ws(hass: HomeAssistant) -> None:
     store = hass.data.setdefault(DOMAIN, {})
@@ -563,4 +727,5 @@ def _register_ws(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_list_areas)
     websocket_api.async_register_command(hass, ws_list_broadcast_groups)
     websocket_api.async_register_command(hass, ws_get_membership)
+    websocket_api.async_register_command(hass, ws_force_republish_membership)
     store["ws_registered"] = True

@@ -17,13 +17,13 @@ Each key maps to one external service. Other integrations call `get_url(hass, ke
 | `master_control_server` | Master Control Server | Registration (URL + `extra.token`) |
 | `central_primary` | Central Server · online | Master Control Server (via Registration push) |
 | `central_secondary` | Central Server · local | Master Control Server (via Registration push) |
-| `alleycattv` | AlleycatTV streaming server | AlleycatTV, Content Manager, Digital Node Nexus |
+| `alleycattv` | AlleycatTV streaming server | AlleycatTV, Content Manager, Data Node Nexus |
 | `gbn` | Galactic Bounty Network | GBN, Registration poster column |
 | `proxmox` | Proxmox | Bug Buster (URL + `extra.node` / `token_id` / `token_secret`) |
 | `rtsp` | Live RTSP | AlleycatTV live interrupt (`extra.label` / `extra.enabled`) |
 | `net_time` | Net Time | Attempt Online Sync, timezone dropdown, Offline Sync (`extra.token`); panel shows local wall time |
 
-> **Credentials live here.** MCS Bearer (`extra.token` on `master_control_server`), Net Time Bearer (`extra.token` on `net_time`), and Proxmox API tokens (`extra.token_id` / `extra.token_secret` on `proxmox`) are Core Configurator fields. Paste the same Proxmox token into HA Core **Proxmox VE** for monitoring entities. Bug Buster is Proxmox console, MQTT spy, and companion health — it does not own tokens. RTSP camera/encoder URLs also live here (not in AlleycatTV Content Manager).
+> **Credentials live here.** MCS Bearer (`extra.token` on `master_control_server`), Net Time Bearer (`extra.token` on `net_time`), and Proxmox API tokens (`extra.token_id` / `extra.token_secret` on `proxmox`) are Core Configurator fields. Saving a complete Proxmox URL + `user@realm!name` token one-shots HA Core **Proxmox VE** for monitoring (skipped if that host already has an entry). Bug Buster is Proxmox console, MQTT spy, and companion health — it does not own tokens. RTSP camera/encoder URLs also live here (not in AlleycatTV Content Manager).
 
 ---
 
@@ -49,8 +49,9 @@ HA_Component/custom_components/core_configurator/
 | `const.py` | `DOMAIN`, service keys, `SERVICE_CATALOG`, `YAML_KEYS` |
 | `urlutil.py` | `normalize_url`, `empty_services`, `services_from_mapping` (incl. MCS token) |
 | `helpers.py` | `get_url`, `get_extra`, `catalog_public`, `save_services`, `apply_service` |
+| `proxmoxve_bootstrap.py` | One-shot Core `proxmoxve` entry from CC Proxmox URL/token (D10) |
 | `config_flow.py` | One-time setup form; `async_step_import` for YAML seed; single-instance |
-| `__init__.py` | Setup, websocket commands, fires `core_configurator_updated` |
+| `__init__.py` | Setup, websocket commands, fires `core_configurator_updated`, schedules Proxmox VE bootstrap |
 | `strings.json` | UI labels and abort messages |
 
 ### JS panel
@@ -62,7 +63,7 @@ HA_Component/www/core_configurator/
 | File | Purpose |
 |---|---|
 | `core-configurator-client.js` | `window.CoreConfigurator.{getUrl, getServices, setService, subscribe}` |
-| `core-configurator-panel.js` | Service cards; sensitive extras use password inputs |
+| `core-configurator-panel.js` | Service list in the sidebar, one service per page; sensitive extras use password inputs |
 
 ---
 
@@ -154,3 +155,39 @@ Requires `requirements_test.txt` at repo root. CI runs via `.github/workflows/te
 
 - Shared HTTP / MQTT helpers: [`Libraries/Shared_HA_Helpers/README.md`](../../Libraries/Shared_HA_Helpers/README.md)
 - MCS deploy: [`Docs/Master Control Server Config Steps.md`](../../Docs/Master%20Control%20Server%20Config%20Steps.md) (installer script)
+
+---
+
+## Syntax
+
+Stable identity strings for Ctrl+F rename / debug. Prefer changing the named
+constant, then searching for leftover literals.
+
+When you rename an identity string, update this section and `const.py` in the same PR.
+
+### Rename blast radius
+
+| Change this | Also touches |
+|---|---|
+| Domain `core_configurator` | HA `custom_components/` folder, `manifest.json`, `www/core_configurator/`, event name `core_configurator_updated`, every integration that lists it as a dependency |
+| Event `core_configurator_updated` | Every integration that subscribes to resync (Registration, AlleycatTV, DNN, etc.) |
+| Any service key string (`master_control_server`, `alleycattv`, …) | All integrations that call `get_url(hass, key)` / `get_extra(hass, key, …)` using that key, plus the matching `KEY_*` constant in every consumer const.py |
+
+### Identity checklist
+
+| Kind | Exact string | Constant / source |
+|---|---|---|
+| HA domain | `core_configurator` | `DOMAIN` in `const.py` |
+| Updated event | `core_configurator_updated` | `EVENT_UPDATED` in `const.py` |
+| CC key — MCS | `master_control_server` | `KEY_MASTER_CONTROL_SERVER` in `const.py` |
+| CC key — Central primary | `central_primary` | `KEY_CENTRAL_PRIMARY` in `const.py` |
+| CC key — Central secondary | `central_secondary` | `KEY_CENTRAL_SECONDARY` in `const.py` |
+| CC key — AlleycatTV | `alleycattv` | `KEY_ALLEYCATTV` in `const.py` |
+| CC key — GBN | `gbn` | `KEY_GBN` in `const.py` |
+| CC key — Proxmox | `proxmox` | `KEY_PROXMOX` in `const.py` |
+| CC key — RTSP | `rtsp` | `KEY_RTSP` in `const.py` |
+| CC key — Net Time | `net_time` | `KEY_NET_TIME` in `const.py` |
+| CC key — Venue Updater | `venue_updater` | `KEY_VENUE_UPDATER` in `const.py` |
+| Extra field — token | `token` | `EXTRA_TOKEN` in `const.py` |
+| Extra field — node | `node` | `EXTRA_NODE` in `const.py` |
+| Panel url_path | `core-configurator` | bare literal in `HomeAssist/configuration.yaml` |

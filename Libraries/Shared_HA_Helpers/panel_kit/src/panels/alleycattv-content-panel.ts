@@ -1,12 +1,22 @@
 /// <reference path="../mc-panel/globals.d.ts" />
 // @ts-nocheck — legacyPaint port preserves imperative panel logic
 /**
- * AlleycatTV Content Manager — HA sidebar panel (feature parity with /manage).
+ * AlleycatTV Content Manager — HA sidebar panel for library, playlists, and cache.
  * JSON goes through /api/alleycattv/proxy only; large files use chunked /api/alleycattv/uploads.
  * Cache actions use alleycattv.cache_* HA services (server cache HTTP routes return 410).
- * Playlist bucket create uses /api/broadcast_groups (zones alias still accepted).
+ * Playlist buckets use /api/broadcast_groups only.
  * After playlist edits, calls alleycattv.reload_playlist.
  */
+import { navHtml, withLayout } from "../shared/layout";
+
+/** Fixed pages; a broadcast group page uses "group:<id>". */
+const PAGES = [
+  ["library", "Videos and photos"],
+  ["announcements", "Announcements"],
+  ["bumpers", "Transition bumpers"],
+  ["devices", "Screen storage"],
+];
+
 class AlleycatTVContentPanel extends window.McPanel.Base {
   constructor() {
     super();
@@ -19,8 +29,70 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     this._confirmCb = null;
     this._promptCb = null;
     this._libDrag = null;
-    this._cachedServerUrl = "";
     this._cachedGbnUrl = "";
+    this._page = "library";
+  }
+
+  static get styles() {
+    return withLayout(
+      super.styles,
+      window.McPanel.css`
+        .drop {
+          margin: 12px 0 0;
+          padding: 18px;
+          border: 2px dashed var(--mc-border-input);
+          border-radius: var(--mc-radius-card);
+          color: var(--mc-text-secondary);
+          font: inherit;
+          font-size: 14px;
+          width: 100%;
+          background: transparent;
+          text-align: center;
+          cursor: pointer;
+        }
+        .drop:hover,
+        .over {
+          border-color: var(--mc-accent);
+        }
+        .list {
+          max-height: 60vh;
+          overflow-y: auto;
+          margin-top: 10px;
+        }
+        .member[draggable="true"] {
+          cursor: grab;
+        }
+        .member.dragging {
+          opacity: 0.45;
+        }
+        .member .btn-ghost,
+        .member .btn-danger {
+          flex: none;
+          padding: 4px 10px;
+        }
+        .bar-bg {
+          height: 6px;
+          margin-top: 10px;
+          border-radius: 4px;
+          overflow: hidden;
+          background: var(--mc-border-input);
+        }
+        .bar {
+          width: 0;
+          height: 100%;
+          background: var(--mc-accent);
+          transition: width 0.3s;
+        }
+        .bar.warn {
+          background: var(--mc-color-warn);
+        }
+        .ends {
+          display: flex;
+          justify-content: space-between;
+          margin: 6px 0 10px;
+        }
+      `
+    );
   }
 
   set panel(panel) {
@@ -29,27 +101,12 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
   }
 
   async _boot() {
-    await this._loadDirectoryUrl();
     await this._loadGbnUrl();
     this._loadAll();
   }
 
-  _serverUrl() {
-    return String(this._cachedServerUrl || "").replace(/\/$/, "");
-  }
-
   _gbnUrl() {
     return String(this._cachedGbnUrl || "").replace(/\/$/, "");
-  }
-
-  async _loadDirectoryUrl() {
-    try {
-      if (window.CoreConfigurator && this.hass) {
-        this._cachedServerUrl = await window.CoreConfigurator.getUrl(this.hass, "alleycattv");
-      }
-    } catch (_) {
-      this._cachedServerUrl = "";
-    }
   }
 
   async _loadGbnUrl() {
@@ -105,19 +162,23 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     return g?.broadcast_group_id || g?.zone_id || "";
   }
 
+  /** Run a UI action; anything it throws is shown instead of lost. */
+  async _run(action) {
+    try {
+      await action();
+    } catch (err) {
+      this._toast(err.message || String(err), "err");
+    }
+  }
+
   async _loadAll() {
     const errors = [];
     let zones = [];
     let playlists = {};
     let content = [];
     try {
-      let z;
-      try {
-        z = await this._api("GET", "/api/broadcast_groups/");
-      } catch (_) {
-        z = await this._api("GET", "/api/zones");
-      }
-      zones = Array.isArray(z) ? z : Array.isArray(z?.zones) ? z.zones : [];
+      const z = await this._api("GET", "/api/broadcast_groups/");
+      zones = Array.isArray(z) ? z : [];
     } catch (err) {
       errors.push(`broadcast_groups: ${err.message}`);
     }
@@ -128,10 +189,7 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
       errors.push(`playlists: ${err.message}`);
     }
     try {
-      const c = await this._api(
-        "GET",
-        `/api/content/?base_url=${encodeURIComponent(this._serverUrl())}`
-      );
+      const c = await this._api("GET", "/api/content/");
       content = Array.isArray(c) ? c : [];
     } catch (err) {
       errors.push(`content: ${err.message}`);
@@ -145,7 +203,7 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     }
     let bumpers = [];
     try {
-      const b = await this._api("GET", `/api/content/bumpers?base_url=${encodeURIComponent(this._serverUrl())}`);
+      const b = await this._api("GET", "/api/content/bumpers");
       bumpers = Array.isArray(b) ? b : [];
     } catch (_) {
       // bumpers endpoint optional
@@ -159,26 +217,13 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     this._paintBumpers();
     this._paintDevices();
     if (errors.length) {
-      this._toast(`Load failed (${this._serverUrl()}): ${errors.join("; ")}`, "err");
-    } else {
-      this._toast(
-        `Library loaded — ${zones.length} broadcast group(s), ${content.length} file(s)`,
-        "ok"
-      );
+      this._toast(`Load failed: ${errors.join("; ")}`, "err");
     }
-  }
-
-  _esc(v) {
-    return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    return !errors.length;
   }
 
   _toast(msg, type) {
-    const el = this.shadowRoot.getElementById("toast");
-    if (!el) return;
-    el.textContent = msg;
-    el.className = `toast show ${type}`;
-    clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => el.classList.remove("show"), type === "err" ? 12000 : 3000);
+    this._feedback(msg, type);
   }
 
   _isAnnounce(f) {
@@ -251,40 +296,40 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
   async _handleFiles(files, zoneId, announce) {
     const list = [...files];
     if (!list.length) return;
-    const prog = this.shadowRoot.getElementById(zoneId ? `prog-${this._domId(zoneId)}` : "announce-prog");
-    const bar = this.shadowRoot.getElementById(zoneId ? `bar-${this._domId(zoneId)}` : "announce-bar");
-    const lbl = this.shadowRoot.getElementById(zoneId ? `plbl-${this._domId(zoneId)}` : "announce-lbl");
-    if (prog) prog.classList.add("visible");
+    const root = this.shadowRoot;
+    const prog = root.getElementById("upload-prog");
+    const bar = root.getElementById("upload-bar");
+    const lbl = root.getElementById("upload-lbl");
+    let failed = 0;
+    prog.hidden = false;
     for (let i = 0; i < list.length; i++) {
       const file = list[i];
-      if (lbl) lbl.textContent = `${i + 1}/${list.length}: ${file.name}`;
+      lbl.textContent = `Uploading ${i + 1} of ${list.length}: ${file.name}`;
       try {
         await this._uploadFile(
           file,
           announce ? "announcements" : this._subdirForFile(file),
           announce ? null : zoneId,
           (pct) => {
-            if (bar) bar.style.width = `${Math.round(((i + pct) / list.length) * 100)}%`;
+            bar.style.width = `${Math.round(((i + pct) / list.length) * 100)}%`;
           }
         );
       } catch (err) {
+        failed += 1;
         this._toast(`${file.name}: ${err.message}`, "err");
       }
     }
-    if (bar) bar.style.width = "100%";
-    if (lbl) lbl.textContent = "Done";
-    setTimeout(() => prog?.classList.remove("visible"), 2000);
+    prog.hidden = true;
+    bar.style.width = "0";
+    if (!failed) this._toast(`Uploaded ${list.length} file(s)`, "ok");
     await this._loadAll();
   }
 
-  _domId(zoneId) {
-    return String(zoneId).replace(/[^a-zA-Z0-9_-]+/g, "-");
-  }
-
-  _confirm(message) {
+  _confirm(message, action = "Delete") {
     return new Promise((resolve) => {
       this._confirmCb = resolve;
       this.shadowRoot.getElementById("confirm-message").textContent = message;
+      this.shadowRoot.getElementById("confirm-ok").textContent = action;
       this.shadowRoot.getElementById("confirm-backdrop").hidden = false;
     });
   }
@@ -300,121 +345,168 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     });
   }
 
+  _show(page) {
+    this._page = page;
+    this._paint();
+  }
+
+  _fmtSize(b) {
+    return b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1024).toFixed(0)} KB`;
+  }
+
+  _playlist(z) {
+    return this._playlists[this._groupId(z)] || this._playlists[z.zone_id] || { items: [], mode: "manual", photo_interval: 5 };
+  }
+
+  /** Repaint the sidebar and every page from loaded state. */
   _paint() {
     const root = this.shadowRoot;
     const announces = this._content.filter((f) => this._isAnnounce(f));
     const lib = this._content.filter((f) => this._isLibrary(f));
-    const alist = root.getElementById("announce-list");
-    alist.innerHTML = announces.length
-      ? announces.map((f) => `
-          <div class="item">
-            <span class="grow" title="${this._esc(f.filename)}">${this._esc(f.filename)}</span>
-            <button class="del" data-kind="announce" data-entry="${this._esc(f.entry_id || "")}" data-filename="${this._esc(f.filename)}">×</button>
-          </div>`).join("")
-      : `<p class="muted">No announcements yet.</p>`;
+    const group = this._page.startsWith("group:")
+      ? this._zones.find((z) => `group:${this._groupId(z)}` === this._page)
+      : null;
+    if (this._page.startsWith("group:") && !group) this._page = "library";
 
-    const zonesEl = root.getElementById("zones");
-    const addCard = root.getElementById("add-zone-card");
-    zonesEl.querySelectorAll(".zone-card").forEach((c) => c.remove());
-    this._zones.forEach((z) => {
-      const gid = this._groupId(z);
-      const pl = this._playlists[gid] || this._playlists[z.zone_id] || { items: [], mode: "manual", photo_interval: 5 };
-      const items = pl.items || [];
-      const card = document.createElement("div");
-      card.className = "zone-card";
-      card.dataset.zoneId = gid;
-      const domId = this._domId(gid);
-      const bumperOpts = [
-        `<option value="">None (blank screen)</option>`,
-        ...this._bumpers.map((b) =>
-          `<option value="${this._esc(b.url)}" ${pl.bumper_url === b.url ? "selected" : ""}>${this._esc(b.filename)}</option>`
-        ),
-      ].join("");
-      card.innerHTML = `
-        <div class="zone-head"><strong>${this._esc(z.name || gid)}</strong><span>${items.length} items</span></div>
-        <div class="controls">
-          <label>Order <select class="mode">
-            <option value="manual" ${pl.mode === "auto" ? "" : "selected"}>Manual</option>
-            <option value="auto" ${pl.mode === "auto" ? "selected" : ""}>Auto shuffle</option>
-          </select></label>
-          <label>Photo every <input class="photo" type="number" min="0" max="99" value="${pl.photo_interval ?? 5}" style="width:52px"> videos</label>
-          <label>Transition bumper <select class="bumper">${bumperOpts}</select></label>
-          <button class="btn ghost save">Save settings</button>
-          <button class="btn primary score">+ Scoreboard URL</button>
-          <button class="btn ghost posters">+ Poster cycle</button>
+    const counts = {
+      library: lib.length,
+      announcements: announces.length,
+      bumpers: this._bumpers.length,
+      devices: this._devices.length,
+    };
+    root.getElementById("nav-pages").innerHTML = PAGES.map(([key, label]) =>
+      navHtml(key, label, this._page === key, { note: String(counts[key]) })
+    ).join("");
+    root.getElementById("nav-groups").innerHTML = this._zones.length
+      ? this._zones.map((z) => {
+          const gid = this._groupId(z);
+          const n = (this._playlist(z).items || []).length;
+          return navHtml(`group:${gid}`, z.name || gid, this._page === `group:${gid}`, {
+            note: `${n} ${n === 1 ? "item" : "items"}`,
+          });
+        }).join("")
+      : `<p class="hint">None yet. Create one below.</p>`;
+
+    for (const [key] of PAGES) {
+      root.getElementById(`page-${key}`).hidden = this._page !== key;
+    }
+    const groupPage = root.getElementById("page-group");
+    groupPage.hidden = !group;
+    // Keep the library search and scroll position while adding several items.
+    const find = groupPage.querySelector(".find")?.value || "";
+    const scroll = [...groupPage.querySelectorAll(".list")].map((l) => l.scrollTop);
+    groupPage.innerHTML = "";
+    if (group) {
+      this._paintGroup(groupPage, group, lib);
+      const search = groupPage.querySelector(".find");
+      search.value = find;
+      search.dispatchEvent(new Event("input"));
+      groupPage.querySelectorAll(".list").forEach((l, i) => { l.scrollTop = scroll[i] || 0; });
+    }
+
+    root.getElementById("announce-list").innerHTML = announces.length
+      ? announces.map((f) => `
+          <div class="member">
+            <span class="grow">${this._esc(f.filename)}</span>
+            <button type="button" class="btn-danger del" data-kind="announce" data-entry="${this._esc(f.entry_id || "")}" data-filename="${this._esc(f.filename)}">Delete</button>
+          </div>`).join("")
+      : `<span class="hint">No announcements yet.</span>`;
+
+    root.getElementById("library").innerHTML = lib.length
+      ? lib.map((f) => `
+          <div class="member">
+            <span class="grow">${this._esc(f.filename)}</span>
+            <span class="nav-note">${this._esc(f.media_type)} · ${this._fmtSize(f.size_bytes || 0)}</span>
+            <button type="button" class="btn-danger del" data-kind="lib" data-subdir="${this._esc(f.subdir)}" data-filename="${this._esc(f.filename)}">Delete</button>
+          </div>`).join("")
+      : `<span class="hint">No videos or photos yet.</span>`;
+  }
+
+  /** One broadcast group: its playlist beside the library to add from. */
+  _paintGroup(page, z, lib) {
+    const gid = this._groupId(z);
+    const pl = this._playlist(z);
+    const items = pl.items || [];
+    const bumperOpts = [
+      `<option value="">None (blank screen)</option>`,
+      ...this._bumpers.map((b) =>
+        `<option value="${this._esc(b.url)}" ${pl.bumper_url === b.url ? "selected" : ""}>${this._esc(b.filename)}</option>`
+      ),
+    ].join("");
+    page.innerHTML = `
+      <div class="title"><h2>${this._esc(z.name || gid)}</h2><span class="hint">Group ID: ${this._esc(gid)}</span></div>
+      <section class="card">
+        <div class="card-header">Playback settings</div>
+        <div class="card-body">
+          <div class="form">
+            <div><label for="mode">Order</label><select id="mode">
+              <option value="manual" ${pl.mode === "auto" ? "" : "selected"}>As listed</option>
+              <option value="auto" ${pl.mode === "auto" ? "selected" : ""}>Shuffle</option>
+            </select></div>
+            <div><label for="photo">Videos between photos</label><input id="photo" type="number" min="0" max="99" value="${pl.photo_interval ?? 5}" /></div>
+            <div><label for="bumper">Transition bumper</label><select id="bumper">${bumperOpts}</select></div>
+          </div>
+          <div class="actions"><button type="button" class="btn-primary save">Save settings</button></div>
         </div>
-        <div class="drop">Drop library items or files, or click to upload
-          <input type="file" multiple accept="video/*,image/*,.mp4,.mkv,.mov,.avi,.webm,.jpg,.jpeg,.png,.webp" />
-        </div>
-        <div class="prog" id="prog-${domId}"><div class="bar-bg"><div class="bar" id="bar-${domId}"></div></div><p id="plbl-${domId}"></p></div>
-        <div class="playlist">${items.length ? items.map((it, idx) => `
-          <div class="pl-item" draggable="true" data-idx="${idx}">
-            <span>☰</span><span class="grow">${this._esc(it.filename || it.url)}</span>
-            <span class="muted">${this._esc(it.media_type)}</span>
-            <button class="del" data-kind="pl" data-idx="${idx}">×</button>
-          </div>`).join("") : `<p class="muted">No content yet — drag from the library below</p>`}</div>`;
-      card.querySelector(".save").addEventListener("click", () => this._saveSettings(gid, card));
-      card.querySelector(".score").addEventListener("click", () => this._addScoreboard(gid));
-      card.querySelector(".posters").addEventListener("click", () => this._addPosterCycle(gid));
-      const fileInput = card.querySelector("input[type=file]");
-      fileInput.addEventListener("change", (e) => this._handleFiles(e.target.files, gid, false));
-      card.querySelector(".drop").addEventListener("click", (e) => {
-        if (!e.isTrusted) return;
-        fileInput.click();
+      </section>
+      <div class="cols">
+        <section class="card playlist">
+          <div class="card-header">Playlist (${items.length})</div>
+          <div class="card-body">
+            <div class="list">${items.length ? items.map((it, idx) => `
+              <div class="member" draggable="true" data-idx="${idx}">
+                <span class="nav-note">${idx + 1}</span>
+                <span class="grow">${this._esc(it.filename || it.url)}</span>
+                <span class="nav-note">${this._esc(it.media_type)}</span>
+                <button type="button" class="btn-ghost up" aria-label="Move up" title="Move up" ${idx ? "" : "disabled"}>↑</button>
+                <button type="button" class="btn-ghost down" aria-label="Move down" title="Move down" ${idx < items.length - 1 ? "" : "disabled"}>↓</button>
+                <button type="button" class="btn-ghost remove">Remove</button>
+              </div>`).join("") : `<span class="hint">Nothing in this playlist yet. Add from the library, or upload below.</span>`}
+            </div>
+            <button type="button" class="drop">Drop files here, or click to upload to this group</button>
+            <input class="files" type="file" multiple hidden accept="video/*,image/*,.mp4,.mkv,.mov,.avi,.webm,.jpg,.jpeg,.png,.webp" />
+            <div class="actions">
+              <button type="button" class="btn-ghost score">+ Scoreboard URL</button>
+              <button type="button" class="btn-ghost posters">+ Poster cycle</button>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-header">Add from library</div>
+          <div class="card-body">
+            <input type="search" class="find" placeholder="Search the library" aria-label="Search the library" />
+            <div class="list">${lib.length ? lib.map((f, i) => `
+              <div class="member lib-item" draggable="true" data-lib-idx="${i}">
+                <span class="grow">${this._esc(f.filename)}</span>
+                <span class="nav-note">${this._esc(f.media_type)}</span>
+                <button type="button" class="btn-ghost add">Add</button>
+              </div>`).join("") : `<span class="hint">No videos or photos yet.</span>`}
+            </div>
+          </div>
+        </section>
+      </div>`;
+
+    const on = (sel, fn) => page.querySelector(sel).addEventListener("click", () => this._run(fn));
+    on(".save", () => this._saveSettings(gid, page));
+    on(".score", () => this._addScoreboard(gid));
+    on(".posters", () => this._addPosterCycle(gid));
+    const fileInput = page.querySelector(".files");
+    page.querySelector(".drop").addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", (e) => this._handleFiles(e.target.files, gid, false));
+    page.querySelector(".find").addEventListener("input", (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      page.querySelectorAll(".lib-item").forEach((el) => {
+        el.hidden = !lib[el.dataset.libIdx].filename.toLowerCase().includes(q);
       });
-      card.querySelectorAll(".pl-item .del").forEach((btn) => {
-        btn.addEventListener("click", () => this._removeItem(gid, parseInt(btn.dataset.idx, 10)));
-      });
-      this._bindPlaylistDrag(card, gid);
-      card.addEventListener("dragover", (e) => {
-        if (this._libDrag || this._hasFileDrag(e)) {
-          e.preventDefault();
-          e.dataTransfer.dropEffect = "copy";
-          card.classList.add("over");
-        }
-      });
-      card.addEventListener("dragleave", () => card.classList.remove("over"));
-      card.addEventListener("drop", (e) => {
-        if (this._libDrag) {
-          e.preventDefault();
-          e.stopPropagation();
-          card.classList.remove("over");
-          const payload = this._libDrag;
-          this._libDrag = null;
-          this._addLibraryToPlaylist(gid, payload);
-          return;
-        }
-        if (e.dataTransfer.files?.length) {
-          e.preventDefault();
-          card.classList.remove("over");
-          this._handleFiles(e.dataTransfer.files, gid, false);
-        }
-      });
-      zonesEl.insertBefore(card, addCard);
     });
 
-    const libEl = root.getElementById("library");
-    const fmt = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1024).toFixed(0)} KB`);
-    libEl.innerHTML = lib.length
-      ? lib.map((f, i) => `
-          <div class="item lib-item" draggable="true" data-lib-idx="${i}">
-            <div class="grow"><div>${this._esc(f.filename)}</div><div class="muted">${this._esc(f.media_type)} · ${fmt(f.size_bytes || 0)}</div></div>
-            <button class="del" data-kind="lib" data-subdir="${this._esc(f.subdir)}" data-filename="${this._esc(f.filename)}">×</button>
-          </div>`).join("")
-      : `<p class="muted">No videos or photos yet.</p>`;
-    libEl.querySelectorAll(".lib-item").forEach((el) => {
+    page.querySelectorAll(".lib-item").forEach((el) => {
+      const f = lib[el.dataset.libIdx];
+      el.querySelector(".add").addEventListener("click", () =>
+        this._run(() => this._addLibraryToPlaylist(gid, f))
+      );
       el.addEventListener("dragstart", (e) => {
-        if (e.target.closest(".del")) {
-          e.preventDefault();
-          return;
-        }
-        const f = lib[parseInt(el.dataset.libIdx, 10)];
-        if (!f) return;
-        this._libDrag = {
-          filename: f.filename,
-          media_type: f.media_type,
-          subdir: f.subdir,
-        };
+        this._libDrag = f;
         el.classList.add("dragging");
         e.dataTransfer.effectAllowed = "copy";
         e.dataTransfer.setData("text/plain", f.filename);
@@ -424,6 +516,29 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
         this._libDrag = null;
       });
     });
+
+    const card = page.querySelector(".playlist");
+    card.addEventListener("dragover", (e) => {
+      if (this._libDrag || this._hasFileDrag(e)) {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        card.classList.add("over");
+      }
+    });
+    card.addEventListener("dragleave", () => card.classList.remove("over"));
+    card.addEventListener("drop", (e) => {
+      card.classList.remove("over");
+      const f = this._libDrag;
+      this._libDrag = null;
+      if (f) {
+        e.preventDefault();
+        this._run(() => this._addLibraryToPlaylist(gid, f));
+      } else if (e.dataTransfer.files?.length) {
+        e.preventDefault();
+        this._handleFiles(e.dataTransfer.files, gid, false);
+      }
+    });
+    this._bindPlaylistRows(card, gid);
   }
 
   _hasFileDrag(e) {
@@ -449,40 +564,54 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     await this._reloadPlaylist(zoneId);
   }
 
-  _bindPlaylistDrag(card, zoneId) {
+  _bindPlaylistRows(card, zoneId) {
     let from = null;
-    card.querySelectorAll(".pl-item").forEach((el) => {
-      el.addEventListener("dragstart", () => { from = parseInt(el.dataset.idx, 10); });
-      el.addEventListener("dragover", (e) => e.preventDefault());
-      el.addEventListener("drop", async (e) => {
-        if (this._libDrag) return;
+    card.querySelectorAll("[data-idx]").forEach((el) => {
+      const idx = parseInt(el.dataset.idx, 10);
+      const on = (sel, fn) => el.querySelector(sel).addEventListener("click", () => this._run(fn));
+      on(".up", () => this._moveItem(zoneId, idx, idx - 1));
+      on(".down", () => this._moveItem(zoneId, idx, idx + 1));
+      on(".remove", () => this._removeItem(zoneId, idx));
+      el.addEventListener("dragstart", () => { from = idx; });
+      el.addEventListener("dragend", () => { from = null; });
+      el.addEventListener("dragover", (e) => {
+        if (from != null) e.preventDefault();
+      });
+      el.addEventListener("drop", (e) => {
+        if (from == null) return;
         e.preventDefault();
         e.stopPropagation();
-        const to = parseInt(el.dataset.idx, 10);
-        if (from == null || from === to) return;
-        const pl = await this._api("GET", `/api/playlists/${encodeURIComponent(zoneId)}`);
-        const items = pl.items || [];
-        const [moved] = items.splice(from, 1);
-        items.splice(to, 0, moved);
-        await this._api("PUT", `/api/playlists/${encodeURIComponent(zoneId)}`, { ...pl, broadcast_group_id: zoneId, zone_id: zoneId, items });
-        await this._loadAll();
-        await this._reloadPlaylist(zoneId);
+        const start = from;
+        if (start !== idx) this._run(() => this._moveItem(zoneId, start, idx));
       });
     });
   }
 
-  async _saveSettings(zoneId, card) {
+  async _moveItem(zoneId, from, to) {
     const pl = await this._api("GET", `/api/playlists/${encodeURIComponent(zoneId)}`);
-    const bumperUrl = card.querySelector(".bumper")?.value || "";
+    const items = pl.items || [];
+    const [moved] = items.splice(from, 1);
+    items.splice(to, 0, moved);
+    await this._api("PUT", `/api/playlists/${encodeURIComponent(zoneId)}`, { ...pl, broadcast_group_id: zoneId, zone_id: zoneId, items });
+    await this._loadAll();
+    await this._reloadPlaylist(zoneId);
+  }
+
+  async _saveSettings(zoneId, page) {
+    // Read the form first: a repaint during the request would replace it.
+    const mode = page.querySelector("#mode").value;
+    const photoInterval = parseInt(page.querySelector("#photo").value, 10) || 0;
+    const bumperUrl = page.querySelector("#bumper").value || "";
+    const pl = await this._api("GET", `/api/playlists/${encodeURIComponent(zoneId)}`);
     await this._api("PUT", `/api/playlists/${encodeURIComponent(zoneId)}`, {
       ...pl,
       broadcast_group_id: zoneId,
       zone_id: zoneId,
-      mode: card.querySelector(".mode").value,
-      photo_interval: parseInt(card.querySelector(".photo").value, 10) || 0,
+      mode,
+      photo_interval: photoInterval,
       bumper_url: bumperUrl,
     });
-    this._toast("Broadcast group settings saved", "ok");
+    this._toast("Settings saved", "ok");
     await this._loadAll();
     await this._reloadPlaylist(zoneId);
   }
@@ -543,7 +672,7 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
       items,
     });
     this._toast(
-      "Poster cycle added — GBN rotates posters every 30s for up to 24h in this slot",
+      "Poster cycle added. Posters rotate every 30 seconds for up to 24 hours in this slot",
       "ok"
     );
     await this._loadAll();
@@ -562,15 +691,15 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
   async _createZone() {
     const id = this.shadowRoot.getElementById("nz-id").value.trim();
     const name = this.shadowRoot.getElementById("nz-name").value.trim();
-    if (!id) return this._toast("Broadcast Group ID is required", "err");
+    if (!id) return this._toast("Enter a group ID", "err");
     try {
-      try {
-        await this._api("POST", "/api/broadcast_groups/", { broadcast_group_id: id, name: name || id });
-      } catch (_) {
-        await this._api("POST", "/api/zones", { zone_id: id, name: name || id });
-      }
-      this.shadowRoot.getElementById("new-zone-form").hidden = true;
-      await this._loadAll();
+      await this._api("POST", "/api/broadcast_groups/", {
+        broadcast_group_id: id,
+        name: name || id,
+      });
+      this._openNewGroup(false);
+      this._page = `group:${id}`;
+      if (await this._loadAll()) this._toast(`Created ${name || id}`, "ok");
     } catch (err) {
       this._toast(err.message, "err");
     }
@@ -579,103 +708,18 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
   _bind() {
     const root = this.shadowRoot;
 
-    // Announcement upload — click + drag (input has pointer-events:none)
-    const annDrop = root.getElementById("announce-drop");
-    const annFiles = root.getElementById("announce-files");
-    if (annDrop && annFiles) {
-      annDrop.addEventListener("click", (e) => {
-        if (!e.isTrusted) return;
-        annFiles.click();
-      });
-      annFiles.addEventListener("change", (e) => this._handleFiles(e.target.files, null, true));
-      annDrop.addEventListener("dragover", (e) => {
-        if (this._hasFileDrag(e)) {
-          e.preventDefault();
-          annDrop.classList.add("over");
-        }
-      });
-      annDrop.addEventListener("dragleave", () => annDrop.classList.remove("over"));
-      annDrop.addEventListener("drop", (e) => {
-        if (e.dataTransfer.files?.length) {
-          e.preventDefault();
-          annDrop.classList.remove("over");
-          this._handleFiles(e.dataTransfer.files, null, true);
-        }
-      });
-    }
+    root.getElementById("side").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-nav]");
+      if (btn) this._show(btn.dataset.nav);
+    });
+    root.getElementById("btn-refresh").addEventListener("click", async () => {
+      if (await this._loadAll()) this._toast("Refreshed", "ok");
+    });
 
-    const libDrop = root.getElementById("lib-drop");
-    const libFiles = root.getElementById("lib-files");
-    if (libDrop && libFiles) {
-      libDrop.addEventListener("click", (e) => {
-        if (!e.isTrusted) return;
-        libFiles.click();
-      });
-      libFiles.addEventListener("change", (e) => this._handleFiles(e.target.files, null, false));
-      libDrop.addEventListener("dragover", (e) => {
-        if (this._hasFileDrag(e)) {
-          e.preventDefault();
-          libDrop.classList.add("over");
-        }
-      });
-      libDrop.addEventListener("drop", (e) => {
-        if (e.dataTransfer.files?.length) {
-          e.preventDefault();
-          libDrop.classList.remove("over");
-          this._handleFiles(e.dataTransfer.files, null, false);
-        }
-      });
-    }
-    root.getElementById("btn-refresh-devices")?.addEventListener("click", () => this._reloadDevices());
-
-    // Bumper upload
-    root.getElementById("bumper-files")?.addEventListener("change", async (e) => {
-      const files = [...e.target.files];
-      if (!files.length) return;
-      for (const file of files) {
-        const fd = new FormData();
-        fd.append("file", file);
-        try {
-          const headers = {};
-          if (this._token()) headers.Authorization = `Bearer ${this._token()}`;
-          const resp = await fetch("/api/alleycattv/proxy/api/content/bumpers/upload", { method: "POST", headers, body: fd, credentials: "same-origin" });
-          if (!resp.ok) { const d = await resp.json().catch(() => ({})); throw new Error(d.detail || resp.statusText); }
-          this._toast(`Uploaded ${file.name}`, "ok");
-        } catch (err) {
-          this._toast(`${file.name}: ${err.message}`, "err");
-        }
-      }
-      e.target.value = "";
-      await this._reloadBumpers();
-    });
-    root.getElementById("bumper-drop")?.addEventListener("click", (e) => {
-      if (!e.isTrusted) return;
-      root.getElementById("bumper-files").click();
-    });
-    root.getElementById("bumper-drop")?.addEventListener("dragover", (e) => {
-      if ([...(e.dataTransfer?.types || [])].includes("Files")) { e.preventDefault(); e.currentTarget.classList.add("over"); }
-    });
-    root.getElementById("bumper-drop")?.addEventListener("dragleave", (e) => e.currentTarget.classList.remove("over"));
-    root.getElementById("bumper-drop")?.addEventListener("drop", async (e) => {
-      if (!e.dataTransfer.files?.length) return;
-      e.preventDefault();
-      e.currentTarget.classList.remove("over");
-      const files = [...e.dataTransfer.files];
-      for (const file of files) {
-        const fd = new FormData();
-        fd.append("file", file);
-        try {
-          const headers = {};
-          if (this._token()) headers.Authorization = `Bearer ${this._token()}`;
-          const resp = await fetch("/api/alleycattv/proxy/api/content/bumpers/upload", { method: "POST", headers, body: fd, credentials: "same-origin" });
-          if (!resp.ok) { const d = await resp.json().catch(() => ({})); throw new Error(d.detail || resp.statusText); }
-          this._toast(`Uploaded ${file.name}`, "ok");
-        } catch (err) {
-          this._toast(`${file.name}: ${err.message}`, "err");
-        }
-      }
-      await this._reloadBumpers();
-    });
+    root.getElementById("btn-refresh-devices").addEventListener("click", () => this._reloadDevices());
+    this._bindDrop("announce", (files) => this._handleFiles(files, null, true));
+    this._bindDrop("lib", (files) => this._handleFiles(files, null, false));
+    this._bindDrop("bumper", (files) => this._uploadBumpers(files));
 
     root.getElementById("btn-ann-url").addEventListener("click", async () => {
       const data = await this._promptUrl("Add scoreboard to announcements");
@@ -687,13 +731,13 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
         this._toast(err.message, "err");
       }
     });
-    root.getElementById("add-zone-card").addEventListener("click", () => {
-      root.getElementById("new-zone-form").hidden = false;
+    const form = root.getElementById("new-zone-form");
+    root.getElementById("add-zone").addEventListener("click", () => this._openNewGroup(form.hidden));
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      this._createZone();
     });
-    root.getElementById("nz-create").addEventListener("click", () => this._createZone());
-    root.getElementById("nz-cancel").addEventListener("click", () => {
-      root.getElementById("new-zone-form").hidden = true;
-    });
+    root.getElementById("nz-cancel").addEventListener("click", () => this._openNewGroup(false));
     root.getElementById("confirm-ok").addEventListener("click", () => {
       root.getElementById("confirm-backdrop").hidden = true;
       this._confirmCb?.(true);
@@ -732,35 +776,84 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
       this._confirmCb?.(false);
       this._confirmCb = null;
     });
-    root.addEventListener("click", async (e) => {
+    root.getElementById("main").addEventListener("click", (e) => {
       const btn = e.target.closest(".del");
-      if (!btn) return;
-      const kind = btn.dataset.kind;
-      if (kind === "announce") {
-        if (!(await this._confirm("Delete this announcement?"))) return;
-        if (btn.dataset.entry) {
-          await this._api("DELETE", `/api/content/announcements/url/${encodeURIComponent(btn.dataset.entry)}`);
-        } else {
-          await this._api("POST", "/api/content/announcements/delete-file", { filename: btn.dataset.filename });
-        }
-        await this._loadAll();
-      } else if (kind === "lib") {
-        let msg = `Delete "${btn.dataset.filename}"?`;
-        try {
-          const usage = await this._api("POST", "/api/content/usage-check", {
-            subdir: btn.dataset.subdir,
-            filename: btn.dataset.filename,
-          });
-          if (usage.zones?.length) msg = `"${btn.dataset.filename}" is used in: ${usage.zones.join(", ")}.\nDelete anyway?`;
-        } catch (_) { /* usage check optional */ }
-        if (!(await this._confirm(msg))) return;
-        await this._api("POST", "/api/content/delete-file", {
-          subdir: btn.dataset.subdir,
-          filename: btn.dataset.filename,
-        });
-        await this._loadAll();
-      }
+      if (btn) this._run(() => this._deleteContent(btn));
     });
+  }
+
+  _openNewGroup(open) {
+    const root = this.shadowRoot;
+    const form = root.getElementById("new-zone-form");
+    form.hidden = !open;
+    root.getElementById("add-zone").setAttribute("aria-expanded", String(open));
+    if (open) root.getElementById("nz-id").focus();
+    else form.reset();
+  }
+
+  /** Click-to-browse and drag-and-drop for a "<name>-drop" / "<name>-files" pair. */
+  _bindDrop(name, onFiles) {
+    const drop = this.shadowRoot.getElementById(`${name}-drop`);
+    const input = this.shadowRoot.getElementById(`${name}-files`);
+    drop.addEventListener("click", () => input.click());
+    input.addEventListener("change", async () => {
+      await onFiles([...input.files]);
+      input.value = "";
+    });
+    drop.addEventListener("dragover", (e) => {
+      if (!this._hasFileDrag(e)) return;
+      e.preventDefault();
+      drop.classList.add("over");
+    });
+    drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+    drop.addEventListener("drop", (e) => {
+      drop.classList.remove("over");
+      if (!e.dataTransfer.files?.length) return;
+      e.preventDefault();
+      onFiles([...e.dataTransfer.files]);
+    });
+  }
+
+  async _uploadBumpers(files) {
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append("file", file);
+      try {
+        const resp = await fetch("/api/alleycattv/proxy/api/content/bumpers/upload", {
+          method: "POST", headers: this._headers(), body: fd, credentials: "same-origin",
+        });
+        if (!resp.ok) {
+          const d = await resp.json().catch(() => ({}));
+          throw new Error(d.detail || resp.statusText);
+        }
+        this._toast(`Uploaded ${file.name}`, "ok");
+      } catch (err) {
+        this._toast(`${file.name}: ${err.message}`, "err");
+      }
+    }
+    await this._reloadBumpers();
+  }
+
+  async _deleteContent(btn) {
+    const { kind, entry, filename, subdir } = btn.dataset;
+    if (kind === "announce") {
+      if (!(await this._confirm("Delete this announcement?"))) return;
+      if (entry) {
+        await this._api("DELETE", `/api/content/announcements/url/${encodeURIComponent(entry)}`);
+      } else {
+        await this._api("POST", "/api/content/announcements/delete-file", { filename });
+      }
+    } else {
+      let msg = `Delete "${filename}"?`;
+      try {
+        const usage = await this._api("POST", "/api/content/usage-check", { subdir, filename });
+        if (usage.zones?.length) msg = `"${filename}" is used in: ${usage.zones.join(", ")}.\nDelete anyway?`;
+      } catch (_) { /* usage check optional */ }
+      if (!(await this._confirm(msg))) return;
+      await this._api("POST", "/api/content/delete-file", { subdir, filename });
+    }
+    this._toast(`Deleted ${filename}`, "ok");
+    await this._loadAll();
   }
 
   // ── Bumpers ───────────────────────────────────────────────────────────────
@@ -770,18 +863,15 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     if (!el) return;
     const bumpers = this._bumpers || [];
     if (!bumpers.length) {
-      el.innerHTML = `<p class="muted">No bumpers uploaded yet. Upload a short video, image, or GIF to play between playlist items.</p>`;
+      el.innerHTML = `<span class="hint">No bumpers yet.</span>`;
       return;
     }
-    const fmt = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${(b / 1024).toFixed(0)} KB`);
     el.innerHTML = bumpers.map((f) => `
-      <div class="item">
-        <div class="grow">
-          <div>${this._esc(f.filename)}</div>
-          <div class="muted" style="font-size:11px">${fmt(f.size_bytes || 0)}</div>
-        </div>
-        <button class="btn ghost btn-copy-url" data-url="${this._esc(f.url)}" title="Copy URL for Pi config">Copy URL</button>
-        <button class="del bumper-del" data-filename="${this._esc(f.filename)}" title="Delete bumper">×</button>
+      <div class="member">
+        <span class="grow">${this._esc(f.filename)}</span>
+        <span class="nav-note">${this._fmtSize(f.size_bytes || 0)}</span>
+        <button type="button" class="btn-ghost btn-copy-url" data-url="${this._esc(f.url)}" title="Copy URL for Pi config">Copy URL</button>
+        <button type="button" class="btn-danger bumper-del" data-filename="${this._esc(f.filename)}">Delete</button>
       </div>`).join("");
     el.querySelectorAll(".btn-copy-url").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -807,11 +897,12 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
 
   async _reloadBumpers() {
     try {
-      const b = await this._api("GET", `/api/content/bumpers?base_url=${encodeURIComponent(this._serverUrl())}`);
+      const b = await this._api("GET", "/api/content/bumpers");
       this._bumpers = Array.isArray(b) ? b : [];
     } catch (_) {
       this._bumpers = [];
     }
+    this._paint();
     this._paintBumpers();
   }
 
@@ -829,7 +920,7 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     const el = this.shadowRoot.getElementById("devices-list");
     if (!el) return;
     if (!this._devices || this._devices.length === 0) {
-      el.innerHTML = `<p class="muted">No Pi devices have reported cache status yet. Status is published every 30 s once the cache is enabled and the player is running.</p>`;
+      el.innerHTML = `<section class="card"><span class="hint">No screens have reported storage yet. They report every 30 seconds once caching is enabled and the player is running.</span></section>`;
       return;
     }
     el.innerHTML = this._devices.map((dev) => {
@@ -839,50 +930,43 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
       const maxB   = Number(dev.cache_max_bytes ?? 0) || 0;
       const cacheB = (dev.files || []).reduce((s, f) => s + (f.size_bytes || 0), 0);
       const pct    = maxB > 0 ? Math.min(100, Math.round(cacheB / maxB * 100)) : 0;
-      const barCls = pct > 85 ? "dev-bar-warn" : "dev-bar";
 
-      const fileRows = (dev.files || []).map((f) => `
-        <div class="dev-file">
-          <span class="grow" title="${this._esc(f.subdir + "/" + f.filename)}">${this._esc(f.filename)}</span>
-          <span class="muted" style="white-space:nowrap">${this._fmtBytes(f.size_bytes)}</span>
-          <button class="del dev-del"
+      const files = (dev.files || []).map((f) => `
+        <div class="member">
+          <span class="grow">${this._esc(f.filename)}</span>
+          <span class="nav-note">${this._fmtBytes(f.size_bytes)}</span>
+          <button type="button" class="btn-ghost dev-del"
             data-pi="${piId}"
             data-subdir="${this._esc(f.subdir)}"
-            data-filename="${this._esc(f.filename)}"
-            title="Remove from device cache">×</button>
-        </div>`).join("") || `<p class="muted" style="margin:6px 0">Cache is empty.</p>`;
+            data-filename="${this._esc(f.filename)}">Remove</button>
+        </div>`).join("") || `<span class="hint">Nothing stored.</span>`;
 
       return `
-        <div class="dev-card">
-          <div class="dev-head">
-            <span class="dev-id">${piId}</span>
-            <span class="muted">${this._fmtBytes(freeB)} free</span>
+        <section class="card">
+          <div class="card-top">
+            <div class="card-header">${piId}</div>
+            <button type="button" class="btn-ghost dev-sync" data-pi="${piId}">Sync now</button>
+            <button type="button" class="btn-danger dev-purge" data-pi="${piId}">Purge all</button>
           </div>
-          <div class="dev-bar-wrap">
-            <div class="${barCls}" style="width:${pct}%"></div>
+          <div class="bar-bg"><div class="bar ${pct > 85 ? "warn" : ""}" style="width:${pct}%"></div></div>
+          <div class="ends hint">
+            <span>${this._fmtBytes(cacheB)} of ${this._fmtBytes(maxB)} used</span>
+            <span>${this._fmtBytes(freeB)} free on disk</span>
           </div>
-          <div class="dev-disk-label">
-            <span>${this._fmtBytes(cacheB)} cached</span>
-            <span>${this._fmtBytes(maxB)} max</span>
-          </div>
-          <div class="dev-files">${fileRows}</div>
-          <div class="dev-actions">
-            <button class="btn ghost dev-purge" data-pi="${piId}">Purge all</button>
-            <button class="btn ghost dev-sync" data-pi="${piId}">Sync now</button>
-          </div>
-        </div>`;
+          ${files}
+        </section>`;
     }).join("");
 
     el.querySelectorAll(".dev-del").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const { pi, subdir, filename } = btn.dataset;
-        if (!(await this._confirm(`Remove ${filename} from ${pi}'s cache?`))) return;
+        if (!(await this._confirm(`Remove ${filename} from ${pi}? It streams from the server until it is stored again.`, "Remove"))) return;
         await this._deleteDeviceFile(pi, subdir, filename);
       });
     });
     el.querySelectorAll(".dev-purge").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        if (!(await this._confirm(`Purge the entire cache on ${btn.dataset.pi}?`))) return;
+        if (!(await this._confirm(`Remove every stored file from ${btn.dataset.pi}?`, "Purge all"))) return;
         await this._purgeDevice(btn.dataset.pi);
       });
     });
@@ -927,125 +1011,116 @@ class AlleycatTVContentPanel extends window.McPanel.Base {
     } catch (_) {
       this._devices = [];
     }
+    this._paint();
     this._paintDevices();
   }
 
   _render() {
+    const media = "video/*,image/*,.mp4,.mkv,.mov,.avi,.webm,.jpg,.jpeg,.png,.webp";
     this.shadowRoot.innerHTML = `
-      <link rel="stylesheet" href="/local/alleycattv/alleycat-panel.css">
-      <style>
-        :host { display:block; font-family: var(--primary-font-family, ui-sans-serif, sans-serif); background: var(--primary-background-color, #0b0d12); color: var(--primary-text-color, #e8f6ff); min-height:100vh; }
-        header { padding:16px 24px; border-bottom:1px solid var(--divider-color,#1f3a44); display:flex; align-items:center; gap:12px; background: var(--card-background-color,#10151c); }
-        h1 { margin:0; font-size:20px; letter-spacing:0.06em; text-transform:uppercase; }
-        main { padding:24px; max-width:1280px; margin:0 auto; }
-        .muted { color: var(--secondary-text-color,#7aa8b8); font-size:13px; }
-        .toast { margin-left:auto; opacity:0; padding:6px 12px; border-radius:16px; font-size:13px; }
-        .toast.show { opacity:1; }
-        .toast.ok { background:#1a3d2b; color:#4cde97; }
-        .toast.err { background:#3d1a1a; color:#de4c4c; }
-        .section { font-size:11px; letter-spacing:0.1em; text-transform:uppercase; color: var(--secondary-text-color); margin: 8px 0; }
-        .card, .zone-card, .item { background: var(--card-background-color,#10151c); border:1px solid var(--divider-color,#1f3a44); border-radius:12px; }
-        .card { padding:16px; margin-bottom:24px; }
-        .drop { border:2px dashed var(--divider-color); border-radius:10px; padding:18px; text-align:center; position:relative; margin:12px 0; }
-        .drop input { position:absolute; inset:0; opacity:0; cursor:pointer; pointer-events:none; }
-        #zones { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:16px; }
-        .zone-card { overflow:hidden; }
-        .zone-card.over, .drop.over { border-color: var(--primary-color,#00e5ff); }
-        .zone-head, .controls, .playlist { padding:12px 14px; }
-        .zone-head { display:flex; justify-content:space-between; border-bottom:1px solid var(--divider-color); }
-        .controls { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:13px; border-bottom:1px solid var(--divider-color); }
-        select, input, button { font:inherit; }
-        select, input[type=text], input[type=number], input[type=url] {
-          background: var(--secondary-background-color,#0d1418); color:inherit; border:1px solid var(--divider-color); border-radius:6px; padding:6px 8px;
-        }
-        .btn { padding:8px 12px; border-radius:8px; border:0; cursor:pointer; }
-        .primary { background: var(--primary-color,#00e5ff); color:#041016; }
-        .ghost { background: transparent; color: var(--primary-text-color); border:1px solid var(--divider-color); }
-        .item { display:flex; gap:8px; align-items:center; padding:10px 12px; margin-bottom:8px; }
-        .lib-item { cursor:grab; }
-        .lib-item.dragging { opacity:0.45; }
-        .grow { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-        .del { background:none; border:0; color:#888; cursor:pointer; font-size:18px; }
-        .pl-item { display:flex; gap:8px; align-items:center; padding:8px; background: var(--secondary-background-color); border-radius:8px; margin-bottom:6px; cursor:grab; }
-        .prog { display:none; padding:0 14px 12px; }
-        .prog.visible { display:block; }
-        .bar-bg { background: var(--divider-color); height:6px; border-radius:4px; overflow:hidden; }
-        .bar { height:100%; width:0; background: var(--primary-color,#00e5ff); }
-        #add-zone-card { min-height:140px; display:flex; align-items:center; justify-content:center; border:2px dashed var(--divider-color); cursor:pointer; border-radius:14px; }
-        .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); gap:10px; }
-        .backdrop { position:fixed; inset:0; background:rgba(0,0,0,.65); display:flex; align-items:center; justify-content:center; z-index:20; }
-        .backdrop[hidden] { display:none !important; }
-        .dialog { background: var(--card-background-color); padding:20px; border-radius:12px; width:90%; max-width:420px; border:1px solid var(--divider-color); }
-        label { display:block; margin:8px 0; font-size:13px; }
-        .dev-card { background: var(--card-background-color,#10151c); border:1px solid var(--divider-color,#1f3a44); border-radius:12px; padding:16px; margin-bottom:16px; }
-        .dev-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:8px; }
-        .dev-id { font-weight:600; letter-spacing:0.04em; }
-        .dev-bar-wrap { background: var(--divider-color,#1f3a44); border-radius:4px; height:8px; overflow:hidden; margin-bottom:4px; }
-        .dev-bar { height:100%; background: var(--primary-color,#00e5ff); border-radius:4px; transition:width .4s; }
-        .dev-bar-warn { height:100%; background:#e67e22; border-radius:4px; transition:width .4s; }
-        .dev-disk-label { display:flex; justify-content:space-between; font-size:12px; color: var(--secondary-text-color,#7aa8b8); margin-bottom:10px; }
-        .dev-files { border-top:1px solid var(--divider-color,#1f3a44); padding-top:8px; margin-bottom:10px; }
-        .dev-file { display:flex; gap:8px; align-items:center; padding:5px 0; font-size:13px; border-bottom:1px solid var(--divider-color,#1f3a44); }
-        .dev-file:last-child { border-bottom:none; }
-        .dev-actions { display:flex; gap:8px; }
-      </style>
-      <header>
-        <h1>Content Manager</h1>
-        <span class="muted">AlleycatTV library — uploads go through Mission Control in chunks</span>
-        <div id="toast" class="toast"></div>
-      </header>
-      <main>
-        <p class="section">Announcements</p>
-        <div class="card">
-          <div class="drop" id="announce-drop">Drop interrupt videos/photos or click to browse
-            <input id="announce-files" type="file" multiple accept="video/*,image/*,.mp4,.mkv,.mov,.avi,.webm,.jpg,.jpeg,.png,.webp" />
+      <div class="wrap">
+        <header class="page-header">
+          <h1>AlleycatTV Content</h1>
+          <div class="header-actions">
+            <span id="feedback" class="feedback"></span>
+            <button type="button" class="btn btn-secondary" id="btn-refresh">Refresh</button>
           </div>
-          <button class="btn primary" id="btn-ann-url" type="button">+ Scoreboard URL</button>
-          <div class="prog" id="announce-prog"><div class="bar-bg"><div class="bar" id="announce-bar"></div></div><p id="announce-lbl"></p></div>
-          <div id="announce-list" class="grid" style="margin-top:12px"></div>
-        </div>
-        <p class="section">Broadcast groups</p>
-        <p class="muted">Free-text zone ids — create whatever booths you need. Location (Mission Control Area) is assigned on devices, not here.</p>
-        <div id="zones">
-          <div id="add-zone-card">+ Create broadcast group</div>
-        </div>
-        <div id="new-zone-form" class="card" hidden>
-          <label>Broadcast Group ID <input id="nz-id" type="text" /></label>
-          <label>Display name <input id="nz-name" type="text" /></label>
-          <button class="btn primary" id="nz-create" type="button">Create Zone</button>
-          <button class="btn ghost" id="nz-cancel" type="button">Cancel</button>
-        </div>
-        <p class="section">Content library</p>
-        <p class="muted">Drop files here to add them to the library (not a playlist). Drag a library item onto a zone card to add it to that playlist.</p>
-        <div class="drop" id="lib-drop">Drop videos/photos into the library, or click to upload
-          <input id="lib-files" type="file" multiple accept="video/*,image/*,.mp4,.mkv,.mov,.avi,.webm,.jpg,.jpeg,.png,.webp" />
-        </div>
-        <div id="library" class="grid"></div>
-        <p class="section" style="margin-top:28px">Transition Bumpers</p>
-        <p class="muted">Short videos, images, or GIFs that play between playlist items on each Pi. Upload a file, then copy its URL into the Pi's <code>ALLEYCATV_BUMPER</code> setting.</p>
-        <div class="drop" id="bumper-drop" style="margin-bottom:12px">Drop a video / image / GIF here, or click to upload
-          <input id="bumper-files" type="file" multiple accept="video/*,image/*,.mp4,.mkv,.mov,.avi,.webm,.jpg,.jpeg,.png,.webp,.gif" />
-        </div>
-        <div id="bumpers-list" style="margin-bottom:24px"></div>
+        </header>
+        <div class="layout">
+          <nav class="card side" id="side" aria-label="Playlists and library">
+            <div class="side-title"><span>Playlists by group</span></div>
+            <div id="nav-groups"><p class="hint">Loading…</p></div>
+            <button type="button" class="nav" id="add-zone" aria-expanded="false">+ New group</button>
+            <form id="new-zone-form" style="margin:6px 8px 10px" hidden>
+              <label for="nz-id">Group ID</label>
+              <input id="nz-id" type="text" autocomplete="off" placeholder="e.g. lobby" />
+              <label for="nz-name">Display name (optional)</label>
+              <input id="nz-name" type="text" autocomplete="off" />
+              <div class="actions">
+                <button class="btn-primary" type="submit">Create</button>
+                <button class="btn-ghost" id="nz-cancel" type="button">Cancel</button>
+              </div>
+            </form>
+            <div class="side-title"><span>Library</span></div>
+            <div id="nav-pages"></div>
+          </nav>
+          <main class="main" id="main">
+            <section class="card" id="upload-prog" hidden>
+              <span id="upload-lbl"></span>
+              <div class="bar-bg"><div class="bar" id="upload-bar"></div></div>
+            </section>
+            <div class="page" id="page-group" hidden></div>
 
-        <p class="section" style="margin-top:28px">Devices</p>
-        <p class="muted">Per-Pi cache status. Files marked cached will play locally instead of streaming over the network.</p>
-        <button class="btn ghost" id="btn-refresh-devices" type="button" style="margin-bottom:12px">Refresh</button>
-        <div id="devices-list"></div>
-      </main>
-      <div id="confirm-backdrop" class="backdrop" hidden><div class="dialog">
-        <p id="confirm-message"></p>
-        <button class="btn ghost" id="confirm-cancel" type="button">Cancel</button>
-        <button class="btn primary" id="confirm-ok" type="button">Delete</button>
-      </div></div>
-      <div id="prompt-backdrop" class="backdrop" hidden><div class="dialog">
-        <p id="prompt-title">Add URL</p>
-        <label>Display name <input id="prompt-label" type="text" /></label>
-        <label>URL <input id="prompt-url" type="url" /></label>
-        <label>Duration (s) <input id="prompt-duration" type="number" value="30" /></label>
-        <button class="btn ghost" id="prompt-cancel" type="button">Cancel</button>
-        <button class="btn primary" id="prompt-ok" type="button">Add</button>
-      </div></div>
+            <div class="page" id="page-library" hidden>
+              <div class="title"><h2>Videos and photos</h2></div>
+              <section class="card">
+                <p class="hint" style="margin:0">Files here are not played until you add them to a group's playlist.</p>
+                <button type="button" class="drop" id="lib-drop">Drop videos or photos here, or click to upload</button>
+                <input id="lib-files" type="file" multiple hidden accept="${media}" />
+              </section>
+              <section class="card" id="library"></section>
+            </div>
+
+            <div class="page" id="page-announcements" hidden>
+              <div class="title"><h2>Announcements</h2></div>
+              <section class="card">
+                <p class="hint" style="margin:0">Used to interrupt a playlist from the AlleycatTV panel.</p>
+                <button type="button" class="drop" id="announce-drop">Drop videos or photos here, or click to upload</button>
+                <input id="announce-files" type="file" multiple hidden accept="${media}" />
+                <div class="actions">
+                  <button class="btn-ghost" id="btn-ann-url" type="button">+ Scoreboard URL</button>
+                </div>
+              </section>
+              <section class="card" id="announce-list"></section>
+            </div>
+
+            <div class="page" id="page-bumpers" hidden>
+              <div class="title"><h2>Transition bumpers</h2></div>
+              <section class="card">
+                <p class="hint" style="margin:0">Short clips, images or GIFs shown between playlist items. Pick one in a group's playback settings, or copy its URL into a Pi's ALLEYCATV_BUMPER setting.</p>
+                <button type="button" class="drop" id="bumper-drop">Drop a video, image or GIF here, or click to upload</button>
+                <input id="bumper-files" type="file" multiple hidden accept="${media},.gif" />
+              </section>
+              <section class="card" id="bumpers-list"></section>
+            </div>
+
+            <div class="page" id="page-devices" hidden>
+              <div class="title">
+                <h2>Screen storage</h2>
+                <div class="title-actions">
+                  <button class="btn-ghost" id="btn-refresh-devices" type="button">Refresh screens</button>
+                </div>
+              </div>
+              <p class="hint" style="margin:0">Files stored on a screen play locally instead of streaming over the network.</p>
+              <div class="page" id="devices-list"></div>
+            </div>
+          </main>
+        </div>
+      </div>
+      <div id="confirm-backdrop" class="backdrop" hidden>
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="confirm-message">
+          <p id="confirm-message" style="margin:0;white-space:pre-line"></p>
+          <div class="actions">
+            <button class="btn-danger" id="confirm-ok" type="button">Delete</button>
+            <button class="btn-ghost" id="confirm-cancel" type="button">Cancel</button>
+          </div>
+        </div>
+      </div>
+      <div id="prompt-backdrop" class="backdrop" hidden>
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="prompt-title">
+          <div class="card-header" id="prompt-title">Add URL</div>
+          <label for="prompt-label">Display name</label>
+          <input id="prompt-label" type="text" />
+          <label for="prompt-url">URL</label>
+          <input id="prompt-url" type="url" />
+          <label for="prompt-duration">Show for (seconds)</label>
+          <input id="prompt-duration" type="number" min="1" value="30" />
+          <div class="actions">
+            <button class="btn-primary" id="prompt-ok" type="button">Add</button>
+            <button class="btn-ghost" id="prompt-cancel" type="button">Cancel</button>
+          </div>
+        </div>
+      </div>
     `;
     this._bind();
   }

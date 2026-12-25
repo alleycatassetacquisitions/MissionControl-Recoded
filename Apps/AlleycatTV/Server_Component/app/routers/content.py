@@ -18,18 +18,34 @@ from app.config import (
     ALLOWED_PHOTO_EXT,
     ALLOWED_BUMPER_EXT,
     MAX_UPLOAD_MB,
+    public_base_for,
 )
 from app.models import AnnouncementUrlEntry, ContentFile, MediaType
-from app.playlist_store import find_zones_with_file, load_playlists, remove_file_from_all_playlists, save_playlists
+from app.playlist_store import (
+    find_broadcast_groups_with_file,
+    load_playlists,
+    remove_file_from_all_playlists,
+    save_playlists,
+)
 
 
-def _notify_zones_reload(zone_ids: List[str]) -> None:
+def _resolve_broadcast_group_id(
+    *,
+    broadcast_group_id: Optional[str] = None,
+    zone_id: Optional[str] = None,
+) -> Optional[str]:
+    # zone_id remains an API/Form read-compat alias for older clients.
+    raw = (broadcast_group_id or zone_id or "").strip()
+    return raw or None
+
+
+def _notify_broadcast_groups_reload(broadcast_group_ids: List[str]) -> None:
     """Playlist changed — operators reload via Home Assistant (no MQTT from this server)."""
-    if not zone_ids:
+    if not broadcast_group_ids:
         return
     _LOGGER.info(
         "Playlist(s) updated for %s — use alleycattv.reload_playlist in Home Assistant",
-        ", ".join(zone_ids),
+        ", ".join(broadcast_group_ids),
     )
 
 router = APIRouter(prefix="/content", tags=["content"])
@@ -110,8 +126,16 @@ async def content_manifest():
 
 
 @router.get("/", response_model=List[ContentFile])
-async def list_content(base_url: str = "http://localhost:8000"):
-    """Return all media files across videos, photos, announcements, and URL entries."""
+async def list_content(
+    request: Request,
+    base_url: Optional[str] = None,
+):
+    """Return all media files across videos, photos, announcements, and URL entries.
+
+    Media URLs use the request Host (HA proxy / Core Configurator ``alleycattv``).
+    Optional ``base_url`` query remains for back-compat with old panels.
+    """
+    stamp = (base_url or "").strip().rstrip("/") or public_base_for(request)
     files: List[ContentFile] = []
     for subdir in ("videos", "photos", "announcements"):
         folder = Path(MEDIA_BASE) / subdir
@@ -139,7 +163,7 @@ async def list_content(base_url: str = "http://localhost:8000"):
                 filename=f.name,
                 media_type=mt,
                 size_bytes=f.stat().st_size,
-                url=f"{base_url}/media/{subdir}/{quote(f.name)}",
+                url=f"{stamp}/media/{subdir}/{quote(f.name)}",
                 subdir=subdir,
                 duration=duration,
             ))
@@ -162,8 +186,12 @@ async def list_content(base_url: str = "http://localhost:8000"):
 
 
 @router.get("/bumpers")
-async def list_bumpers(base_url: str = "http://localhost:8000"):
+async def list_bumpers(
+    request: Request,
+    base_url: Optional[str] = None,
+):
     """Return all files in the bumpers folder with their server URLs."""
+    stamp = (base_url or "").strip().rstrip("/") or public_base_for(request)
     folder = Path(MEDIA_BASE) / "bumpers"
     folder.mkdir(parents=True, exist_ok=True)
     results = []
@@ -176,7 +204,7 @@ async def list_bumpers(base_url: str = "http://localhost:8000"):
         results.append({
             "filename": f.name,
             "size_bytes": stat.st_size,
-            "url": f"{base_url}/media/bumpers/{quote(f.name)}",
+            "url": f"{stamp}/media/bumpers/{quote(f.name)}",
         })
     return results
 
@@ -216,9 +244,10 @@ async def delete_bumper(filename: str):
 async def upload_file(
     file: UploadFile = File(...),
     subdir: str = Form(default="videos"),
+    broadcast_group_id: Optional[str] = Form(default=None),
     zone_id: Optional[str] = Form(default=None),
 ):
-    """Upload a media file. If zone_id is provided, auto-adds it to that zone's playlist."""
+    """Upload a media file. If broadcast_group_id is set, auto-adds to that group's playlist."""
     if subdir not in ("videos", "photos", "announcements"):
         raise HTTPException(status_code=400, detail="subdir must be videos, photos, or announcements")
 
@@ -238,15 +267,19 @@ async def upload_file(
                 raise HTTPException(status_code=413, detail=f"File exceeds {MAX_UPLOAD_MB} MB limit")
             out.write(chunk)
 
-    if zone_id:
-        _add_to_playlist(zone_id, file.filename, media_type.value)
+    group_id = _resolve_broadcast_group_id(
+        broadcast_group_id=broadcast_group_id,
+        zone_id=zone_id,
+    )
+    if group_id:
+        _add_to_playlist(group_id, file.filename, media_type.value)
 
     return {
         "filename": file.filename,
         "media_type": media_type,
         "size_bytes": total,
         "subdir": subdir,
-        "added_to_zone": zone_id,
+        "added_to_broadcast_group": group_id,
     }
 
 
@@ -254,6 +287,7 @@ class UploadStart(BaseModel):
     filename: str
     subdir: str = "videos"
     size_bytes: int = 0
+    broadcast_group_id: Optional[str] = None
     zone_id: Optional[str] = None
 
 
@@ -271,7 +305,10 @@ async def start_chunked_upload(body: UploadStart):
         "filename": Path(body.filename).name,
         "subdir": body.subdir,
         "size_bytes": body.size_bytes,
-        "zone_id": body.zone_id,
+        "broadcast_group_id": _resolve_broadcast_group_id(
+            broadcast_group_id=body.broadcast_group_id,
+            zone_id=body.zone_id,
+        ),
         "tmp_dir": str(tmp_dir),
         "received": 0,
     }
@@ -321,16 +358,16 @@ async def complete_chunked_upload(upload_id: str):
                 _abort_upload(upload_id)
                 raise HTTPException(status_code=413, detail=f"File exceeds {MAX_UPLOAD_MB} MB limit")
             out.write(data)
-    zone_id = info.get("zone_id")
-    if zone_id:
-        _add_to_playlist(zone_id, filename, media_type.value)
+    group_id = info.get("broadcast_group_id")
+    if group_id:
+        _add_to_playlist(group_id, filename, media_type.value)
     _abort_upload(upload_id)
     return {
         "filename": filename,
         "media_type": media_type,
         "size_bytes": total,
         "subdir": subdir,
-        "added_to_zone": zone_id,
+        "added_to_broadcast_group": group_id,
     }
 
 
@@ -393,7 +430,7 @@ async def content_usage_post(body: FileRef):
     """Return zone playlists that reference a library file (JSON body â€” avoids long URL issues)."""
     if body.subdir not in ("videos", "photos"):
         raise HTTPException(status_code=400, detail="Usage lookup only applies to videos and photos")
-    zones = find_zones_with_file(body.filename, body.subdir)
+    zones = find_broadcast_groups_with_file(body.filename, body.subdir)
     return {"filename": body.filename, "subdir": body.subdir, "zones": zones}
 
 
@@ -426,15 +463,19 @@ async def delete_announcement_file(filename: str):
     return await _delete_announcement_file(filename)
 
 
-def _add_to_playlist(zone_id: str, filename: str, media_type: str) -> None:
-    """Append a file to a zone's playlist, creating the playlist if needed."""
+def _add_to_playlist(group_id: str, filename: str, media_type: str) -> None:
+    """Append a file to a broadcast group's playlist, creating it if needed."""
     data = load_playlists()
-    playlist = data.get(zone_id, {"zone_id": zone_id, "items": [], "photo_interval": 5})
+    playlist = data.get(
+        group_id,
+        {"broadcast_group_id": group_id, "items": [], "photo_interval": 5},
+    )
     items = playlist.get("items", [])
     if not any(i.get("filename") == filename for i in items):
         items.append({"filename": filename, "media_type": media_type})
     playlist["items"] = items
-    data[zone_id] = playlist
+    playlist["broadcast_group_id"] = group_id
+    data[group_id] = playlist
     save_playlists(data)
 
 
@@ -443,8 +484,8 @@ async def content_usage(subdir: str, filename: str):
     """Return zone playlists that reference a library file (for delete confirmation)."""
     if subdir not in ("videos", "photos"):
         raise HTTPException(status_code=400, detail="Usage lookup only applies to videos and photos")
-    zones = find_zones_with_file(filename, subdir)
-    return {"filename": filename, "subdir": subdir, "zones": zones}
+    groups = find_broadcast_groups_with_file(filename, subdir)
+    return {"filename": filename, "subdir": subdir, "broadcast_groups": groups}
 
 
 @router.delete("/{subdir}/{filename:path}")
@@ -466,6 +507,8 @@ async def _delete_library_file(subdir: str, filename: str):
         raise HTTPException(status_code=404, detail=f"File not found: {filename}")
     removed_from = remove_file_from_all_playlists(filename, subdir)
     target.unlink()
-    _notify_zones_reload(removed_from)
-    _LOGGER.info("Deleted file: %s (removed from zones: %s)", target, removed_from)
-    return {"deleted": filename, "subdir": subdir, "removed_from_zones": removed_from}
+    _notify_broadcast_groups_reload(removed_from)
+    _LOGGER.info(
+        "Deleted file: %s (removed from broadcast groups: %s)", target, removed_from
+    )
+    return {"deleted": filename, "subdir": subdir, "removed_from_broadcast_groups": removed_from}

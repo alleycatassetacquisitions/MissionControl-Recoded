@@ -1,49 +1,11 @@
-"""MQTT fabric helpers for Mission Control integrations.
+"""MQTT fabric helpers — build topics via mc_topic, subscribe/publish through HA's mqtt component.
 
-All integrations use these wrappers instead of calling HA's mqtt component
-directly, to ensure consistent topic naming and to prevent private broker
-clients from being opened.
+Never open a second broker client; never hard-code topic strings; use ``broadcast`` not ``zone``.
 
-Topic schema
-------------
-All Mission Control topics are rooted at ``mc/``:
-
-    mc/{kind}/cmd/{device_id}/#          — per-device commands
-    mc/{kind}/cmd/all/#                  — broadcast to every device of a kind
-    mc/{kind}/cmd/broadcast/{group_id}/# — Broadcast Group commands
-    mc/{kind}/status/{device_id}         — LWT / presence
-    mc/{kind}/desired/…                  — desired state (e.g. playback)
-
-Usage
------
-    from custom_components.shared_libraries.mqtt import (
-        mc_topic,
-        async_subscribe,
-        async_publish,
-        async_subscribe_presence,
-    )
-
-    # Pure topic builder — no hass needed
-    topic = mc_topic("dnn", "cmd", device_id)
-    # → "mc/dnn/cmd/<device_id>"
-
-    # Subscribe (returns an unsubscribe callable)
-    unsub = await async_subscribe(hass, "dnn", "cmd", device_id, callback=handle_msg)
-
-    # Publish
-    await async_publish(hass, "tv", "cmd", "all", payload=json.dumps(cmd))
-
-    # Presence
-    unsub = await async_subscribe_presence(hass, "dnn", device_id, callback=on_presence)
-
-Design contracts
-----------------
-- Home Assistant is the only MQTT command publisher.  Never open a second
-  broker client inside an integration.
-- All topics are built through mc_topic().  Do not hard-code topic strings
-  in individual integrations.
-- Use the ``broadcast`` segment for group commands.  Never use ``zone``.
-- Status and LWT topics follow the pattern mc/{kind}/status/{device_id}.
+Command address grammar (all kinds):
+  ``mc/{kind}/cmd/device/{id}/{action}``
+  ``mc/{kind}/cmd/all/{action}``
+  ``mc/{kind}/cmd/broadcast/{bg_id}/{action}``
 """
 from __future__ import annotations
 
@@ -72,48 +34,41 @@ async def async_ensure_mqtt(hass: HomeAssistant) -> None:
             "MQTT is not set up. Install the official Mosquitto broker add-on "
             "(Settings → Add-ons), then add the MQTT integration "
             "(Settings → Devices & services → MQTT → Use the official Mosquitto "
-            "Mqtt Broker app). Reload Digital Node Nexus or restart Home Assistant."
+            "Mqtt Broker app). Reload Data Node Nexus or restart Home Assistant."
         )
 
 
-# ---------------------------------------------------------------------------
-# Topic builder
-# ---------------------------------------------------------------------------
-
-
 def mc_topic(kind: str, *segments: str) -> str:
-    """Build a Mission Control MQTT topic.
-
-    Parameters
-    ----------
-    kind:
-        Topic namespace, e.g. ``"dnn"`` or ``"tv"``.
-    *segments:
-        Additional path segments.
-
-    Returns
-    -------
-    str
-        Full topic string, e.g. ``"mc/dnn/cmd/abc123"``.
-
-    Examples
-    --------
-    >>> mc_topic("dnn", "cmd", "abc123")
-    'mc/dnn/cmd/abc123'
-    >>> mc_topic("tv", "cmd", "all")
-    'mc/tv/cmd/all'
-    >>> mc_topic("dnn", "cmd", "broadcast", "group-1")
-    'mc/dnn/cmd/broadcast/group-1'
-    >>> mc_topic("dnn", "status", "abc123")
-    'mc/dnn/status/abc123'
-    """
+    """Build ``mc/{kind}/…`` from path segments."""
     parts = [MC_TOPIC_ROOT, kind, *segments]
     return "/".join(parts)
 
 
-# ---------------------------------------------------------------------------
-# Subscribe / publish
-# ---------------------------------------------------------------------------
+def resolve_cmd_segments(
+    *,
+    device_id: str | None = None,
+    pi_id: str | None = None,
+    target: str | None = None,
+    broadcast_group_id: str | None = None,
+    default_all_for_stamps: bool = False,
+) -> list[str]:
+    """Build ``cmd/…`` segments under ``mc/{kind}/`` (shared by TV, DNN, BGC).
+
+    Priority: device (``device_id`` or AlleycatTV ``pi_id``) → broadcast_group_id →
+    target=all → optional all when only filter stamps are present.
+    """
+    device = (device_id or pi_id or "").strip() or None
+    if device:
+        return ["cmd", "device", device]
+    if broadcast_group_id:
+        return ["cmd", "broadcast", str(broadcast_group_id).strip()]
+    if target == "all":
+        return ["cmd", "all"]
+    if default_all_for_stamps:
+        return ["cmd", "all"]
+    raise ValueError(
+        "command requires device_id (or pi_id), target=all, or broadcast_group_id"
+    )
 
 
 async def async_subscribe(
@@ -122,30 +77,18 @@ async def async_subscribe(
     *segments: str,
     callback: Callable[[Any], None],
     qos: int = 0,
+    encoding: str | None = "utf-8",
 ) -> Callable[[], None]:
     """Subscribe to a Mission Control topic via HA's mqtt integration.
 
-    Parameters
-    ----------
-    hass:
-        The Home Assistant instance.
-    kind:
-        Topic namespace, e.g. ``"dnn"`` or ``"tv"``.
-    *segments:
-        Additional topic segments (see ``mc_topic``).
-    callback:
-        Callable invoked with each received ``mqtt.ReceiveMessage``.
-    qos:
-        MQTT QoS level (0, 1, or 2).  Defaults to 0.
-
-    Returns
-    -------
-    Callable
-        An unsubscribe function.  Call it to stop receiving messages.
+    Pass ``encoding=None`` where a payload may be binary (``MC\\x01`` protobuf):
+    HA drops messages it cannot decode, and hands over raw ``bytes`` with None.
     """
     topic = mc_topic(kind, *segments)
     _LOGGER.debug("shared_libraries.mqtt: subscribing to %s", topic)
-    return await mqtt.async_subscribe(hass, topic, callback, qos=qos)
+    return await mqtt.async_subscribe(
+        hass, topic, callback, qos=qos, encoding=encoding
+    )
 
 
 async def async_publish(
@@ -156,31 +99,10 @@ async def async_publish(
     qos: int = 0,
     retain: bool = False,
 ) -> None:
-    """Publish a message to a Mission Control topic via HA's mqtt integration.
-
-    Parameters
-    ----------
-    hass:
-        The Home Assistant instance.
-    kind:
-        Topic namespace, e.g. ``"dnn"`` or ``"tv"``.
-    *segments:
-        Additional topic segments (see ``mc_topic``).
-    payload:
-        Message payload (string or bytes).
-    qos:
-        MQTT QoS level (0, 1, or 2).  Defaults to 0.
-    retain:
-        Whether the broker should retain the message.  Defaults to False.
-    """
+    """Publish a message to a Mission Control topic via HA's mqtt integration."""
     topic = mc_topic(kind, *segments)
     _LOGGER.debug("shared_libraries.mqtt: publishing to %s", topic)
     await mqtt.async_publish(hass, topic, payload, qos=qos, retain=retain)
-
-
-# ---------------------------------------------------------------------------
-# Presence helper
-# ---------------------------------------------------------------------------
 
 
 async def async_subscribe_presence(
@@ -190,30 +112,7 @@ async def async_subscribe_presence(
     callback: Callable[[Any], None],
     qos: int = 0,
 ) -> Callable[[], None]:
-    """Subscribe to the LWT / status topic for a single device.
-
-    The presence topic pattern is ``mc/{kind}/status/{device_id}``.
-    The callback receives the raw ``mqtt.ReceiveMessage``; payloads are
-    typically ``"online"`` or ``"offline"``.
-
-    Parameters
-    ----------
-    hass:
-        The Home Assistant instance.
-    kind:
-        Topic namespace, e.g. ``"dnn"`` or ``"tv"``.
-    device_id:
-        The unique identifier for the device.
-    callback:
-        Callable invoked on each status message.
-    qos:
-        MQTT QoS level.  Defaults to 0.
-
-    Returns
-    -------
-    Callable
-        An unsubscribe function.
-    """
+    """Subscribe to ``mc/{kind}/status/{device_id}``."""
     return await async_subscribe(
         hass,
         kind,

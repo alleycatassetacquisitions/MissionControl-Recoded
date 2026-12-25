@@ -11,7 +11,7 @@ Write the product name in prose. In code, use the snake_case form in the table. 
 | Product name | Code (`domain`, package, folder) | Do not use |
 | --- | --- | --- |
 | Core Configurator | `core_configurator` | Directory, `alleycat_directory`, AlleycatDirectory |
-| Digital Node Nexus | `digital_node_nexus` | — |
+| Data Node Nexus | `data_node_nexus` | — |
 | AlleycatTV | `alleycattv` | ATV as a folder or domain |
 | Galactic Bounty Network | `gbn` | Photobooth, Bounty, `bounty`, ProjectBounty |
 | Master Control Server | `master_control_server` | PPS, Player Proxy Service |
@@ -45,6 +45,12 @@ FDNs talk to PDNs, the Central Server, and Home Assistant.
 
 - **Communication:** ESP-Now, HTTP, MQTT
 
+### RDN — Relay Data Node
+
+A device that extends the network. RDNs form a wireless tree whose root is on Ethernet, and report their status to Data Node Nexus.
+
+- **Communication:** ESP-Now, MQTT
+
 ### Core Configurator
 
 The Mission Control app that stores service URLs **and** shared API tokens/auth in one place. Other integrations read `get_url` / `get_extra` instead of keeping their own IPs or credentials.
@@ -52,13 +58,13 @@ The Mission Control app that stores service URLs **and** shared API tokens/auth 
 - **Communication:** Home Assistant config entry + helpers
 - **Code:** `core_configurator`
 
-### DNN — Digital Node Nexus
+### DNN — Data Node Nexus
 
-The Mission Control dashboard for sending messages to FDNs and gathering information from them. Phase 5 focuses on **paging** (MQTT page starts an FDN state machine). LED and haptic remain secondary tools. Roster targeting (player / mode|role) is read from Master Control Server; NeoCorp filters are pending Central restore.
+The Mission Control dashboard for sending messages to FDNs and gathering information from them. Phase 5 focuses on **paging** (MQTT page starts an FDN state machine). LED and haptic remain secondary tools. Roster targeting reads Registration (`registration/get_roster`); mode/NeoCorp chrome uses MCS-derived overlays when present.
 
-- **Communication:** MQTT (JSON payload contract; protobuf schema documented for firmware)
+- **Communication:** MQTT — `.proto` field numbers are SoR; default wire UTF-8 JSON with dual-read for `MC\x01` protobuf (`shared_libraries.mc_codec`)
 - **Used for:** paging, mini-bosses, quests, and virus
-- **Code:** `digital_node_nexus`
+- **Code:** `data_node_nexus`
 
 
 
@@ -79,7 +85,7 @@ The Mission Control app for creating and updating posters that players see on Al
 
 Poster **chrome** (headline, optional subtitle, amount label, list label, accent color) comes from **poster templates**: built-in Hunter / Bounty seeds auto-apply from roster role; other players pick or save a custom template at intake. Chrome is snapshotted onto each poster. Capture affiliations are typeaheads from the active event’s affiliation catalog; legacy poster fields `neocorp` / `faction` still snapshot Allegiance/Faction-like choices when those categories exist.
 
-Capture **clips** and poster metadata are stored **per Event** (active Event from Registration / MCS): `media/events/{event_id}/videos/{player_id}.*`, `data/events/{event_id}/posters.json`, and `data/events/{event_id}/meta.json` (display name). GBN also keeps `data/active_event.json` so AlleycatTV kiosks know the active Event when MCS is briefly unreachable. Registration **set active** pushes that pointer to GBN. Operators can export a zip of clips (player-id filenames) or delete an event’s media from the GBN panel.
+Capture **clips** and poster metadata are stored **per Event** (active Event from Game Master / MCS): `media/events/{event_id}/videos/{player_id}.*`, `data/events/{event_id}/posters.json`, and `data/events/{event_id}/meta.json` (display name). GBN also keeps `data/active_event.json` so AlleycatTV kiosks know the active Event when MCS is briefly unreachable. Game Master **set active** pushes that pointer to GBN. Operators can export a zip of clips (player-id filenames) or delete an event’s media from the GBN panel.
 
 Display URLs: single poster `/poster/player/{id}` (resolved against the active Event); **poster-cycle** `/poster-cycle` rotates **that Event’s** posters every 30s (AlleycatTV Content **+ Poster cycle**); **active-players** is a separate game-server curated list.
 
@@ -101,7 +107,7 @@ The Proxmox companion that is the only Central HTTP adapter. It owns Mission Con
 
 MCS is also the **venue peer-config hub**: on Core Configurator Save **and** on `registration.sync_now`, Registration pushes one peer snapshot to MCS `POST /config` (Central URLs plus companion URLs/tokens). MCS fans out HTTP `POST /config` to LXC companions (GBN, Net Time). Fan-out is soft-fail (MCS still returns 204); inspect peers and last results with Bearer `GET /config/status`. Empty Central secondary from HA clears MCS secondary (omit the field to leave it unchanged). AlleycatTV Pis get year-1 network config via retained MQTT from the AlleycatTV HA integration (HA is the only MQTT publisher). MAC/IP rediscovery for Pis is out of year 1.
 
-Registration is its Home Assistant face for players/events. **Game Master** is the face for gameplay toggles (scoring live/off, delayed scores) and affiliation catalog CRUD. Bug Buster reads device logs through MCS. GBN overlays Player data from MCS. Home Assistant does not talk to the Central Server itself.
+Registration is its Home Assistant face for players (event create/edit/set-active lives on **Game Master**). **Game Master** is also the face for gameplay toggles (scoring live/off, delayed scores) and affiliation catalog CRUD. Bug Buster reads device logs through MCS. GBN overlays Player data from MCS. Home Assistant does not talk to the Central Server itself.
 
 MCS proxies Central affiliation catalog routes live (no durable affiliation cache). Player `affiliations[]` come from each Central `PlayerResponse`. Legacy `neocorp` / `faction` overlays are derived from Allegiance/NeoCorp and Faction category names when present.
 
@@ -110,7 +116,7 @@ MCS proxies Central affiliation catalog routes live (no durable affiliation cach
 
 ### Registration
 
-The Mission Control dashboard for venue **events** (create / edit / set-active) and **player** registration (name ≤ 32 characters + optional email, team assign, event affiliations via dropdowns, soft-deactivate). It talks to MCS (services + panel), not to the Central Server on its own. Gameplay scoring toggles and affiliation **catalog** CRUD (plus HA-only defaults) are on **Game Master**, not here. Registration’s form uses one dropdown per category; **Faction** may create a new choice on type. Edit player switches the same form into edit mode (does not stack below Register). Roster still shows affiliation tags as chips.
+The Mission Control dashboard for **player** registration (Phase 1c: event create/edit/set-active moved to **Game Master**). Registration (name ≤ 32 characters + optional email, team assign, event affiliations via dropdowns, soft-deactivate). It talks to MCS (services + panel), not to the Central Server on its own. Gameplay scoring toggles and affiliation **catalog** CRUD (plus HA-only defaults) are on **Game Master**, not here. Registration’s form uses one dropdown per category; **Faction** may create a new choice on type. Edit player switches the same form into edit mode (does not stack below Register). Roster still shows affiliation tags as chips.
 
 - **Code:** `registration`
 
@@ -146,13 +152,13 @@ Do not call this a Zone. Do not store membership as a Home Assistant Area.
 
 Shared presence and command routing for FDNs and AlleycatTV endpoints, using Home Assistant’s `mqtt` integration against the official **Mosquitto** broker add-on. Status and LWT become presence entities. Commands target this device, `all`, or a Broadcast Group. Operators remove unused offline devices via Broadcast Group Controller so retained status does not keep a retired id alive.
 
-Digital Node Nexus and AlleycatTV own payloads (LED, haptic, playback). They do not each open a private MQTT client.
+Data Node Nexus and AlleycatTV own payloads (LED, haptic, playback). They do not each open a private MQTT client.
 
 ## Players and identity
 
 ### Event
 
-A venue session on Central Server. Players register into the **active** event. Mission Control creates/edits/activates events via Master Control Server (`POST` / `PATCH` / `PUT …/active`). Active event is read from Central `GET /game-state` (MCS `GET /events/active`). Registration also pushes the active Event to GBN so poster capture and `/poster-cycle` stay scoped to that session’s clips and posters.
+A venue session on Central Server. Players register into the **active** event. Mission Control creates/edits/activates events via Master Control Server (`POST` / `PATCH` / `PUT …/active`) from **Game Master**. Active event is read from Central `GET /game-state` (MCS `GET /events/active`). Game Master also pushes the active Event to GBN so poster capture and `/poster-cycle` stay scoped to that session’s clips and posters.
 
 ### Player
 
@@ -164,7 +170,7 @@ Players are **not** Home Assistant devices. Registration exposes connectivity an
 
 ### Game Master
 
-The Mission Control dashboard for **gameplay** controls on the active event: scoring on/off (“game live”), accept delayed scores, and (later) hours of operation / special-event triggers. It also owns the **affiliation catalog** (create/rename categories and choices) and **HA-only default choice per category** (prefill Registration create; never written to Central), with an event-keyed HA cache cleared when the active event changes. Panels (Game Master, Registration, GBN) poll `game_master/get_affiliation_catalog`. It talks to MCS only. Changing which event is active stays on Registration.
+The Mission Control dashboard for **gameplay** controls on the active event: scoring on/off (“game live”), accept delayed scores, and (later) hours of operation / special-event triggers. It also owns the **affiliation catalog** (create/rename categories and choices) and **HA-only default choice per category** (prefill Registration create; never written to Central), with an event-keyed HA cache cleared when the active event changes. Panels (Game Master, Registration, GBN) poll `game_master/get_affiliation_catalog`. It owns event create / edit / set-active (Phase 1c) so registration-desk staff cannot mis-click set-active. It talks to MCS only.
 
 ### Affiliation
 
@@ -191,7 +197,7 @@ Common affiliation **category name** (and legacy GBN poster string field). Choic
 
 ### Role / Mode
 
-Legacy HA alias for hunter/bounty assignment. Central now uses **teams** (`team_id` / `team_name`); MCS may still derive `mode`/`role` from team names such as Hunter/Bounty for older consumers. GBN must not define Role. GBN stores `player_id` as a foreign key and overlays live Player data from Master Control Server. For poster chrome, GBN maps hunter → built-in Hunter template, bounty → built-in Bounty template, and any other roster role to a manually chosen (or newly saved) custom template.
+Legacy HA alias for hunter/bounty assignment. Central SoT is **teams** (`team_id` / `team_name`); MCS derives `mode`/`role` from team names containing Hunter/Bounty (else `unassigned`). Legacy Central `hunter` int map is `1→hunter`, `2→bounty` (same in GBN panel). GBN must not define Role; it overlays live Player data from MCS. Poster chrome: hunter → built-in Hunter template, bounty → Bounty, anything else → manually chosen custom template.
 
 ### ID
 

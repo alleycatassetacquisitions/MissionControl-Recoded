@@ -28,12 +28,6 @@ export const SHARED_STYLES_CSS = `
     margin-bottom: 20px;
     border-bottom: 1px solid var(--mc-border-subtle);
     box-shadow: 0 0 18px rgba(0, 229, 255, 0.12);
-    background-image: repeating-linear-gradient(
-      180deg,
-      transparent,
-      transparent 2px,
-      var(--ac-scan) 3px
-    );
   }
   .page-header h1,
   h1 {

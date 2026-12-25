@@ -11,6 +11,8 @@ MCS peer fan-out can update `NET_TIME_HOST_CLOCK_URL` at runtime via Bearer `POS
 
 PDN/FDN client sync is owned by those firmware teams. This app ships the server and operator controls only. Point devices at the Net Time LXC IP on **UDP 123** (SNTP); time is always **UTC**.
 
+RDNs do not need the address typed in: Data Node Nexus sends it in their settings, from the Net Time URL in Core Configurator.
+
 ## PDN / FDN — grab time (SNTP)
 
 Replace `<NET_TIME_IP>` with the printed LXC IP from install (or Core Configurator Net Time URL host).
@@ -127,3 +129,38 @@ pytest
 cd ../HA_Component
 pytest
 ```
+
+CI runs the FastAPI suite with `FakeChronyOps` (`tests/fake_chrony_ops.py`) only — real `chronyc`, host clock agent, and privileged LXC clock behavior are **not** exercised on GitHub. Production `chrony_ops.py` has no test fake.
+
+---
+
+## Syntax
+
+Stable identity strings for Ctrl+F rename / debug. Prefer changing the named
+constant, then searching for leftover literals.
+
+When you rename an identity string, update this section and `const.py` in the same PR.
+
+### Rename blast radius
+
+| Change this | Also touches |
+|---|---|
+| Domain `net_time` | HA `custom_components/` folder, `manifest.json`, WS namespace `net_time/*` |
+| CC key `net_time` | Core Configurator catalog + `KEY_NET_TIME`, Registration peer-config push, `KEY_NET_TIME` in Net Time const.py |
+| API port `8720` | `NET_TIME_API_TOKEN` env default, install scripts, Core Configurator placeholder |
+| Host clock port `8721` | `NET_TIME_HOST_CLOCK_URL` env, install scripts — not a named constant |
+
+### Identity checklist
+
+| Kind | Exact string | Constant / source |
+|---|---|---|
+| HA domain | `net_time` | `DOMAIN` in `const.py` |
+| CC service key | `net_time` | `KEY_NET_TIME` in `const.py` |
+| Extra field (token) | `token` | `EXTRA_TOKEN` in `const.py` |
+| WS health | `net_time/health` | `WS_HEALTH` in `const.py` |
+| WS status | `net_time/status` | `WS_STATUS` in `const.py` |
+| WS sync | `net_time/sync` | `WS_SYNC` in `const.py` |
+| WS set timezone | `net_time/set_timezone` | `WS_SET_TIMEZONE` in `const.py` |
+| Management API port | `8720` | bare literal in env docs / install scripts (`NET_TIME_API_TOKEN`) |
+| Host clock agent port | `8721` | bare literal in install scripts |
+| Panel url_path | `net-time` | bare literal in `HomeAssist/configuration.yaml` |

@@ -1,5 +1,7 @@
 # Master Control Server
 
+> App-root overview + Syntax: [`../README.md`](../README.md). This file is the full endpoint / ops reference.
+
 Proxmox companion service. The **only** Central HTTP adapter for Mission Control.
 
 **Code:** `master_control_server`  
@@ -85,7 +87,7 @@ Player roster from Central (active event), normalized to MCS fields. Optional `p
 }
 ```
 
-`role` / `mode` are HA-facing aliases derived from Central `team_name` (hunter/bounty) when present. Roster also includes `team_id`, `team_name`, `active`, `event_id`. NeoCorp / faction / neo_id stay empty until Central’s affiliation API ships.
+`role` / `mode` are HA-facing aliases derived from Central `team_name` (substring Hunter/Bounty → that mode; else `unassigned`). Legacy `hunter` int: `1→hunter`, `2→bounty`. Roster also includes `team_id`, `team_name`, `active`, `event_id`, and `affiliations[]` from Central. Legacy `neocorp` / `faction` overlays are derived from Allegiance/NeoCorp and Faction category choices when present (MCS may map known NeoCorp names to logo slugs `reboot` / `helix` / `endline` / `freelancer`); unknown names are stored as-is. `neo_id` stays empty unless Central supplies it.
 
 ### `GET /players/{player_id}` — Bearer required
 
@@ -140,15 +142,15 @@ Full Central game-state snapshot (`active_event`, `scoring`, `accepting_delayed_
 
 ### `PUT /scoring` / `PUT /events/{event_id}/scoring` — Bearer required
 
-Toggle scoring (`{ "enabled": true|false }`). Convenience `/scoring` uses the active event.
+Toggle scoring (`{ "enabled": true|false }`). Central itself is **active-event-only** (`PUT /scoring`). Convenience `PUT /scoring` proxies that directly. Compatibility `PUT /events/{event_id}/scoring` succeeds only when `event_id` is the active event; otherwise **409**.
 
 ### `PUT /delayed-scores` / `PUT /events/{event_id}/delayed-scores` — Bearer required
 
-Toggle delayed-score acceptance for an event.
+Toggle delayed-score acceptance. Same active-event rule as scoring (Central `PUT /delayed-scores`; path form → **409** if not active).
 
 ### `GET /events/{event_id}/teams` — Bearer required
 
-List teams for an event (Registration team assign). Also `POST` create / `PATCH` rename.
+List teams for the **active** event (Registration team assign). Central routes are `/teams` (no event id). MCS keeps `/events/{id}/teams` for HA callers but returns **409** when `event_id` is not active. Also `POST` create / `PATCH` rename under the same rule.
 
 ### `GET /device-logs` — Bearer required
 
@@ -185,11 +187,12 @@ Pushed by Registration on setup, on `registration.sync_now`, and when Core Confi
   "net_time_url": "http://…:8720",
   "net_time_token": "…",
   "alleycattv_url": "http://…",
-  "host_clock_url": "http://…:8721",
-  "mqtt_host": "…",
-  "mqtt_port": "1883"
+  "host_clock_url": "http://…:8721"
 }
 ```
+
+Pi MQTT broker hints are **not** in this snapshot — AlleycatTV publishes retained `mc/tv/cmd/all/config`.
+
 
 Returns `204 No Content` even if companion fan-out soft-fails.
 
@@ -215,9 +218,7 @@ Diagnostics for the running process (no attach/`import main` needed):
     "net_time_url": "…",
     "net_time_token": "set",
     "alleycattv_url": "…",
-    "host_clock_url": "…",
-    "mqtt_host": "…",
-    "mqtt_port": "…"
+    "host_clock_url": "…"
   },
   "last_fanout": {
     "gbn": { "ok": true, "status": 204 },
@@ -240,7 +241,7 @@ MCS uses a single static Bearer token (`MCS_API_TOKEN` on the LXC). The **same**
 
 ## Primary / secondary failover
 
-`central_client` tries `central_primary` first. Transport failure (`status` 0) and **5xx** fall through to `central_secondary`. For **`GET /game-state` only**, **404** also falls through so a bad/missing primary does not brick the venue when secondary is healthy. Other 4xx (including 409) return immediately without failover.
+`central_client` tries `central_primary` first. Transport failure (`status` 0) and **5xx** fall through to `central_secondary`. **404** also falls through for `GET /game-state`, scoring, delayed-scores, and teams so a bad/missing primary does not brick the venue when secondary is healthy. Other 4xx (including 409) return immediately without failover.
 
 ---
 
@@ -265,6 +266,7 @@ pytest
 
 ```
 Apps/Master_Control_Server/
+├── README.md                App overview + Syntax (no HA_Component — Proxmox only)
 ├── Server_Component/
 │   ├── pyproject.toml
 │   ├── __init__.py
@@ -282,5 +284,6 @@ Apps/Master_Control_Server/
 │       ├── test_config.py
 │       └── test_central_client.py
 └── docs/
-    └── README.md            ← this file
+    └── README.md            ← this file (endpoint / ops detail)
 ```
+

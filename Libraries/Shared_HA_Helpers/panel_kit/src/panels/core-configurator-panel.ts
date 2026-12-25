@@ -4,6 +4,8 @@
  * Deploy: config/www/core_configurator/
  */
 
+import { heading, nav, withLayout } from "../shared/layout";
+
 type CcExtraField = {
   key: string;
   label: string;
@@ -70,6 +72,7 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
       ...super.properties,
       _services: { state: true },
       _loaded: { state: true },
+      _selKey: { state: true },
       _netTimeBusy: { state: true },
       _netTimeOnline: { state: true },
       _netTimePublic: { state: true },
@@ -89,6 +92,8 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
 
   declare _services: CcService[];
   declare _loaded: boolean;
+  /** Service shown in the main area; "" until the first load. */
+  declare _selKey: string;
   declare _netTimeBusy: boolean;
   /** null = not checked yet */
   declare _netTimeOnline: boolean | null;
@@ -112,6 +117,7 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
     super();
     this._services = [];
     this._loaded = false;
+    this._selKey = "";
     this._netTimeBusy = false;
     this._netTimeOnline = null;
     this._netTimePublic = null;
@@ -129,138 +135,30 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
   }
 
   static get styles() {
-    const base = super.styles;
-    const baseArr = Array.isArray(base) ? base : base ? [base] : [];
-    return [
-      ...baseArr,
+    return withLayout(
+      super.styles,
       window.McPanel.css`
-        #cards {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-          gap: 14px;
-        }
-        .card--empty {
-          border-color: rgba(255, 107, 107, 0.35);
-        }
-        .apps {
-          display: block;
-          font-size: 11px;
-          color: var(--primary-color, #00e5ff);
-          margin-top: 4px;
-        }
-        label.check {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          text-transform: none;
-          letter-spacing: 0;
-          font-size: 13px;
-          color: var(--primary-text-color, #e8eefc);
-          margin-top: 12px;
-        }
-        label.check input {
-          width: auto;
-          margin: 0;
-        }
-        .ghost {
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid
-            color-mix(in srgb, var(--primary-color, #00e5ff) 40%, transparent);
-          border-radius: 6px;
-          padding: 6px 12px;
-          cursor: pointer;
-          font-family: inherit;
-          font-size: 13px;
-        }
-        .ghost:hover {
-          background: color-mix(
-            in srgb,
-            var(--primary-color, #00e5ff) 10%,
-            transparent
-          );
-        }
-        .save {
-          background: var(--primary-color, #00e5ff);
-          color: var(--primary-background-color, #041016);
-          border: 0;
-          border-radius: 6px;
-          padding: 8px 16px;
-          font-weight: 600;
-          cursor: pointer;
-          font-family: inherit;
-          font-size: 13px;
-        }
-        .save:hover {
-          opacity: 0.88;
-        }
-        .key {
-          font-size: 11px;
-          color: var(--secondary-text-color, #9aa8c7);
-        }
-        .badge-empty {
-          margin-left: auto;
-          font-size: 11px;
-          font-weight: 600;
-          color: #ff8a8a;
-          letter-spacing: 0.05em;
-          text-transform: uppercase;
-        }
-        .net-time-ops {
-          margin-top: 12px;
-          padding-top: 12px;
-          border-top: 1px solid
-            color-mix(in srgb, var(--primary-color, #00e5ff) 18%, transparent);
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .net-time-ops .ops-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-          align-items: center;
-        }
-        .net-time-status {
-          font-size: 12px;
-          color: var(--secondary-text-color, #9aa8c7);
+        .status {
+          margin: 14px 0 0;
+          font-size: 14px;
           line-height: 1.4;
         }
-        .net-time-status strong {
-          color: var(--primary-text-color, #e8eefc);
-          font-weight: 600;
+        .status.ok {
+          color: var(--mc-color-ok);
         }
-        .net-time-status.ok strong {
-          color: #7dffa3;
+        .status.warn {
+          color: var(--mc-color-warn);
         }
-        .net-time-status.warn strong {
-          color: #ffd27d;
+        .status.err {
+          color: var(--mc-color-err);
         }
-        .net-time-status.err strong {
-          color: #ff8a8a;
+        .offline {
+          margin-top: 14px;
+          padding-top: 14px;
+          border-top: 1px solid var(--mc-border-subtle);
         }
-        .net-time-offline {
-          margin-top: 8px;
-          padding: 10px;
-          border: 1px solid
-            color-mix(in srgb, var(--primary-color, #00e5ff) 22%, transparent);
-          border-radius: 6px;
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .net-time-offline .offline-fields {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 8px;
-        }
-        @media (max-width: 420px) {
-          .net-time-offline .offline-fields {
-            grid-template-columns: 1fr;
-          }
-        }
-      `,
-    ];
+      `
+    );
   }
 
   _cc() {
@@ -300,6 +198,9 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
             })) as { services?: CcService[] }
           ).services || [];
       this._loaded = true;
+      if (!this._services.some((s) => s.key === this._selKey)) {
+        this._selKey = this._services[0]?.key || "";
+      }
     } catch (err) {
       this._loaded = true;
       const e = err as { message?: string };
@@ -335,7 +236,8 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
           extra,
         });
       }
-      this._feedback(`Saved ${key}`, "ok");
+      const label = this._services.find((s) => s.key === key)?.label;
+      this._feedback(`Saved ${label || key}`, "ok");
       await this._load();
     } catch (err) {
       const e = err as { message?: string };
@@ -435,6 +337,8 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
         status?: string;
         detail?: string;
         installed_release?: string;
+        installed_commit?: string;
+        installed_is_local?: boolean;
         latest_release?: string;
         latest_published_at?: string;
         last_updated_at?: string;
@@ -446,21 +350,36 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
       this._updateLatest =
         result.summary || result.latest_release || result.installed_release || "";
       this._updateChanged = result.changed_components || [];
+      const published = (result.latest_published_at || "").slice(0, 10);
+      const release = [result.latest_release || this._updateLatest, published && `published ${published}`]
+        .filter(Boolean)
+        .join(", ");
+      const running = result.installed_is_local
+        ? `a local build (${result.installed_release}${
+            result.installed_commit ? `, commit ${result.installed_commit}` : ""
+          })`
+        : result.installed_release || "an unrecorded version";
+      const when = this._updateLastAt ? ` · last updated ${this._updateLastAt}` : "";
       if (result.status === "up_to_date") {
-        this._updateDetail = `Up to date with the latest release${
-          this._updateLatest ? `: ${this._updateLatest}` : ""
-        }${
-          this._updateLastAt ? ` · last updated ${this._updateLastAt}` : ""
-        }`;
+        this._updateDetail = `Up to date: the running code matches the latest release${
+          release ? ` (${release})` : ""
+        }${when}`;
         this._feedback("Up to date", "ok");
       } else if (result.status === "update_available") {
-        const changed = this._updateChanged.length
-          ? ` (${this._updateChanged.join(", ")})`
+        const parts = this._updateChanged.length
+          ? ` in ${this._updateChanged.join(", ")}`
           : "";
-        this._updateDetail = `Update available${changed}${
-          this._updateLatest ? ` — ${this._updateLatest}` : ""
-        }. Would you like to install?`;
-        this._feedback("Update available", "ok");
+        this._updateDetail = result.installed_is_local
+          ? `This venue runs ${running}. The latest GitHub release${
+              release ? ` (${release})` : ""
+            } differs from it${parts}. Installing replaces that local work with the release${when}.`
+          : `Update available: the latest release${
+              release ? ` (${release})` : ""
+            } differs from what is running (${running})${parts}${when}. Would you like to install?`;
+        this._feedback(
+          result.installed_is_local ? "Running a local build" : "Update available",
+          result.installed_is_local ? "warn" : "ok"
+        );
       } else {
         this._updateDetail = result.detail || "Update check failed";
         this._feedback(this._updateDetail, "err");
@@ -537,28 +456,39 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
 
   _renderVenueUpdateOps() {
     const html = window.McPanel.html;
+    const cls =
+      { up_to_date: "ok", update_available: "warn", error: "err" }[
+        this._updateStatus || ""
+      ] || "";
     return html`
-      <div class="ops" style="margin-top:0.75rem">
-        <button
-          type="button"
-          ?disabled=${this._updateBusy}
-          @click=${() => void this._venueUpdateCheck()}
-        >
-          Check for GitHub Update
-        </button>
-        ${this._updateStatus === "update_available"
-          ? html`<button
+      <section class="card">
+        <div class="card-header">Software update</div>
+        <div class="card-body">
+          <div class="actions" style="margin-top:0">
+            <button
               type="button"
+              class="btn-ghost"
               ?disabled=${this._updateBusy}
-              @click=${() => void this._venueUpdateApply()}
+              @click=${() => void this._venueUpdateCheck()}
             >
-              Install update
-            </button>`
-          : window.McPanel.nothing}
-        ${this._updateDetail
-          ? html`<p class="hint" style="margin-top:0.5rem">${this._updateDetail}</p>`
-          : window.McPanel.nothing}
-      </div>
+              Check for GitHub Update
+            </button>
+            ${this._updateStatus === "update_available"
+              ? html`<button
+                  type="button"
+                  class="btn-primary"
+                  ?disabled=${this._updateBusy}
+                  @click=${() => void this._venueUpdateApply()}
+                >
+                  Install update
+                </button>`
+              : ""}
+          </div>
+          ${this._updateDetail
+            ? html`<p class="status ${cls}">${this._updateDetail}</p>`
+            : ""}
+        </div>
+      </section>
     `;
   }
 
@@ -749,103 +679,104 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
           : online
             ? "warn"
             : "";
+    const cardOf = (e: Event) =>
+      (e.target as HTMLElement).closest(".card") as HTMLElement;
     return html`
-      <div class="net-time-ops">
-        <label for="net-time-timezone">Timezone</label>
-        <select id="net-time-timezone">
-          ${this._netTimeTimezoneOptions()}
-        </select>
-        <div class="ops-row">
-          <button
-            type="button"
-            class="ghost"
-            ?disabled=${this._netTimeBusy}
-            @click=${() => void this._netTimeAttemptOnlineSync()}
-          >
-            Attempt Online Sync
-          </button>
-          <button
-            type="button"
-            class="ghost"
-            ?disabled=${this._netTimeBusy}
-            @click=${(e: Event) => {
-              const card = (e.target as HTMLElement).closest(
-                ".card"
-              ) as HTMLElement | null;
-              if (card) void this._netTimeSetTimezone(card);
-            }}
-          >
-            Set timezone
-          </button>
-          <button
-            type="button"
-            class="save"
-            ?disabled=${this._netTimeBusy}
-            @click=${() => this._toggleOfflineSync()}
-          >
-            Offline Sync
-          </button>
+      <section class="card">
+        <div class="card-header">Venue clock</div>
+        <div class="card-body">
+          <label for="net-time-timezone">Timezone</label>
+          <div class="inline">
+            <select id="net-time-timezone">
+              ${this._netTimeTimezoneOptions()}
+            </select>
+            <button
+              type="button"
+              class="btn-ghost"
+              ?disabled=${this._netTimeBusy}
+              @click=${(e: Event) => void this._netTimeSetTimezone(cardOf(e))}
+            >
+              Set timezone
+            </button>
+          </div>
+          <div class="actions">
+            <button
+              type="button"
+              class="btn-primary"
+              ?disabled=${this._netTimeBusy}
+              @click=${() => void this._netTimeAttemptOnlineSync()}
+            >
+              Attempt Online Sync
+            </button>
+            <button
+              type="button"
+              class="btn-ghost"
+              aria-expanded=${this._netTimeOfflineOpen ? "true" : "false"}
+              ?disabled=${this._netTimeBusy}
+              @click=${() => this._toggleOfflineSync()}
+            >
+              Offline Sync${this._netTimeOfflineOpen ? "" : "…"}
+            </button>
+          </div>
+          ${this._netTimeOfflineOpen
+            ? html`
+                <div class="offline">
+                  <p class="hint" style="margin:0">
+                    Use this when the internet time servers cannot be reached.
+                    Enter the venue's date and time in the timezone above.
+                  </p>
+                  <div class="form">
+                    <div>
+                      <label for="net-time-offline-date">Date</label>
+                      <input
+                        id="net-time-offline-date"
+                        type="date"
+                        .value=${this._netTimeOfflineDate}
+                        @input=${(e: Event) => {
+                          this._netTimeOfflineDate = (
+                            e.target as HTMLInputElement
+                          ).value;
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label for="net-time-offline-time">Time</label>
+                      <input
+                        id="net-time-offline-time"
+                        type="time"
+                        step="1"
+                        .value=${this._netTimeOfflineTime}
+                        @input=${(e: Event) => {
+                          this._netTimeOfflineTime = (
+                            e.target as HTMLInputElement
+                          ).value;
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div class="actions">
+                    <button
+                      type="button"
+                      class="btn-primary"
+                      ?disabled=${this._netTimeBusy}
+                      @click=${(e: Event) =>
+                        void this._netTimeApplyOfflineSync(cardOf(e))}
+                    >
+                      Apply Offline Sync
+                    </button>
+                  </div>
+                </div>
+              `
+            : ""}
+          <p class="status ${cls}">
+            ${this._netTimeDetail ||
+            html`<span class="hint"
+              >Save the URL and token, then try Online Sync. If that fails, use
+              Offline Sync.</span
+            >`}
+          </p>
         </div>
-        ${this._netTimeOfflineOpen
-          ? html`
-              <div class="net-time-offline">
-                <p class="hint">
-                  Set venue date and time in the timezone above, then apply.
-                  Use this when public NTP is unavailable.
-                </p>
-                <div class="offline-fields">
-                  <div>
-                    <label for="net-time-offline-date">Date</label>
-                    <input
-                      id="net-time-offline-date"
-                      type="date"
-                      .value=${this._netTimeOfflineDate}
-                      @input=${(e: Event) => {
-                        this._netTimeOfflineDate = (
-                          e.target as HTMLInputElement
-                        ).value;
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label for="net-time-offline-time">Time</label>
-                    <input
-                      id="net-time-offline-time"
-                      type="time"
-                      step="1"
-                      .value=${this._netTimeOfflineTime}
-                      @input=${(e: Event) => {
-                        this._netTimeOfflineTime = (
-                          e.target as HTMLInputElement
-                        ).value;
-                      }}
-                    />
-                  </div>
-                </div>
-                <div class="ops-row">
-                  <button
-                    type="button"
-                    class="save"
-                    ?disabled=${this._netTimeBusy}
-                    @click=${(e: Event) => {
-                      const card = (e.target as HTMLElement).closest(
-                        ".card"
-                      ) as HTMLElement | null;
-                      if (card) void this._netTimeApplyOfflineSync(card);
-                    }}
-                  >
-                    Apply Offline Sync
-                  </button>
-                </div>
-              </div>
-            `
-          : window.McPanel.nothing}
-        <p class="net-time-status ${cls}">
-          ${this._netTimeDetail
-            ? html`<strong>${this._netTimeDetail}</strong>`
-            : html`Save URL + token, then Attempt Online Sync. If that fails, use Offline Sync to set date and time.`}
-        </p>
-      </div>
+      </section>
     `;
   }
 
@@ -886,84 +817,102 @@ class CoreConfiguratorPanel extends window.McPanel.Base {
     });
   }
 
+  /**
+   * Every service stays in the DOM and only the selected one is shown, so
+   * unsaved edits survive switching between services.
+   */
+  _serviceView(svc: CcService) {
+    const html = window.McPanel.html;
+    const apps = (svc.apps || []).join(", ");
+    return html`<div class="page" ?hidden=${svc.key !== this._selKey}>
+      ${heading(svc.label, "", svc.url ? "" : "Not set")}
+      <section class="card" data-key=${svc.key}>
+        <div class="card-header">Connection</div>
+        <div class="card-body">
+          ${svc.hint ? html`<p class="hint">${svc.hint}</p>` : ""}
+          <label for=${`url-${svc.key}`}>URL or IP</label>
+          <input
+            id=${`url-${svc.key}`}
+            class="url"
+            type="text"
+            autocomplete="off"
+            .value=${svc.url || ""}
+            placeholder=${svc.placeholder || ""}
+          />
+          ${this._renderExtras(svc)}
+          <div class="row">
+            <button
+              type="button"
+              class="btn-primary"
+              @click=${(e: Event) => {
+                const card = (e.target as HTMLElement).closest(
+                  ".card"
+                ) as HTMLElement | null;
+                if (card) void this._save(card);
+              }}
+            >
+              Save
+            </button>
+            ${apps ? html`<span class="hint">Used by ${apps}</span>` : ""}
+          </div>
+        </div>
+      </section>
+      ${svc.key === "net_time"
+        ? this._renderNetTimeOps()
+        : svc.key === "venue_updater"
+          ? this._renderVenueUpdateOps()
+          : ""}
+    </div>`;
+  }
+
   override render() {
     const html = window.McPanel.html;
+    const set = this._services.filter((s) => s.url).length;
     return html`
       <div class="wrap">
         <header class="page-header">
-          <div>
-            <h1>Core Configurator</h1>
-            <p class="sub">
-              Source of truth for Alleycat URLs and API tokens. Set them here —
-              Registration, AlleycatTV, GBN, and Bug Buster follow.
-            </p>
-          </div>
+          <h1>Core Configurator</h1>
           <div class="header-actions">
             ${this._feedbackTemplate()}
             <button
               type="button"
-              class="ghost"
+              class="btn btn-secondary"
               @click=${() => this._load()}
             >
-              Reload
+              Refresh
             </button>
           </div>
         </header>
-        <div id="cards">
-          ${!this._loaded
-            ? html`<p class="empty">Loading…</p>`
-            : !this._services.length
-            ? html`<p class="empty">
-                No services loaded. Check that Core Configurator is configured.
-              </p>`
-            : this._services.map((svc) => {
-                const empty = !svc.url;
-                const apps = (svc.apps || []).join(" · ");
-                return html`
-                  <article
-                    class="card ${empty ? "card--empty" : ""}"
-                    data-key=${svc.key}
-                  >
-                    <header>
-                      <h2>${svc.label}</h2>
-                      <span class="apps">${apps}</span>
-                    </header>
-                    <p class="hint">${svc.hint || ""}</p>
-                    <label for=${`url-${svc.key}`}>URL or IP</label>
-                    <input
-                      id=${`url-${svc.key}`}
-                      class="url"
-                      type="text"
-                      .value=${svc.url || ""}
-                      placeholder=${svc.placeholder || ""}
-                    />
-                    ${this._renderExtras(svc)}
-                    <div class="row">
-                      <button
-                        type="button"
-                        class="save"
-                        @click=${(e: Event) => {
-                          const card = (e.target as HTMLElement).closest(
-                            ".card"
-                          ) as HTMLElement | null;
-                          if (card) void this._save(card);
-                        }}
-                      >
-                        Apply
-                      </button>
-                      <span class="key">${svc.key}</span>
-                      ${empty
-                        ? html`<span class="badge-empty">not set</span>`
-                        : window.McPanel.nothing}
-                    </div>
-                    ${svc.key === "net_time"
-                      ? this._renderNetTimeOps()
-                      : svc.key === "venue_updater"
-                      ? this._renderVenueUpdateOps()
-                      : window.McPanel.nothing}
-                  </article>
-                `;
-              })}
+        <div class="layout">
+          <nav class="card side" aria-label="Services">
+            <div class="side-title">
+              <span>Services</span>
+              <span>${set} of ${this._services.length} set</span>
+            </div>
+            ${this._services.map((svc) =>
+              nav(
+                svc.label,
+                svc.key === this._selKey,
+                () => {
+                  this._selKey = svc.key;
+                },
+                { note: svc.url ? "" : "Not set" }
+              )
+            )}
+            <p class="hint" style="margin-top:14px">
+              Addresses and tokens saved here are used by every Mission Control
+              app.
+            </p>
+          </nav>
+          <main class="main">
+            ${!this._loaded
+              ? html`<p class="empty">Loading…</p>`
+              : !this._services.length
+                ? html`<p class="empty">
+                    No services loaded. Check that Core Configurator is configured.
+                  </p>`
+                : this._services.map((svc) => this._serviceView(svc))}
+          </main>
         </div>
       </div>
     `;

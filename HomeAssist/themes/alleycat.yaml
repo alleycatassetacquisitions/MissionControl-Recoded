@@ -107,36 +107,16 @@ Alleycat:
   ha-card-box-shadow: "0 0 12px rgba(0, 229, 255, 0.12)"
   primary-font-family: '"Share Tech Mono", "Segoe UI", sans-serif'
   paper-font-common-base_-_font-family: '"Share Tech Mono", "Segoe UI", sans-serif'
-  lovelace-background: "repeating-linear-gradient(180deg, #07090d, #07090d 2px, rgba(0, 229, 255, 0.09) 3px)"
+  # Scan lines come from one overlay in alleycat-scanlines.js, so dashboards and
+  # Mission Control panels show the same level. Do not add more here.
+  lovelace-background: "#07090d"
   card-mod-theme: Alleycat
   card-mod-root: |
     .header {
       border-bottom: 1px solid #1f3a44 !important;
     }
-    :host::before {
-      content: "";
-      position: fixed;
-      inset: 0;
-      pointer-events: none;
-      z-index: 1000;
-      background-image: repeating-linear-gradient(
-        180deg,
-        transparent 0,
-        transparent 2px,
-        rgba(0, 229, 255, 0.09) 3px
-      );
-    }
   card-mod-card: |
     ha-card {
       border: 1px solid #1f3a44;
       background: linear-gradient(180deg, #121820 0%, #0b1016 100%);
-    }
-  card-mod-view: |
-    :host {
-      background-image: repeating-linear-gradient(
-        180deg,
-        transparent 0,
-        transparent 2px,
-        rgba(0, 229, 255, 0.09) 3px
-      ) !important;
     }

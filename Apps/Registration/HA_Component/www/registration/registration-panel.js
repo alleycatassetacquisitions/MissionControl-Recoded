@@ -78,6 +78,413 @@
     return findChoiceExact(cat?.affiliations || [], cleaned) || null;
   }
 
+  // src/shared/layout.ts
+  var layoutStyles = window.McPanel.css`
+  .wrap {
+    max-width: 1400px;
+    padding-top: 0;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  /* Sticky so save / error messages stay in view on long pages. */
+  .page-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    align-items: center;
+    min-height: 40px;
+    padding-top: 1rem;
+    background-color: var(--mc-bg-primary);
+  }
+  .header-actions {
+    min-width: 0;
+  }
+  .feedback {
+    overflow-wrap: anywhere;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  /* Sidebar */
+  .side {
+    position: sticky;
+    top: 88px;
+    max-height: calc(100vh - 104px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 12px;
+  }
+  .side-title {
+    display: flex;
+    justify-content: space-between;
+    margin: 18px 8px 6px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--mc-text-secondary);
+  }
+  .side-title:first-child {
+    margin-top: 4px;
+  }
+  .side .hint {
+    margin: 4px 8px;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .nav:hover {
+    background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
+  }
+  .nav.active {
+    border-left-color: var(--mc-accent);
+    background: color-mix(in srgb, var(--mc-accent) 16%, transparent);
+  }
+  .nav-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nav-note {
+    font-size: 12px;
+    color: var(--mc-text-secondary);
+    white-space: nowrap;
+  }
+  .dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--disabled-text-color, #888);
+  }
+  .dot.online {
+    background: var(--mc-color-ok);
+  }
+  .dot.offline {
+    background: var(--mc-color-err);
+  }
+
+  /* Main column */
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .page {
+    display: contents;
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .title h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .title .hint,
+  .title .title-actions {
+    margin-left: auto;
+  }
+  .title-actions,
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .actions {
+    margin-top: 14px;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 16px;
+  }
+  .card-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .card-top .card-header {
+    flex: 1;
+  }
+  .card-body > .hint:first-child {
+    margin-top: 0;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 16px;
+    margin: 0;
+    font-size: 14px;
+  }
+  dt {
+    color: var(--mc-text-secondary);
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+  }
+  .tile {
+    text-align: left;
+    color: inherit;
+    font: inherit;
+  }
+  button.tile {
+    cursor: pointer;
+  }
+  .tile b {
+    display: block;
+    margin-top: 6px;
+    font-size: 28px;
+    font-weight: 600;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  .tab {
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--mc-text-secondary);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab.active {
+    color: var(--mc-accent);
+    border-bottom-color: var(--mc-accent);
+  }
+
+  /* Forms */
+  .form {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 4px 16px;
+    align-items: end;
+  }
+  .form .wide {
+    grid-column: 1 / -1;
+  }
+  input[type="color"] {
+    height: 37px;
+    padding: 3px;
+  }
+  input[type="checkbox"] {
+    width: auto;
+  }
+  input[type="range"] {
+    padding: 4px 0;
+    accent-color: var(--mc-accent);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 37px;
+    margin: 0;
+    font-size: 14px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--mc-text-primary);
+  }
+  .inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .inline button {
+    flex: none;
+  }
+  .btn-danger,
+  .btn.btn-danger {
+    padding: 6px 12px;
+    border: 1px solid var(--mc-color-err);
+    border-radius: var(--mc-radius-btn);
+    background: transparent;
+    color: var(--mc-color-err);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .btn-danger:hover {
+    background: color-mix(in srgb, var(--mc-color-err) 12%, transparent);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .nav:focus-visible,
+  .tab:focus-visible,
+  .link:focus-visible,
+  .tile:focus-visible,
+  .btn:focus-visible,
+  .btn-primary:focus-visible,
+  .btn-ghost:focus-visible,
+  .btn-danger:focus-visible {
+    outline: 2px solid var(--mc-accent);
+    outline-offset: -2px;
+  }
+
+  /* Rows and tables */
+  .member {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--mc-border-subtle);
+    font-size: 14px;
+  }
+  .member:last-child {
+    border-bottom: 0;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .link {
+    flex: 1;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .link:hover {
+    color: var(--mc-accent);
+  }
+  a {
+    color: var(--mc-accent);
+    overflow-wrap: anywhere;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  th,
+  td {
+    padding: 8px 10px;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  th {
+    font-weight: 500;
+    color: var(--mc-text-secondary);
+  }
+  td .link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .empty.error {
+    text-align: left;
+  }
+  .empty.error strong {
+    color: var(--mc-color-err);
+  }
+
+  /* Dialogs */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.65);
+  }
+  .dialog {
+    box-sizing: border-box;
+    width: min(440px, 94vw);
+    max-height: 90vh;
+    overflow: auto;
+    padding: 20px;
+    border: 1px solid var(--mc-border-input);
+    border-radius: var(--mc-radius-card);
+    background: var(--mc-bg-card);
+  }
+  .dialog.wide {
+    width: min(760px, 94vw);
+  }
+
+  @media (max-width: 800px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .side {
+      position: static;
+      max-height: 45vh;
+    }
+  }
+`;
+  function withLayout(base, own) {
+    return [base, layoutStyles, own ?? []].flat(2);
+  }
+  function options(value, items) {
+    return items.map(
+      ([v, label]) => window.McPanel.html`<option value=${v} .selected=${v === value}>
+        ${label}
+      </option>`
+    );
+  }
+
+  // src/shared/players.ts
+  function playerRole(player) {
+    if (!player) return "neither";
+    const r = String(player.mode || player.role || "").toLowerCase();
+    if (r === "hunter") return "hunter";
+    if (r === "bounty") return "bounty";
+    if (["unassigned", "gbn", "neither", "other", "custom"].includes(r)) return "neither";
+    const team = String(player.team_name || "").toLowerCase();
+    if (team.includes("hunter")) return "hunter";
+    if (team.includes("bounty")) return "bounty";
+    if (player.hunter === 1) return "hunter";
+    if (player.hunter === 2) return "bounty";
+    return "neither";
+  }
+
   // src/panels/registration-panel.ts
   var PLAYER_NAME_MAX = 32;
   var RegistrationPanel = class extends window.McPanel.Base {
@@ -93,19 +500,8 @@
       this._fName = "";
       this._fEmail = "";
       this._highlightName = "";
-      this._events = [];
-      this._eventsReady = false;
-      this._eventsDetail = "";
       this._activeEventId = null;
       this._activeEvent = null;
-      this._evMode = "create";
-      this._evCreateName = "";
-      this._evCreateVenue = "";
-      this._evCreateSetActive = true;
-      this._evEditId = "";
-      this._evEditName = "";
-      this._evEditVenue = "";
-      this._evSetActiveId = "";
       this._teams = [];
       this._catalog = emptyCatalog();
       this._fAffByCat = {};
@@ -124,19 +520,8 @@
         _fName: { state: true },
         _fEmail: { state: true },
         _highlightName: { state: true },
-        _events: { state: true },
-        _eventsReady: { state: true },
-        _eventsDetail: { state: true },
         _activeEventId: { state: true },
         _activeEvent: { state: true },
-        _evMode: { state: true },
-        _evCreateName: { state: true },
-        _evCreateVenue: { state: true },
-        _evCreateSetActive: { state: true },
-        _evEditId: { state: true },
-        _evEditName: { state: true },
-        _evEditVenue: { state: true },
-        _evSetActiveId: { state: true },
         _teams: { state: true },
         _catalog: { state: true },
         _fAffByCat: { state: true },
@@ -147,50 +532,47 @@
       };
     }
     static get styles() {
-      const base = super.styles;
-      const baseArr = Array.isArray(base) ? base : base ? [base] : [];
-      return [
-        ...baseArr,
+      return withLayout(
+        super.styles,
         window.McPanel.css`
-        :host {
-          min-height: 100vh;
-        }
         .wrap {
-          max-width: none;
-          margin: 0;
-          padding: 0;
+          max-width: 1700px;
         }
-        .page-header {
+        .layout {
+          grid-template-columns: 340px minmax(0, 1fr);
+        }
+        .side {
+          padding: 16px;
+        }
+        .side .hint {
+          margin: 4px 0;
+        }
+        .event {
+          margin-bottom: 16px;
+          padding-bottom: 14px;
+          border-bottom: 1px solid var(--mc-border-subtle);
+        }
+        .event b {
           display: block;
-          padding: 18px 24px;
-          margin-bottom: 0;
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
-          background: var(--card-background-color, #10151c);
+          margin-top: 6px;
+          font-size: 16px;
         }
-        .header-row {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 16px;
+        .name-status {
+          margin: 4px 0;
+          font-size: 13px;
         }
-        .page-header h1 {
-          margin: 0;
-          font-size: 20px;
+        .name-status.available {
+          color: var(--mc-color-ok);
         }
-        .name-hint {
-          font-size: 12px;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 2px 0 8px;
+        .name-status.taken {
+          color: var(--mc-color-err);
         }
-        .aff-group {
-          margin-bottom: 10px;
-        }
-        .aff-combo {
+        .combo {
           position: relative;
         }
-        .aff-combo-menu {
+        .combo-menu {
           position: absolute;
-          z-index: 20;
+          z-index: 5;
           left: 0;
           right: 0;
           top: calc(100% + 2px);
@@ -199,347 +581,150 @@
           margin: 0;
           padding: 4px 0;
           list-style: none;
-          background: var(--secondary-background-color, #0d1418);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 6px;
+          background: var(--mc-bg-secondary);
+          border: 1px solid var(--mc-border-input);
+          border-radius: var(--mc-radius-input);
           box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
         }
-        .aff-combo-menu li {
-          margin: 0;
+        .combo-menu li {
           padding: 8px 12px;
-          cursor: pointer;
           font-size: 14px;
-          color: var(--primary-text-color, #e8f6ff);
+          cursor: pointer;
         }
-        .aff-combo-menu li:hover,
-        .aff-combo-menu li.active {
-          background: rgba(0, 229, 255, 0.12);
+        .combo-menu li:hover,
+        .combo-menu li.active {
+          background: color-mix(in srgb, var(--mc-accent) 14%, transparent);
         }
-        .aff-combo-menu li.create-hint {
-          color: var(--secondary-text-color, #7aa8b8);
+        .combo-menu li.note {
+          color: var(--mc-text-secondary);
           font-size: 12px;
           cursor: default;
-        }
-        .aff-combo-menu li.create-hint:hover {
           background: transparent;
         }
-        .chip-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
+        .stats {
+          display: grid;
+          grid-template-columns: 340px minmax(0, 1fr);
+          gap: 20px;
+          margin-bottom: 20px;
         }
-        .chip {
-          margin: 0;
-          padding: 5px 12px;
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 999px;
-          font: inherit;
-          font-size: 13px;
-          cursor: pointer;
-        }
-        .chip:hover {
-          background: rgba(0, 229, 255, 0.08);
-        }
-        .chip.active {
-          background: var(--primary-color, #00e5ff);
-          color: #041016;
-          font-weight: 600;
-        }
-        .chip-static {
-          display: inline-block;
-          margin: 0 4px 4px 0;
-          padding: 2px 10px;
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 999px;
-          font-size: 12px;
-          white-space: nowrap;
-        }
-        .chip-static .chip-cat {
-          color: var(--secondary-text-color, #7aa8b8);
-          margin-right: 4px;
-        }
-        .aff-hint {
-          font-size: 12px;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 0;
-        }
-        .sub {
-          color: var(--secondary-text-color, #7aa8b8);
-          font-size: 13px;
-          margin-top: 4px;
-        }
-        .events-block {
-          min-width: 0;
-          margin-bottom: 28px;
-          padding-bottom: 24px;
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
-        }
-        .events-block .form-title {
-          margin-bottom: 6px;
-        }
-        .active-line {
-          font-size: 14px;
-          margin: 0 0 10px;
-        }
-        .active-line strong {
-          color: var(--primary-color, #00e5ff);
-        }
-        .events-gate {
-          font-size: 13px;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 0 0 12px;
-        }
-        .mode-toggle {
-          display: flex;
-          gap: 0;
-          margin: 0 0 12px;
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 6px;
-          overflow: hidden;
-        }
-        .mode-toggle button {
-          flex: 1;
-          margin: 0;
-          padding: 8px 10px;
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 0;
-          border-right: 1px solid var(--primary-color, #00e5ff);
-          font: inherit;
-          font-size: 12px;
-          font-weight: 600;
-          letter-spacing: 0.04em;
-          text-transform: uppercase;
-          cursor: pointer;
-        }
-        .mode-toggle button:last-child {
-          border-right: 0;
-        }
-        .mode-toggle button.active {
-          background: var(--primary-color, #00e5ff);
-          color: #041016;
-        }
-        .events-block label {
+        .stat-value {
           display: block;
-          font-size: 11px;
-          letter-spacing: 0.06em;
-          text-transform: uppercase;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 8px 0 4px;
+          margin-top: 8px;
+          font-size: 40px;
+          line-height: 1;
+          font-variant-numeric: tabular-nums;
         }
-        .events-block input,
-        .events-block select {
-          width: 100%;
-          box-sizing: border-box;
-          padding: 8px 10px;
-          background: var(--secondary-background-color, #0d1418);
-          color: var(--primary-text-color, #e8f6ff);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 6px;
-          font: inherit;
+        .meter-labels {
+          display: flex;
+          justify-content: space-between;
+          gap: 12px;
+          margin-top: 12px;
+          font-size: 14px;
+          font-variant-numeric: tabular-nums;
         }
-        .events-block label.check-row,
-        .form-col label.check-row {
+        .meter-labels b {
+          font-size: 20px;
+        }
+        .swatch {
+          display: inline-block;
+          width: 10px;
+          height: 10px;
+          margin-right: 6px;
+          border-radius: 2px;
+        }
+        .swatch.bounty,
+        .seg.bounty {
+          background: var(--mc-magenta);
+        }
+        .swatch.hunter,
+        .seg.hunter {
+          background: var(--mc-accent);
+        }
+        .meter {
+          position: relative;
+          display: flex;
+          gap: 2px;
+          height: 14px;
+          margin-top: 8px;
+          border-radius: 4px;
+          overflow: hidden;
+          background: var(--mc-bg-secondary);
+        }
+        .seg {
+          min-width: 0;
+          transition: flex-grow 0.4s ease;
+        }
+        .meter-mid {
+          position: absolute;
+          top: -3px;
+          bottom: -3px;
+          left: 50%;
+          width: 2px;
+          margin-left: -1px;
+          background: var(--mc-text-primary);
+          opacity: 0.6;
+        }
+        .roster {
+          max-height: calc(100vh - 230px);
+          min-height: 240px;
+          overflow: auto;
+          margin-top: 12px;
+        }
+        th {
+          position: sticky;
+          top: 0;
+          z-index: 1;
+          background: var(--mc-bg-card);
+        }
+        td.wide {
+          white-space: normal;
+          min-width: 180px;
+        }
+        tr.selected {
+          background: color-mix(in srgb, var(--mc-accent) 14%, transparent);
+        }
+        tr.inactive td {
+          color: var(--mc-text-secondary);
+        }
+        .status {
           display: flex;
           align-items: center;
           gap: 8px;
-          margin-top: 10px;
-          margin-bottom: 0;
-          font-size: 13px;
-          text-transform: none;
-          letter-spacing: 0;
-          color: var(--primary-text-color, #e8f6ff);
         }
-        .events-block label.check-row input,
-        .form-col label.check-row input {
-          width: auto;
-          flex-shrink: 0;
-          margin: 0;
-        }
-        .events-block .btn-create,
-        .events-block .btn-ghost {
-          margin-top: 12px;
-          width: 100%;
-        }
-        .layout {
-          display: grid;
-          grid-template-columns: 380px 1fr;
-          min-height: calc(100vh - 100px);
-        }
-        .form-col,
-        .table-col {
-          padding: 20px 24px;
-        }
-        .form-col {
-          border-right: 1px solid var(--divider-color, #1f3a44);
-        }
-        .form-title {
-          margin: 0 0 8px;
-          font-size: 16px;
-          font-weight: 600;
-          letter-spacing: 0.04em;
-        }
-        .form-col label {
-          display: block;
+        .aff {
+          display: inline-block;
+          margin: 2px 4px 2px 0;
+          padding: 2px 8px;
+          border: 1px solid var(--mc-border-input);
+          border-radius: 4px;
           font-size: 12px;
-          letter-spacing: 0.06em;
-          text-transform: uppercase;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 12px 0 6px;
-        }
-        .form-col input,
-        .form-col select {
-          width: 100%;
-          box-sizing: border-box;
-          padding: 10px 12px;
-          background: var(--secondary-background-color, #0d1418);
-          color: var(--primary-text-color, #e8f6ff);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 6px;
-          font: inherit;
-        }
-        .form-actions {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-          margin-top: 16px;
-        }
-        .form-actions .btn {
-          margin-top: 0;
-        }
-        .btn-create {
-          background: var(--primary-color, #00e5ff);
-          color: #041016;
-          border: 0;
-          border-radius: 6px;
-          padding: 10px 16px;
-          font-weight: 600;
-          cursor: pointer;
-          font: inherit;
-        }
-        .btn-ghost {
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 6px;
-          padding: 10px 16px;
-          cursor: pointer;
-          font: inherit;
-        }
-        .btn-create:disabled,
-        .btn-ghost:disabled,
-        .edit-btn:disabled,
-        .delete-btn:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
-        .feedback {
-          min-height: 20px;
-          font-size: 13px;
-          margin-top: 12px;
-        }
-        .feedback.kind-err {
-          color: #e24b4a;
-          font-weight: 600;
-        }
-        .search-row {
-          margin-bottom: 14px;
-        }
-        .search-row input {
-          width: 100%;
-          box-sizing: border-box;
-          padding: 8px 12px;
-        }
-        .roster-table {
-          width: 100%;
-          border-collapse: collapse;
-        }
-        .roster-table th,
-        .roster-table td {
-          text-align: left;
-          padding: 10px 8px;
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
-          font-size: 14px;
-        }
-        .roster-table th {
-          font-size: 11px;
-          letter-spacing: 0.08em;
-          text-transform: uppercase;
-          color: var(--secondary-text-color, #7aa8b8);
-        }
-        .roster-table tr.highlight {
-          background: rgba(0, 229, 255, 0.1);
-          outline: 1px solid var(--primary-color, #00e5ff);
-        }
-        .empty {
-          color: var(--secondary-text-color);
-          text-align: center;
-          padding: 32px;
-        }
-        .actions-cell {
           white-space: nowrap;
         }
-        .edit-btn,
-        .delete-btn {
-          margin-top: 0;
-          padding: 4px 10px;
-          font-size: 12px;
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 4px;
-          cursor: pointer;
-          font: inherit;
-        }
-        .delete-btn {
-          color: #e24b4a;
-          border-color: #e24b4a;
-          margin-left: 6px;
-        }
-        .poster-cell {
-          min-width: 88px;
-        }
-        .poster-cell a {
-          color: var(--primary-color, #00e5ff);
-          text-decoration: none;
+        .aff span {
+          color: var(--mc-text-secondary);
         }
         .poster-thumb {
           width: 56px;
           height: 32px;
+          margin-right: 6px;
           object-fit: cover;
           vertical-align: middle;
-          border: 1px solid var(--divider-color, #1f3a44);
-          margin-right: 6px;
           background: #000;
         }
-        .poster-missing {
-          color: var(--secondary-text-color);
-          font-size: 0.8rem;
-        }
-        .name-status {
-          min-height: 18px;
-          font-size: 13px;
-          margin-top: 6px;
-        }
-        .name-status.status-ok {
-          color: #4cde97;
-        }
-        .name-status.status-err {
-          color: #e24b4a;
-        }
-        @media (max-width: 900px) {
+        @media (max-width: 1000px) {
           .layout {
-            grid-template-columns: 1fr;
+            grid-template-columns: minmax(0, 1fr);
           }
-          .form-col {
-            border-right: 0;
-            border-bottom: 1px solid var(--divider-color, #1f3a44);
+          .side {
+            position: static;
+            max-height: none;
+          }
+          .stats {
+            grid-template-columns: minmax(0, 1fr);
           }
         }
       `
-      ];
+      );
     }
     disconnectedCallback() {
       if (this._checkTimer) {
@@ -655,14 +840,9 @@
       const fromActive = (this._activeEvent?.name || "").trim();
       if (fromActive) return fromActive;
       if (this._activeEventId) {
-        const cached = this._events.find(
-          (e) => String(e.id) === String(this._activeEventId)
-        );
-        const fromCache = (cached?.name || "").trim();
-        if (fromCache) return fromCache;
         return this._activeEventId;
       }
-      return "None \u2014 create or set an active event before registering players";
+      return "None";
     }
     async _boot() {
       await this._loadAll();
@@ -670,7 +850,6 @@
     async _loadAll() {
       await Promise.all([
         this._loadRoster(),
-        this._loadEvents(),
         this._loadActiveEvent(),
         this._loadPosters()
       ]);
@@ -745,35 +924,11 @@
         this._feedback("Could not load roster: " + this._formatErr(err), "err");
       }
     }
-    async _loadEvents() {
-      try {
-        const result = await this.hass.callWS({ type: "registration/get_events" });
-        this._events = result?.events ?? [];
-        this._eventsReady = Boolean(result?.ready);
-        this._eventsDetail = result?.detail || "";
-      } catch (err) {
-        this._events = [];
-        this._eventsReady = false;
-        this._eventsDetail = this._formatErr(err);
-      }
-    }
     async _loadActiveEvent() {
       try {
         const result = await this.hass.callWS({ type: "registration/get_active_event" });
         this._activeEventId = result?.active_event_id ?? null;
-        let event = result?.event ?? null;
-        if (event && !(event.name || "").trim() && this._activeEventId) {
-          const cached = this._events.find(
-            (e) => String(e.id) === String(this._activeEventId)
-          );
-          if (cached?.name) {
-            event = { ...event, name: cached.name, venue_name: cached.venue_name };
-          }
-        }
-        this._activeEvent = event;
-        if (this._activeEventId && !this._evSetActiveId) {
-          this._evSetActiveId = this._activeEventId;
-        }
+        this._activeEvent = result?.event ?? null;
       } catch (_) {
         this._activeEventId = null;
         this._activeEvent = null;
@@ -783,7 +938,7 @@
       const html = window.McPanel.html;
       const poster = this._postersByPlayer[String(player.id)] || null;
       if (!poster) {
-        return html`<span class="poster-missing">—</span>`;
+        return "\u2014";
       }
       const href = poster.poster_url || "";
       const video = poster.video_url || "";
@@ -822,7 +977,7 @@
         const showCreateHint = Boolean(typed) && !exact;
         return html`
         <label for=${`aff-${cat.id}`}>${label}</label>
-        <div class="aff-group aff-combo">
+        <div class="combo">
           <input
             id=${`aff-${cat.id}`}
             type="text"
@@ -844,8 +999,8 @@
         }}
             @blur=${() => this._scheduleCloseFactionMenu(cat.id)}
           />
-          ${open ? html`<ul class="aff-combo-menu" role="listbox">
-                ${filtered.length === 0 && !showCreateHint ? html`<li class="create-hint">
+          ${open ? html`<ul class="combo-menu" role="listbox">
+                ${filtered.length === 0 && !showCreateHint ? html`<li class="note">
                       ${choices.length ? "No matching factions" : "No factions yet \u2014 type a name to create one"}
                     </li>` : filtered.map(
           (c) => html`<li
@@ -860,40 +1015,30 @@
                         ${c.name}
                       </li>`
         )}
-                ${showCreateHint ? html`<li class="create-hint">
-                      Press Create/Save to add “${typed}” as a new faction
+                ${showCreateHint ? html`<li class="note">
+                      Press Create/Save to add "${typed}" as a new faction
                     </li>` : ""}
               </ul>` : ""}
-          <p class="aff-hint">
-            Click the field to open the list, or type a new faction name.
-          </p>
         </div>
       `;
       }
       const active = findChoiceExact(choices, value)?.name || "";
       return html`
       <label for=${`aff-${cat.id}`}>${label}</label>
-      <div class="aff-group">
-        ${choices.length === 0 ? html`<p class="aff-hint">
-              No choices yet — add them in Game Master.
-            </p>` : html`<select
-              id=${`aff-${cat.id}`}
-              .value=${active}
-              @change=${(e) => {
+      ${choices.length === 0 ? html`<p class="hint">No choices yet. Add them in Game Master.</p>` : html`<select
+            id=${`aff-${cat.id}`}
+            @change=${(e) => {
         onChange(e.target.value);
       }}
-            >
-              <option value="">Select…</option>
-              ${choices.map(
-        (c) => html`<option
-                  value=${c.name || ""}
-                  ?selected=${active === c.name}
-                >
-                  ${c.name}
-                </option>`
-      )}
-            </select>`}
-      </div>
+          >
+            ${options(active, [
+        ["", "Select\u2026"],
+        ...choices.map((c) => [
+          c.name || "",
+          c.name || ""
+        ])
+      ])}
+          </select>`}
     `;
     }
     _affiliationChips(affiliations) {
@@ -901,11 +1046,10 @@
       const rows = (affiliations || []).filter(
         (a) => (a.affiliation_name || "").trim()
       );
-      if (!rows.length) return html`<span class="poster-missing">—</span>`;
+      if (!rows.length) return "\u2014";
       return html`${rows.map(
-        (a) => html`<span class="chip-static"
-        ><span class="chip-cat">${(a.category_name || "Category").trim()}</span
-        >${(a.affiliation_name || "").trim()}</span
+        (a) => html`<span class="aff"
+        ><span>${(a.category_name || "Category").trim()}</span> ${(a.affiliation_name || "").trim()}</span
       >`
       )}`;
     }
@@ -918,94 +1062,6 @@
         }, 800);
       } catch (err) {
         this._feedback("Sync failed: " + this._formatErr(err), "err");
-      }
-    }
-    async _createEvent() {
-      const name = this._evCreateName.trim();
-      const venue = this._evCreateVenue.trim();
-      const setActive = this._evCreateSetActive;
-      if (!name) {
-        this._feedback("Enter an event name", "warn");
-        return;
-      }
-      try {
-        await this.hass.callService("registration", "create_event", {
-          name,
-          venue_name: venue,
-          set_active: setActive
-        });
-        if (setActive) {
-          this._activeEvent = {
-            name,
-            venue_name: venue || null,
-            id: this._activeEventId || void 0
-          };
-        }
-        this._feedback(
-          setActive ? `Created and activated \u201C${name}\u201D` : `Created event \u201C${name}\u201D`,
-          "ok"
-        );
-        this._evCreateName = "";
-        this._evCreateVenue = "";
-        await this._loadEvents();
-        await this._loadActiveEvent();
-        if (setActive && !(this._activeEvent?.name || "").trim()) {
-          this._activeEvent = {
-            ...this._activeEvent || {},
-            id: this._activeEventId || this._activeEvent?.id,
-            name,
-            venue_name: venue || null
-          };
-        }
-        if (setActive) {
-          await this.hass.callService("registration", "sync_now", {});
-          await this._loadRoster();
-        }
-      } catch (err) {
-        this._feedback("Create event failed: " + this._formatErr(err), "err");
-      }
-    }
-    _onEditEventPick(eventId) {
-      this._evEditId = eventId;
-      const ev = this._events.find((e) => String(e.id) === String(eventId));
-      this._evEditName = ev?.name || "";
-      this._evEditVenue = ev?.venue_name || "";
-    }
-    async _updateEvent() {
-      if (!this._evEditId) {
-        this._feedback("Pick an event to edit", "warn");
-        return;
-      }
-      const payload = { event_id: this._evEditId };
-      if (this._evEditName.trim()) payload.name = this._evEditName.trim();
-      payload.venue_name = this._evEditVenue.trim() || "";
-      try {
-        await this.hass.callService("registration", "update_event", payload);
-        this._feedback("Event updated", "ok");
-        await this._loadEvents();
-        await this._loadActiveEvent();
-      } catch (err) {
-        this._feedback("Update event failed: " + this._formatErr(err), "err");
-      }
-    }
-    async _setActiveEvent() {
-      if (!this._evSetActiveId) {
-        this._feedback("Pick an event to activate", "warn");
-        return;
-      }
-      try {
-        await this.hass.callService("registration", "set_active_event", {
-          event_id: this._evSetActiveId
-        });
-        this._feedback("Active event saved", "ok");
-        await this._loadActiveEvent();
-        await this.hass.callService("registration", "sync_now", {});
-        await this._loadRoster();
-        await this._loadEvents();
-        await this._loadTeams();
-        await this._loadCatalog();
-      } catch (err) {
-        this._feedback("Set active failed: " + this._formatErr(err), "err");
       }
     }
     _beginEdit(p) {
@@ -1111,7 +1167,7 @@
       }
       if (!this._activeEventId) {
         this._feedback(
-          "No active event \u2014 create or set one in the Events strip first",
+          "No active event. Create or set one in Game Master",
           "err"
         );
         return;
@@ -1145,338 +1201,240 @@
         this._feedback("Register failed: " + msg, "err");
       }
     }
+    _formCard() {
+      const html = window.McPanel.html;
+      const cats = this._catalog.categories || [];
+      const editing = Boolean(this._editId);
+      return html`<section class="card side" aria-label="Player form">
+      <div class="event">
+        <div class="card-header">Active event</div>
+        <b>${this._activeLabel()}</b>
+        <p class="hint">
+          ${this._activeEventId ? "Change it in Game Master." : "Create or set one in Game Master before registering players."}
+        </p>
+      </div>
+
+      <div class="card-header">${editing ? "Edit player" : "Register player"}</div>
+      <label for="f-name">Name</label>
+      <input
+        id="f-name"
+        type="text"
+        maxlength=${PLAYER_NAME_MAX}
+        autocomplete="off"
+        .value=${this._fName}
+        @input=${(e) => {
+        this._onNameInput(e.target.value);
+      }}
+      />
+      <p class="name-status ${this._nameStatus}" role="status">
+        ${this._nameStatus === "available" ? "Name is available" : this._nameStatus === "taken" ? "Name is already in use" : html`<span class="hint">Up to ${PLAYER_NAME_MAX} characters</span>`}
+      </p>
+      <label for="f-email">Email (optional)</label>
+      <input
+        id="f-email"
+        type="email"
+        autocomplete="off"
+        .value=${this._fEmail}
+        @input=${(e) => {
+        this._fEmail = e.target.value;
+      }}
+      />
+      ${editing ? html`<label for="f-team">Team</label>
+            <select
+              id="f-team"
+              @change=${(e) => {
+        this._editTeamId = e.target.value;
+      }}
+            >
+              ${options(this._editTeamId, [
+        ["", "Unassigned"],
+        ...this._teams.map((t) => [
+          String(t.id ?? ""),
+          t.name || String(t.id ?? "")
+        ])
+      ])}
+            </select>` : ""}
+      ${cats.map(
+        (cat) => this._affField(cat, this._fAffByCat[cat.id] || "", (v) => {
+          this._fAffByCat = { ...this._fAffByCat, [cat.id]: v };
+        })
+      )}
+      ${cats.length === 0 ? html`<p class="hint">
+            No affiliation categories yet. Add them in Game Master.
+          </p>` : ""}
+      ${editing ? html`<label class="check">
+            <input
+              type="checkbox"
+              .checked=${this._editActive}
+              @change=${(e) => {
+        this._editActive = e.target.checked;
+      }}
+            />
+            Active registration
+          </label>` : ""}
+      <div class="actions">
+        ${editing ? html`<button class="btn-primary" @click=${() => this._saveEdit()}>
+                Save player
+              </button>
+              <button class="btn-ghost" @click=${() => this._cancelEdit()}>
+                Cancel
+              </button>` : html`<button class="btn-primary" @click=${() => this._savePlayer()}>
+              Create player
+            </button>`}
+      </div>
+    </section>`;
+    }
+    _rosterRow(p) {
+      const html = window.McPanel.html;
+      const active = p.active !== false;
+      const name = (p.name || "").trim().toLowerCase();
+      const selected = this._editId ? this._editId === String(p.id ?? "") : Boolean(name) && name === this._highlightName.trim().toLowerCase();
+      return html`<tr
+      class="${selected ? "selected" : ""} ${active ? "" : "inactive"}"
+    >
+      <td>
+        ${p.name ?? ""}
+        ${p.email ? html`<div class="nav-note">${p.email}</div>` : ""}
+      </td>
+      <td>${p.pdn_code ?? "\u2014"}</td>
+      <td>${this._teamOf(p)}</td>
+      <td class="wide">${this._affiliationChips(p.affiliations)}</td>
+      <td>
+        <span class="status">
+          <span class="dot ${active ? "online" : "unknown"}"></span>
+          ${this._activeOf(p)}
+        </span>
+      </td>
+      <td>${this._formatCreated(p.created_at)}</td>
+      <td>${this._posterCell(p)}</td>
+      <td>
+        <div class="inline">
+          <button class="btn-ghost" @click=${() => this._beginEdit(p)}>Edit</button>
+          <button
+            class="btn-danger"
+            title="Keeps the player on the roster as inactive"
+            ?disabled=${!active}
+            @click=${() => this._deactivatePlayer(p)}
+          >
+            Deactivate
+          </button>
+        </div>
+      </td>
+    </tr>`;
+    }
+    /** Active players in the active event (every event when none is set). */
+    _livePlayers() {
+      const eventId = this._activeEventId ? String(this._activeEventId) : "";
+      return this._roster.filter(
+        (p) => p.active !== false && (!eventId || !p.event_id || String(p.event_id) === eventId)
+      );
+    }
+    _statsRow() {
+      const html = window.McPanel.html;
+      const live = this._livePlayers();
+      let bounty = 0;
+      let hunter = 0;
+      for (const p of live) {
+        const role = playerRole(p);
+        if (role === "bounty") bounty += 1;
+        else if (role === "hunter") hunter += 1;
+      }
+      const sides = bounty + hunter;
+      const pct = (n) => sides ? Math.round(n / sides * 100) : 0;
+      const gap = Math.abs(bounty - hunter);
+      const lead = !sides ? "No bounties or hunters yet" : gap === 0 ? "Even" : `${bounty > hunter ? "Bounties" : "Hunters"} lead by ${gap}`;
+      const other = live.length - sides;
+      return html`<div class="stats">
+      <section class="card">
+        <div class="card-header">Players live</div>
+        <b class="stat-value">${live.length}</b>
+        <p class="hint">
+          ${this._activeEventId ? `Active in ${this._activeLabel()}` : "Active, all events"}
+        </p>
+      </section>
+      <section class="card">
+        <div class="card-top">
+          <div class="card-header">Bounties vs Hunters</div>
+          <span class="hint">${lead}${other ? ` \xB7 ${other} without a side` : ""}</span>
+        </div>
+        <div class="meter-labels">
+          <span><span class="swatch bounty"></span>Bounties <b>${bounty}</b> · ${pct(bounty)}%</span>
+          <span>${pct(hunter)}% · <b>${hunter}</b> Hunters<span class="swatch hunter" style="margin:0 0 0 6px"></span></span>
+        </div>
+        <div
+          class="meter"
+          role="img"
+          aria-label=${`Bounties ${bounty} (${pct(bounty)}%), Hunters ${hunter} (${pct(hunter)}%)`}
+        >
+          ${sides ? html`<div class="seg bounty" style="flex-grow:${bounty}" title=${`Bounties: ${bounty} (${pct(bounty)}%)`}></div>
+                <div class="seg hunter" style="flex-grow:${hunter}" title=${`Hunters: ${hunter} (${pct(hunter)}%)`}></div>` : ""}
+          <div class="meter-mid"></div>
+        </div>
+      </section>
+    </div>`;
+    }
     render() {
       const html = window.McPanel.html;
       const count = this._roster.length;
       const filtered = this._filteredRoster();
       const loadFailed = !this.hass || this._feedbackKind === "err" && String(this._feedbackMsg).includes("Could not load roster");
-      const eventOptions = this._events.length > 0 ? this._events : [];
       return html`
       <div class="wrap">
         <header class="page-header">
-          <div class="header-row">
-            <div>
-              <h1>Registration</h1>
-              <p class="sub">
-                Events and player roster via Mission Control
-                ${count ? html` · ${count} player${count === 1 ? "" : "s"}` : ""}
-              </p>
-            </div>
-            <button class="btn-ghost" @click=${() => this._syncNow()}>
+          <h1>Registration</h1>
+          <div class="header-actions">
+            ${this._feedbackTemplate()}
+            <button class="btn btn-secondary" @click=${() => this._syncNow()}>
               Sync Now
             </button>
           </div>
         </header>
-
+        ${this._statsRow()}
         <div class="layout">
-          <div class="form-col">
-            <div class="events-block">
-              <h2 class="form-title">Events</h2>
-              <p class="active-line">
-                Active:
-                <strong>${this._activeLabel()}</strong>
-              </p>
-              ${!this._eventsReady && this._eventsDetail ? html`<p class="events-gate">${this._eventsDetail}</p>` : ""}
-              <div class="mode-toggle" role="tablist" aria-label="Event action">
-                <button
-                  type="button"
-                  class=${this._evMode === "create" ? "active" : ""}
-                  @click=${() => {
-        this._evMode = "create";
-      }}
-                >
-                  Create
-                </button>
-                <button
-                  type="button"
-                  class=${this._evMode === "edit" ? "active" : ""}
-                  @click=${() => {
-        this._evMode = "edit";
-      }}
-                >
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  class=${this._evMode === "set" ? "active" : ""}
-                  @click=${() => {
-        this._evMode = "set";
-      }}
-                >
-                  Set
-                </button>
+          ${this._formCard()}
+          <main class="main">
+            <section class="card">
+              <div class="card-top">
+                <div class="card-header">Players</div>
+                <span class="hint">
+                  ${this._search.trim() ? `${filtered.length} of ${count}` : `${count} registered`}
+                </span>
               </div>
-
-              ${this._evMode === "create" ? html`
-                    <label for="ev-create-name">Name</label>
-                    <input
-                      id="ev-create-name"
-                      type="text"
-                      .value=${this._evCreateName}
-                      @input=${(e) => {
-        this._evCreateName = e.target.value;
-      }}
-                    />
-                    <label for="ev-create-venue">Venue (optional)</label>
-                    <input
-                      id="ev-create-venue"
-                      type="text"
-                      .value=${this._evCreateVenue}
-                      @input=${(e) => {
-        this._evCreateVenue = e.target.value;
-      }}
-                    />
-                    <label class="check-row">
-                      <input
-                        type="checkbox"
-                        .checked=${this._evCreateSetActive}
-                        @change=${(e) => {
-        this._evCreateSetActive = e.target.checked;
-      }}
-                      />
-                      Set active after create
-                    </label>
-                    <button
-                      class="btn-create"
-                      @click=${() => this._createEvent()}
-                    >
-                      Create event
-                    </button>
-                  ` : this._evMode === "edit" ? html`
-                      <label for="ev-edit-pick">Event</label>
-                      <select
-                        id="ev-edit-pick"
-                        .value=${this._evEditId}
-                        ?disabled=${eventOptions.length === 0}
-                        @change=${(e) => {
-        this._onEditEventPick(
-          e.target.value
-        );
-      }}
-                      >
-                        <option value="">
-                          ${eventOptions.length ? "Select\u2026" : "No cached events yet \u2014 create one"}
-                        </option>
-                        ${eventOptions.map(
-        (ev) => html`<option value=${ev.id ?? ""}>
-                              ${ev.name || ev.id}
-                            </option>`
-      )}
-                      </select>
-                      <label for="ev-edit-name">Name</label>
-                      <input
-                        id="ev-edit-name"
-                        type="text"
-                        .value=${this._evEditName}
-                        @input=${(e) => {
-        this._evEditName = e.target.value;
-      }}
-                      />
-                      <label for="ev-edit-venue">Venue</label>
-                      <input
-                        id="ev-edit-venue"
-                        type="text"
-                        .value=${this._evEditVenue}
-                        @input=${(e) => {
-        this._evEditVenue = e.target.value;
-      }}
-                      />
-                      <button
-                        class="btn-ghost"
-                        ?disabled=${!this._evEditId}
-                        @click=${() => this._updateEvent()}
-                      >
-                        Save event
-                      </button>
-                    ` : html`
-                      <label for="ev-set-active">Event</label>
-                      <select
-                        id="ev-set-active"
-                        .value=${this._evSetActiveId}
-                        ?disabled=${eventOptions.length === 0}
-                        @change=${(e) => {
-        this._evSetActiveId = e.target.value;
-      }}
-                      >
-                        <option value="">
-                          ${eventOptions.length ? "Select\u2026" : "No cached events yet \u2014 create one"}
-                        </option>
-                        ${eventOptions.map(
-        (ev) => html`<option value=${ev.id ?? ""}>
-                              ${ev.name || ev.id}
-                            </option>`
-      )}
-                      </select>
-                      <button
-                        class="btn-create"
-                        ?disabled=${!this._evSetActiveId}
-                        @click=${() => this._setActiveEvent()}
-                      >
-                        Set active
-                      </button>
-                    `}
-            </div>
-
-            <h2 class="form-title">
-              ${this._editId ? "Edit player" : "Register player"}
-            </h2>
-            <label for="f-name">Name</label>
-            <input
-              id="f-name"
-              type="text"
-              maxlength=${PLAYER_NAME_MAX}
-              autocomplete="off"
-              .value=${this._fName}
-              @input=${(e) => {
-        this._onNameInput(e.target.value);
-      }}
-            />
-            <p class="name-hint">
-              Max ${PLAYER_NAME_MAX} characters (${this._fName.length}/${PLAYER_NAME_MAX})
-            </p>
-            <div
-              id="name-status"
-              class="name-status ${this._nameStatus === "available" ? "status-ok" : this._nameStatus === "taken" ? "status-err" : ""}"
-            >
-              ${this._nameStatus === "available" ? "Name is available" : this._nameStatus === "taken" ? "Name is already in use" : ""}
-            </div>
-            <label for="f-email">Email (optional)</label>
-            <input
-              id="f-email"
-              type="email"
-              autocomplete="off"
-              .value=${this._fEmail}
-              @input=${(e) => {
-        this._fEmail = e.target.value;
-      }}
-            />
-            ${this._editId ? html`
-                  <label for="f-team">Team</label>
-                  <select
-                    id="f-team"
-                    .value=${this._editTeamId}
-                    @change=${(e) => {
-        this._editTeamId = e.target.value;
-      }}
-                  >
-                    <option value="">Unassigned</option>
-                    ${this._teams.map(
-        (t) => html`<option
-                          value=${t.id ?? ""}
-                          ?selected=${this._editTeamId === String(t.id ?? "")}
-                        >
-                          ${t.name || t.id}
-                        </option>`
-      )}
-                  </select>
-                ` : ""}
-            ${(this._catalog.categories || []).map(
-        (cat) => this._affField(cat, this._fAffByCat[cat.id] || "", (v) => {
-          this._fAffByCat = { ...this._fAffByCat, [cat.id]: v };
-        })
-      )}
-            ${(this._catalog.categories || []).length === 0 ? html`<p class="aff-hint">
-                  No affiliation categories yet — add them in Game Master.
-                </p>` : ""}
-            ${this._editId ? html`<label class="check-row">
-                  <input
-                    type="checkbox"
-                    .checked=${this._editActive}
-                    @change=${(e) => {
-        this._editActive = e.target.checked;
-      }}
-                  />
-                  Active registration
-                </label>` : ""}
-            <div class="form-actions">
-              ${this._editId ? html`
-                    <button class="btn-create" @click=${() => this._saveEdit()}>
-                      Save player
-                    </button>
-                    <button class="btn-ghost" @click=${() => this._cancelEdit()}>
-                      Cancel
-                    </button>
-                  ` : html`
-                    <button class="btn-create" @click=${() => this._savePlayer()}>
-                      Create player
-                    </button>
-                    <button class="btn-ghost" @click=${() => this._syncNow()}>
-                      Refresh table
-                    </button>
-                  `}
-            </div>
-
-            ${this._feedbackTemplate()}
-          </div>
-
-          <div class="table-col">
-            <h2 class="form-title">Player Database</h2>
-            <div class="search-row">
-              <input
-                id="search"
-                type="search"
-                placeholder="Search by name, PDN, email…"
-                .value=${this._search}
-                @input=${(e) => {
+              <div class="card-body">
+                <input
+                  id="search"
+                  type="search"
+                  placeholder="Search by name, PDN or email"
+                  aria-label="Search players"
+                  .value=${this._search}
+                  @input=${(e) => {
         this._search = e.target.value;
       }}
-              />
-            </div>
-            ${loadFailed && count === 0 ? html`<p class="empty" style="color:var(--error-color,#f44336)">
-                  Could not load roster.
-                </p>` : filtered.length === 0 ? html`<p class="empty">
-                    ${count === 0 ? "No players yet" : "No players match search"}
-                  </p>` : html`
-                    <table class="roster-table">
-                      <thead>
-                        <tr>
-                          <th>PDN</th>
-                          <th>Name</th>
-                          <th>Team</th>
-                          <th>Affiliations</th>
-                          <th>Status</th>
-                          <th>Created</th>
-                          <th>Email</th>
-                          <th>Poster</th>
-                          <th></th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        ${filtered.map((p) => {
-        const highlighted = this._highlightName && (p.name || "").trim().toLowerCase() === this._highlightName.trim().toLowerCase();
-        return html`
-                            <tr class=${highlighted ? "highlight" : ""}>
-                              <td>${p.pdn_code ?? ""}</td>
-                              <td>${p.name ?? ""}</td>
-                              <td>${this._teamOf(p)}</td>
-                              <td>${this._affiliationChips(p.affiliations)}</td>
-                              <td>${this._activeOf(p)}</td>
-                              <td>${this._formatCreated(p.created_at)}</td>
-                              <td>${p.email ?? ""}</td>
-                              <td class="poster-cell">${this._posterCell(p)}</td>
-                              <td class="actions-cell">
-                                <button
-                                  class="edit-btn"
-                                  @click=${() => this._beginEdit(p)}
-                                >
-                                  Edit
-                                </button>
-                                <button
-                                  class="delete-btn"
-                                  title="Soft-deactivate (keeps roster row)"
-                                  ?disabled=${p.active === false}
-                                  @click=${() => this._deactivatePlayer(p)}
-                                >
-                                  Deactivate
-                                </button>
-                              </td>
-                            </tr>
-                          `;
-      })}
-                      </tbody>
-                    </table>
-                  `}
-          </div>
+                />
+                ${filtered.length === 0 ? html`<p class="empty">
+                      ${loadFailed && count === 0 ? "Could not load the roster." : count === 0 ? "No players yet. Register the first one on the left." : "No players match your search."}
+                    </p>` : html`<div class="roster">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Player</th>
+                            <th>PDN</th>
+                            <th>Team</th>
+                            <th>Affiliations</th>
+                            <th>Status</th>
+                            <th>Created</th>
+                            <th>Poster</th>
+                            <th></th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          ${filtered.map((p) => this._rosterRow(p))}
+                        </tbody>
+                      </table>
+                    </div>`}
+              </div>
+            </section>
+          </main>
         </div>
       </div>
     `;
@@ -1484,4 +1442,3 @@
   };
   customElements.define("registration-panel", RegistrationPanel);
 })();
-//# sourceMappingURL=registration-panel.js.map

@@ -5,6 +5,420 @@
     return { event_id: null, categories: [] };
   }
 
+  // src/shared/layout.ts
+  var layoutStyles = window.McPanel.css`
+  .wrap {
+    max-width: 1400px;
+    padding-top: 0;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  /* Sticky so save / error messages stay in view on long pages. */
+  .page-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    align-items: center;
+    min-height: 40px;
+    padding-top: 1rem;
+    background-color: var(--mc-bg-primary);
+  }
+  .header-actions {
+    min-width: 0;
+  }
+  .feedback {
+    overflow-wrap: anywhere;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  /* Sidebar */
+  .side {
+    position: sticky;
+    top: 88px;
+    max-height: calc(100vh - 104px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 12px;
+  }
+  .side-title {
+    display: flex;
+    justify-content: space-between;
+    margin: 18px 8px 6px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--mc-text-secondary);
+  }
+  .side-title:first-child {
+    margin-top: 4px;
+  }
+  .side .hint {
+    margin: 4px 8px;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .nav:hover {
+    background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
+  }
+  .nav.active {
+    border-left-color: var(--mc-accent);
+    background: color-mix(in srgb, var(--mc-accent) 16%, transparent);
+  }
+  .nav-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nav-note {
+    font-size: 12px;
+    color: var(--mc-text-secondary);
+    white-space: nowrap;
+  }
+  .dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--disabled-text-color, #888);
+  }
+  .dot.online {
+    background: var(--mc-color-ok);
+  }
+  .dot.offline {
+    background: var(--mc-color-err);
+  }
+
+  /* Main column */
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .page {
+    display: contents;
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .title h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .title .hint,
+  .title .title-actions {
+    margin-left: auto;
+  }
+  .title-actions,
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .actions {
+    margin-top: 14px;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 16px;
+  }
+  .card-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .card-top .card-header {
+    flex: 1;
+  }
+  .card-body > .hint:first-child {
+    margin-top: 0;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 16px;
+    margin: 0;
+    font-size: 14px;
+  }
+  dt {
+    color: var(--mc-text-secondary);
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+  }
+  .tile {
+    text-align: left;
+    color: inherit;
+    font: inherit;
+  }
+  button.tile {
+    cursor: pointer;
+  }
+  .tile b {
+    display: block;
+    margin-top: 6px;
+    font-size: 28px;
+    font-weight: 600;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  .tab {
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--mc-text-secondary);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab.active {
+    color: var(--mc-accent);
+    border-bottom-color: var(--mc-accent);
+  }
+
+  /* Forms */
+  .form {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 4px 16px;
+    align-items: end;
+  }
+  .form .wide {
+    grid-column: 1 / -1;
+  }
+  input[type="color"] {
+    height: 37px;
+    padding: 3px;
+  }
+  input[type="checkbox"] {
+    width: auto;
+  }
+  input[type="range"] {
+    padding: 4px 0;
+    accent-color: var(--mc-accent);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 37px;
+    margin: 0;
+    font-size: 14px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--mc-text-primary);
+  }
+  .inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .inline button {
+    flex: none;
+  }
+  .btn-danger,
+  .btn.btn-danger {
+    padding: 6px 12px;
+    border: 1px solid var(--mc-color-err);
+    border-radius: var(--mc-radius-btn);
+    background: transparent;
+    color: var(--mc-color-err);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .btn-danger:hover {
+    background: color-mix(in srgb, var(--mc-color-err) 12%, transparent);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .nav:focus-visible,
+  .tab:focus-visible,
+  .link:focus-visible,
+  .tile:focus-visible,
+  .btn:focus-visible,
+  .btn-primary:focus-visible,
+  .btn-ghost:focus-visible,
+  .btn-danger:focus-visible {
+    outline: 2px solid var(--mc-accent);
+    outline-offset: -2px;
+  }
+
+  /* Rows and tables */
+  .member {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--mc-border-subtle);
+    font-size: 14px;
+  }
+  .member:last-child {
+    border-bottom: 0;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .link {
+    flex: 1;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .link:hover {
+    color: var(--mc-accent);
+  }
+  a {
+    color: var(--mc-accent);
+    overflow-wrap: anywhere;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  th,
+  td {
+    padding: 8px 10px;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  th {
+    font-weight: 500;
+    color: var(--mc-text-secondary);
+  }
+  td .link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .empty.error {
+    text-align: left;
+  }
+  .empty.error strong {
+    color: var(--mc-color-err);
+  }
+
+  /* Dialogs */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.65);
+  }
+  .dialog {
+    box-sizing: border-box;
+    width: min(440px, 94vw);
+    max-height: 90vh;
+    overflow: auto;
+    padding: 20px;
+    border: 1px solid var(--mc-border-input);
+    border-radius: var(--mc-radius-card);
+    background: var(--mc-bg-card);
+  }
+  .dialog.wide {
+    width: min(760px, 94vw);
+  }
+
+  @media (max-width: 800px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .side {
+      position: static;
+      max-height: 45vh;
+    }
+  }
+`;
+  function withLayout(base, own) {
+    return [base, layoutStyles, own ?? []].flat(2);
+  }
+  function nav(name, active, onSelect, opts = {}) {
+    const html = window.McPanel.html;
+    return html`<button
+    type="button"
+    class="nav ${active ? "active" : ""}"
+    aria-current=${active ? "true" : "false"}
+    @click=${onSelect}
+  >
+    ${opts.presence ? html`<span class="dot ${opts.presence}" title=${opts.presence}></span>` : ""}
+    <span class="nav-name" title=${name}>${name}</span>
+    <span class="nav-note">${opts.note || ""}</span>
+  </button>`;
+  }
+  function heading(name, presence = "", note = "") {
+    const html = window.McPanel.html;
+    return html`<div class="title">
+    ${presence ? html`<span class="dot ${presence}"></span>` : ""}
+    <h2>${name}</h2>
+    ${presence ? html`<span class="nav-note">${presence}</span>` : ""}
+    ${note ? html`<span class="hint">${note}</span>` : ""}
+  </div>`;
+  }
+  function options(value, items) {
+    return items.map(
+      ([v, label]) => window.McPanel.html`<option value=${v} .selected=${v === value}>
+        ${label}
+      </option>`
+    );
+  }
+
   // src/panels/game-master-panel.ts
   var GameMasterPanel = class extends window.McPanel.Base {
     static get properties() {
@@ -12,10 +426,20 @@
         ...super.properties,
         _state: { state: true },
         _busy: { state: true },
+        _sel: { state: true },
+        // Events
+        _events: { state: true },
+        _eventsReady: { state: true },
+        _eventsDetail: { state: true },
+        _evCreateName: { state: true },
+        _evCreateVenue: { state: true },
+        _evCreateSetActive: { state: true },
+        _evEditName: { state: true },
+        _evEditVenue: { state: true },
+        // Affiliation catalog
         _catalog: { state: true },
         _catCreateName: { state: true },
         _choiceDrafts: { state: true },
-        _renameCatId: { state: true },
         _renameCatName: { state: true },
         _renameChoiceKey: { state: true },
         _renameChoiceName: { state: true }
@@ -25,99 +449,56 @@
       super();
       this._state = null;
       this._busy = false;
+      this._sel = { type: "live" };
+      this._events = [];
+      this._eventsReady = false;
+      this._eventsDetail = "";
+      this._evCreateName = "";
+      this._evCreateVenue = "";
+      this._evCreateSetActive = true;
+      this._evEditName = "";
+      this._evEditVenue = "";
       this._catalog = emptyCatalog();
       this._catCreateName = "";
-      this._choiceDrafts = {};
-      this._renameCatId = "";
       this._renameCatName = "";
+      this._choiceDrafts = {};
       this._renameChoiceKey = "";
       this._renameChoiceName = "";
     }
     static get styles() {
-      const base = super.styles;
-      const baseArr = Array.isArray(base) ? base : base ? [base] : [];
-      return [
-        ...baseArr,
+      return withLayout(
+        super.styles,
         window.McPanel.css`
-        :host {
-          min-height: 100vh;
+        .active-name {
+          margin-top: 4px;
+          font-size: 20px;
+          color: var(--mc-accent);
+          overflow-wrap: anywhere;
         }
-        .wrap {
-          max-width: 720px;
-          margin: 0 auto;
-          padding: 0 20px 40px;
-        }
-        .page-header {
-          padding: 28px 0 18px;
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
-          margin-bottom: 28px;
-        }
-        .page-header h1 {
-          margin: 0;
-          font-size: 28px;
-          letter-spacing: 0.02em;
-        }
-        .sub {
-          color: var(--secondary-text-color, #7aa8b8);
-          font-size: 14px;
-          margin-top: 8px;
-          line-height: 1.4;
-        }
-        .section {
-          margin-bottom: 28px;
-        }
-        .section h2 {
-          margin: 0 0 10px;
-          font-size: 15px;
-          text-transform: uppercase;
-          letter-spacing: 0.06em;
-          color: var(--secondary-text-color, #7aa8b8);
-        }
-        .status-card {
-          padding: 16px 0;
-        }
-        .status-line {
-          font-size: 18px;
-          margin: 0 0 6px;
-        }
-        .status-line strong {
-          color: var(--primary-color, #00e5ff);
-        }
-        .meta {
-          font-size: 13px;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 0;
-        }
-        .toggle-row {
+        .toggle {
           display: flex;
           align-items: center;
-          justify-content: space-between;
           gap: 16px;
-          padding: 14px 0;
-          border-top: 1px solid var(--divider-color, #1f3a44);
+          padding: 12px 0;
+          border-bottom: 1px solid var(--mc-border-subtle);
         }
-        .toggle-row:last-child {
-          border-bottom: 1px solid var(--divider-color, #1f3a44);
+        .toggle:last-child {
+          border-bottom: 0;
         }
-        .toggle-copy h3 {
-          margin: 0 0 4px;
-          font-size: 16px;
-        }
-        .toggle-copy p {
-          margin: 0;
-          font-size: 13px;
-          color: var(--secondary-text-color, #7aa8b8);
+        .toggle .hint {
+          display: block;
+          margin-top: 4px;
         }
         .switch {
           position: relative;
+          flex: none;
           width: 48px;
           height: 28px;
-          flex-shrink: 0;
+          margin: 0;
         }
         .switch input {
+          position: absolute;
           opacity: 0;
-          width: 0;
-          height: 0;
         }
         .slider {
           position: absolute;
@@ -130,159 +511,30 @@
         .slider::before {
           content: "";
           position: absolute;
-          height: 22px;
-          width: 22px;
           left: 3px;
           top: 3px;
+          width: 22px;
+          height: 22px;
           background: #fff;
           border-radius: 50%;
           transition: 0.2s;
         }
         .switch input:checked + .slider {
-          background: var(--primary-color, #00e5ff);
+          background: var(--mc-accent);
         }
         .switch input:checked + .slider::before {
           transform: translateX(20px);
+        }
+        .switch input:focus-visible + .slider {
+          outline: 2px solid var(--mc-accent);
+          outline-offset: 2px;
         }
         .switch input:disabled + .slider {
           opacity: 0.45;
           cursor: not-allowed;
         }
-        .gated {
-          opacity: 0.55;
-        }
-        .gated .hint {
-          font-size: 13px;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 0 0 8px;
-        }
-        .actions {
-          display: flex;
-          gap: 10px;
-          margin-top: 8px;
-        }
-        .catalog-block {
-          padding-top: 4px;
-        }
-        .catalog-block label {
-          display: block;
-          font-size: 12px;
-          letter-spacing: 0.06em;
-          text-transform: uppercase;
-          color: var(--secondary-text-color, #7aa8b8);
-          margin: 12px 0 6px;
-        }
-        .catalog-block input[type="text"] {
-          width: 100%;
-          box-sizing: border-box;
-          padding: 8px 10px;
-          background: var(--secondary-background-color, #0d1418);
-          color: var(--primary-text-color, #e8f6ff);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 6px;
-          font: inherit;
-        }
-        .input-row {
-          display: flex;
-          gap: 8px;
-          align-items: stretch;
-        }
-        .input-row input[type="text"] {
-          flex: 1;
-          min-width: 0;
-        }
-        .input-row .btn-ghost,
-        .input-row .btn-create {
-          margin-top: 0;
-          white-space: nowrap;
-        }
-        .cat-card {
-          padding: 14px 0;
-          border-top: 1px solid var(--divider-color, #1f3a44);
-        }
-        .cat-head {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          gap: 12px;
-          margin-bottom: 8px;
-        }
-        .cat-head h3 {
-          margin: 0;
-          font-size: 16px;
-        }
-        .chip-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 6px;
-          margin-bottom: 10px;
-        }
-        .chip {
-          margin: 0;
-          padding: 5px 12px;
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 999px;
-          font: inherit;
-          font-size: 13px;
-          cursor: pointer;
-        }
-        .chip:hover {
-          background: rgba(0, 229, 255, 0.08);
-        }
-        .chip.default {
-          background: var(--primary-color, #00e5ff);
-          color: #041016;
-          font-weight: 600;
-        }
-        .chip:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
-        .default-row {
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 8px;
-          margin-bottom: 10px;
-        }
-        .default-row label {
-          margin: 0;
-          text-transform: none;
-          letter-spacing: 0;
-          font-size: 13px;
-          color: var(--primary-text-color, #e8f6ff);
-        }
-        .default-row select {
-          flex: 1;
-          min-width: 140px;
-          box-sizing: border-box;
-          padding: 6px 10px;
-          background: var(--secondary-background-color, #0d1418);
-          color: var(--primary-text-color, #e8f6ff);
-          border: 1px solid var(--divider-color, #1f3a44);
-          border-radius: 4px;
-          font: inherit;
-          font-size: 13px;
-        }
-        .small-btn {
-          margin: 0;
-          padding: 4px 10px;
-          font-size: 12px;
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid var(--primary-color, #00e5ff);
-          border-radius: 4px;
-          cursor: pointer;
-          font: inherit;
-        }
-        .small-btn:disabled {
-          opacity: 0.45;
-          cursor: not-allowed;
-        }
       `
-      ];
+      );
     }
     _formatErr(err) {
       if (err == null) return "unknown error";
@@ -295,22 +547,209 @@
     async _boot() {
       await this._refresh();
     }
-    async _refresh() {
+    /** Pass quiet after an action so its own message is not replaced. */
+    async _refresh(quiet = false) {
       this._busy = true;
       try {
         const result = await this.hass.callWS({
           type: "game_master/get_game_state"
         });
         this._state = result || {};
-        this._feedback("Game state refreshed", "ok");
+        if (!quiet) this._feedback("Game state refreshed", "ok");
       } catch (err) {
         this._state = null;
         this._feedback("Could not load game state: " + this._formatErr(err), "err");
       } finally {
         this._busy = false;
       }
-      await this._loadCatalog();
+      await Promise.all([this._loadEvents(), this._loadCatalog()]);
     }
+    _select(sel) {
+      this._sel = sel;
+      this._cancelRenames();
+      if (sel.type === "event") {
+        const ev = this._events.find((e) => String(e.id) === sel.id);
+        this._evEditName = ev?.name || "";
+        this._evEditVenue = ev?.venue_name || "";
+      } else if (sel.type === "category") {
+        const cat = this._catalog.categories.find((c) => String(c.id) === sel.id);
+        this._renameCatName = cat?.name || "";
+      }
+    }
+    // -------------------------------------------------------------------------
+    // Events
+    // -------------------------------------------------------------------------
+    async _loadEvents() {
+      try {
+        const result = await this.hass.callWS({ type: "game_master/get_events" });
+        this._events = result?.events ?? [];
+        this._eventsReady = Boolean(result?.ready);
+        this._eventsDetail = result?.detail || "";
+      } catch (err) {
+        this._events = [];
+        this._eventsReady = false;
+        this._eventsDetail = this._formatErr(err);
+      }
+    }
+    async _createEvent() {
+      const name = this._evCreateName.trim();
+      const venue = this._evCreateVenue.trim();
+      const setActive = this._evCreateSetActive;
+      if (!name) {
+        this._feedback("Enter an event name", "warn");
+        return;
+      }
+      this._busy = true;
+      try {
+        await this.hass.callService("game_master", "create_event", {
+          name,
+          venue_name: venue,
+          set_active: setActive
+        });
+        this._feedback(
+          setActive ? `Created and activated "${name}"` : `Created event "${name}"`,
+          "ok"
+        );
+        this._evCreateName = "";
+        this._evCreateVenue = "";
+        const known = new Set(this._events.map((e) => String(e.id)));
+        await this._refresh(true);
+        const created = this._events.find((e) => !known.has(String(e.id)));
+        this._select(
+          created ? { type: "event", id: String(created.id) } : { type: "live" }
+        );
+      } catch (err) {
+        this._feedback("Create event failed: " + this._formatErr(err), "err");
+      } finally {
+        this._busy = false;
+      }
+    }
+    async _updateEvent(eventId) {
+      const payload = { event_id: eventId };
+      if (this._evEditName.trim()) payload.name = this._evEditName.trim();
+      payload.venue_name = this._evEditVenue.trim() || "";
+      this._busy = true;
+      try {
+        await this.hass.callService("game_master", "update_event", payload);
+        this._feedback("Event updated", "ok");
+        await this._refresh(true);
+      } catch (err) {
+        this._feedback("Update event failed: " + this._formatErr(err), "err");
+      } finally {
+        this._busy = false;
+      }
+    }
+    async _setActiveEvent(eventId) {
+      this._busy = true;
+      try {
+        await this.hass.callService("game_master", "set_active_event", {
+          event_id: eventId
+        });
+        this._feedback("Active event changed", "ok");
+        await this._refresh(true);
+      } catch (err) {
+        this._feedback("Set active failed: " + this._formatErr(err), "err");
+      } finally {
+        this._busy = false;
+      }
+    }
+    _text(label, value, set, onEnter, placeholder = "") {
+      const html = window.McPanel.html;
+      return html`<label for=${label}>${label}</label>
+      <input
+        id=${label}
+        type="text"
+        autocomplete="off"
+        placeholder=${placeholder}
+        ?disabled=${this._busy}
+        .value=${value}
+        @input=${(e) => set(e.target.value)}
+        @keydown=${(e) => {
+        if (e.key === "Enter") onEnter?.();
+      }}
+      />`;
+    }
+    _newEventView() {
+      const html = window.McPanel.html;
+      return html`${heading("New event")}
+      <section class="card">
+        <div class="card-header">Event details</div>
+        <div class="card-body">
+          ${this._text("Name", this._evCreateName, (v) => {
+        this._evCreateName = v;
+      })}
+          ${this._text("Venue (optional)", this._evCreateVenue, (v) => {
+        this._evCreateVenue = v;
+      })}
+          <label class="check" style="margin-top:8px">
+            <input
+              type="checkbox"
+              .checked=${this._evCreateSetActive}
+              ?disabled=${this._busy}
+              @change=${(e) => {
+        this._evCreateSetActive = e.target.checked;
+      }}
+            />
+            Make this the active event
+          </label>
+          <div class="row">
+            <button
+              class="btn-primary"
+              ?disabled=${this._busy}
+              @click=${() => this._createEvent()}
+            >
+              Create event
+            </button>
+          </div>
+        </div>
+      </section>`;
+    }
+    _eventView(ev) {
+      const html = window.McPanel.html;
+      const id = String(ev.id ?? "");
+      const isActive = id === String(this._state?.active_event?.id || "");
+      return html`${heading(ev.name || id, "", isActive ? "Active event" : "")}
+      <div class="cols">
+        <section class="card">
+          <div class="card-header">Event details</div>
+          <div class="card-body">
+            ${this._text("Name", this._evEditName, (v) => {
+        this._evEditName = v;
+      })}
+            ${this._text("Venue", this._evEditVenue, (v) => {
+        this._evEditVenue = v;
+      })}
+            <div class="row">
+              <button
+                class="btn-primary"
+                ?disabled=${this._busy}
+                @click=${() => this._updateEvent(id)}
+              >
+                Save event
+              </button>
+            </div>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-header">Active event</div>
+          <div class="card-body">
+            <p class="hint">
+              ${isActive ? "Players register and score in this event." : "Switching moves registration, scoring and posters to this event, and loads its affiliations."}
+            </p>
+            <button
+              class="btn-primary"
+              ?disabled=${this._busy || isActive}
+              @click=${() => this._setActiveEvent(id)}
+            >
+              ${isActive ? "This event is active" : "Set active"}
+            </button>
+          </div>
+        </section>
+      </div>`;
+    }
+    // -------------------------------------------------------------------------
+    // Affiliation catalog
+    // -------------------------------------------------------------------------
     async _loadCatalog() {
       const prevEvent = this._catalog?.event_id || null;
       try {
@@ -326,6 +765,10 @@
           this._cancelRenames();
         }
         this._catalog = next;
+        const s = this._sel;
+        if (s.type === "category" && !next.categories.some((c) => String(c.id) === s.id)) {
+          this._sel = { type: "live" };
+        }
       } catch (err) {
         this._catalog = emptyCatalog();
         this._feedback(
@@ -335,8 +778,6 @@
       }
     }
     _cancelRenames() {
-      this._renameCatId = "";
-      this._renameCatName = "";
       this._renameChoiceKey = "";
       this._renameChoiceName = "";
     }
@@ -354,16 +795,17 @@
         this._catCreateName = "";
         await this._loadCatalog();
         this._feedback(`Created category ${name}`, "ok");
+        const created = this._catalog.categories.find((c) => c.name === name);
+        if (created) this._select({ type: "category", id: String(created.id) });
       } catch (err) {
         this._feedback("Create category failed: " + this._formatErr(err), "err");
       } finally {
         this._busy = false;
       }
     }
-    async _saveCategoryRename() {
-      const categoryId = this._renameCatId;
+    async _saveCategoryRename(categoryId) {
       const name = this._renameCatName.trim();
-      if (!categoryId || !name) {
+      if (!name) {
         this._feedback("Enter a category name", "warn");
         return;
       }
@@ -373,7 +815,6 @@
           category_id: categoryId,
           name
         });
-        this._cancelRenames();
         await this._loadCatalog();
         this._feedback(`Renamed category to ${name}`, "ok");
       } catch (err) {
@@ -443,193 +884,174 @@
         this._busy = false;
       }
     }
-    _catalogSection() {
+    _newCategoryView() {
       const html = window.McPanel.html;
-      const cats = this._catalog.categories || [];
       const hasActive = Boolean(this._state?.active_event?.id);
-      return html`
-      <section class="section">
-        <h2>Affiliation catalog</h2>
-        <div class="catalog-block">
-          <p class="meta">
-            Categories and choices for the active event (cleared when the
-            event changes). Set a default per category to prefill Registration
-            when creating a player (HA-only; not written to Central). GBN
-            selects from the catalog only.
+      return html`${heading("New category")}
+      <section class="card">
+        <div class="card-header">Affiliation category</div>
+        <div class="card-body">
+          <p class="hint">
+            Categories group the choices players pick at registration, such as an
+            allegiance or a faction. They belong to the active event.
           </p>
-          <label for="cat-create">New category</label>
-          <div class="input-row">
+          ${hasActive ? html`${this._text(
+        "Name",
+        this._catCreateName,
+        (v) => {
+          this._catCreateName = v;
+        },
+        () => void this._createCategory(),
+        "e.g. Allegiance"
+      )}
+                <div class="row">
+                  <button
+                    class="btn-primary"
+                    ?disabled=${this._busy}
+                    @click=${() => this._createCategory()}
+                  >
+                    Add category
+                  </button>
+                </div>` : html`<p class="hint">Set an active event first.</p>`}
+        </div>
+      </section>`;
+    }
+    _choiceRow(catId, choice, isDefault) {
+      const html = window.McPanel.html;
+      const choiceId = String(choice.id);
+      const key = `${catId}:${choiceId}`;
+      if (this._renameChoiceKey === key) {
+        return html`<div class="member">
+        <input
+          type="text"
+          aria-label="New name"
+          .value=${this._renameChoiceName}
+          @input=${(e) => {
+          this._renameChoiceName = e.target.value;
+        }}
+          @keydown=${(e) => {
+          if (e.key === "Enter") void this._saveChoiceRename(catId, choiceId);
+          if (e.key === "Escape") this._cancelRenames();
+        }}
+        />
+        <button
+          class="btn-primary"
+          ?disabled=${this._busy}
+          @click=${() => this._saveChoiceRename(catId, choiceId)}
+        >
+          Save
+        </button>
+        <button class="btn-ghost" @click=${() => this._cancelRenames()}>
+          Cancel
+        </button>
+      </div>`;
+      }
+      return html`<div class="member">
+      <span class="grow">${choice.name}</span>
+      ${isDefault ? html`<span class="nav-note">Default</span>` : ""}
+      <button
+        class="btn-ghost"
+        aria-label=${`Rename ${choice.name}`}
+        ?disabled=${this._busy}
+        @click=${() => {
+        this._renameChoiceKey = key;
+        this._renameChoiceName = choice.name || "";
+      }}
+      >
+        Rename
+      </button>
+    </div>`;
+    }
+    _categoryView(cat) {
+      const html = window.McPanel.html;
+      const catId = String(cat.id);
+      const choices = cat.affiliations || [];
+      const defaultId = String(cat.default_affiliation_id || "");
+      return html`${heading(cat.name || catId)}
+      <div class="cols">
+        <section class="card">
+          <div class="card-header">Default for new players</div>
+          <div class="card-body">
+            <p class="hint">Filled in for you when registering a player.</p>
+            <select
+              aria-label="Default for new players"
+              ?disabled=${this._busy || !choices.length}
+              @change=${(e) => {
+        void this._setDefault(catId, e.target.value);
+      }}
+            >
+              ${options(defaultId, [
+        ["", "None"],
+        ...choices.map((c) => [
+          String(c.id),
+          c.name || String(c.id)
+        ])
+      ])}
+            </select>
+          </div>
+        </section>
+        <section class="card">
+          <div class="card-header">Rename category</div>
+          <div class="card-body inline">
             <input
-              id="cat-create"
               type="text"
-              placeholder="e.g. Allegiance"
-              .value=${this._catCreateName}
-              ?disabled=${this._busy || !hasActive}
+              aria-label="Category name"
+              ?disabled=${this._busy}
+              .value=${this._renameCatName}
               @input=${(e) => {
-        this._catCreateName = e.target.value;
+        this._renameCatName = e.target.value;
       }}
               @keydown=${(e) => {
-        if (e.key === "Enter") this._createCategory();
+        if (e.key === "Enter") void this._saveCategoryRename(catId);
       }}
             />
             <button
               class="btn-ghost"
-              ?disabled=${this._busy || !hasActive}
-              @click=${() => this._createCategory()}
+              ?disabled=${this._busy || this._renameCatName.trim() === (cat.name || "")}
+              @click=${() => this._saveCategoryRename(catId)}
             >
-              Add category
+              Rename
             </button>
           </div>
-          ${!hasActive ? html`<p class="meta" style="margin-top:12px">
-                Set an active event in Registration before editing the catalog.
-              </p>` : ""}
-          ${cats.length === 0 ? html`<p class="meta" style="margin-top:12px">
-                No affiliation categories yet.
-              </p>` : cats.map((cat) => this._categoryCard(cat))}
-        </div>
-      </section>
-    `;
-    }
-    _categoryCard(cat) {
-      const html = window.McPanel.html;
-      const catId = String(cat.id);
-      const renamingCat = this._renameCatId === catId;
-      const choices = cat.affiliations || [];
-      const defaultId = String(cat.default_affiliation_id || "");
-      return html`
-      <div class="cat-card">
-        <div class="cat-head">
-          ${renamingCat ? html`<div class="input-row" style="flex:1">
-                <input
-                  type="text"
-                  .value=${this._renameCatName}
-                  @input=${(e) => {
-        this._renameCatName = e.target.value;
-      }}
-                  @keydown=${(e) => {
-        if (e.key === "Enter") this._saveCategoryRename();
-        if (e.key === "Escape") this._cancelRenames();
-      }}
-                />
-                <button
-                  class="btn-create"
-                  ?disabled=${this._busy}
-                  @click=${() => this._saveCategoryRename()}
-                >
-                  Save
-                </button>
-                <button class="btn-ghost" @click=${() => this._cancelRenames()}>
-                  Cancel
-                </button>
-              </div>` : html`<h3>${cat.name || cat.id}</h3>
-                <button
-                  class="small-btn"
-                  ?disabled=${this._busy}
-                  @click=${() => {
-        this._cancelRenames();
-        this._renameCatId = catId;
-        this._renameCatName = cat.name || "";
-      }}
-                >
-                  Rename
-                </button>`}
-        </div>
-        ${choices.length === 0 ? html`<p class="meta" style="margin-bottom:10px">No choices yet.</p>` : html`<div class="chip-row">
-              ${choices.map((c) => {
-        const key = `${catId}:${c.id}`;
-        const isDefault = defaultId === String(c.id);
-        if (this._renameChoiceKey === key) {
-          return html`<div class="input-row" style="width:100%">
-                    <input
-                      type="text"
-                      .value=${this._renameChoiceName}
-                      @input=${(e) => {
-            this._renameChoiceName = e.target.value;
-          }}
-                      @keydown=${(e) => {
-            if (e.key === "Enter")
-              this._saveChoiceRename(catId, String(c.id));
-            if (e.key === "Escape") this._cancelRenames();
-          }}
-                    />
-                    <button
-                      class="btn-create"
-                      ?disabled=${this._busy}
-                      @click=${() => this._saveChoiceRename(catId, String(c.id))}
-                    >
-                      Save
-                    </button>
-                    <button class="btn-ghost" @click=${() => this._cancelRenames()}>
-                      Cancel
-                    </button>
-                  </div>`;
-        }
-        return html`<button
-                  type="button"
-                  class="chip ${isDefault ? "default" : ""}"
-                  title=${isDefault ? "Default for new players \u2014 click to rename" : "Click to rename"}
-                  ?disabled=${this._busy}
-                  @click=${() => {
-          this._cancelRenames();
-          this._renameChoiceKey = key;
-          this._renameChoiceName = c.name || "";
-        }}
-                >
-                  ${c.name}${isDefault ? " \u2605" : ""}
-                </button>`;
-      })}
-            </div>
-            <div class="default-row">
-              <label for=${`def-${catId}`}>Default for new players</label>
-              <select
-                id=${`def-${catId}`}
-                .value=${defaultId}
-                ?disabled=${this._busy}
-                @change=${(e) => {
-        this._setDefault(
-          catId,
-          e.target.value
-        );
-      }}
-              >
-                <option value="">None</option>
-                ${choices.map(
-        (c) => html`<option
-                    value=${c.id}
-                    ?selected=${defaultId === String(c.id)}
-                  >
-                    ${c.name}
-                  </option>`
-      )}
-              </select>
-            </div>`}
-        <div class="input-row">
-          <input
-            type="text"
-            placeholder="New choice, e.g. Helix Industries"
-            .value=${this._choiceDrafts[catId] || ""}
-            ?disabled=${this._busy}
-            @input=${(e) => {
+        </section>
+      </div>
+      <section class="card">
+        <div class="card-header">Choices (${choices.length})</div>
+        <div class="card-body">
+          ${choices.length ? choices.map(
+        (c) => this._choiceRow(catId, c, defaultId === String(c.id))
+      ) : html`<span class="hint">No choices yet. Add the first one below.</span>`}
+          <div class="inline" style="margin-top:14px">
+            <input
+              type="text"
+              aria-label="New choice"
+              placeholder="New choice, e.g. Helix Industries"
+              .value=${this._choiceDrafts[catId] || ""}
+              ?disabled=${this._busy}
+              @input=${(e) => {
         this._choiceDrafts = {
           ...this._choiceDrafts,
           [catId]: e.target.value
         };
       }}
-            @keydown=${(e) => {
-        if (e.key === "Enter") this._createChoice(catId);
+              @keydown=${(e) => {
+        if (e.key === "Enter") void this._createChoice(catId);
       }}
-          />
-          <button
-            class="btn-ghost"
-            ?disabled=${this._busy}
-            @click=${() => this._createChoice(catId)}
-          >
-            Add choice
-          </button>
+            />
+            <button
+              class="btn-primary"
+              ?disabled=${this._busy}
+              @click=${() => this._createChoice(catId)}
+            >
+              Add choice
+            </button>
+          </div>
         </div>
-      </div>
-    `;
+      </section>`;
     }
+    // -------------------------------------------------------------------------
+    // Scoring toggles
+    // -------------------------------------------------------------------------
     async _setScoring(enabled) {
       this._busy = true;
       try {
@@ -637,8 +1059,8 @@
           type: "game_master/set_scoring",
           enabled
         });
-        this._feedback(enabled ? "Game live \u2014 scoring on" : "Scoring off", "ok");
-        await this._refresh();
+        this._feedback(enabled ? "Game live, scoring on" : "Scoring off", "ok");
+        await this._refresh(true);
       } catch (err) {
         this._feedback("Scoring update failed: " + this._formatErr(err), "err");
         this._busy = false;
@@ -655,19 +1077,11 @@
           enabled ? "Delayed scores accepted" : "Delayed scores blocked",
           "ok"
         );
-        await this._refresh();
+        await this._refresh(true);
       } catch (err) {
         this._feedback("Delayed scores update failed: " + this._formatErr(err), "err");
         this._busy = false;
       }
-    }
-    _activeLabel() {
-      const ev = this._state?.active_event;
-      if (!ev) return "None \u2014 select an event in Registration";
-      const name = (ev.name || "").trim();
-      const venue = (ev.venue_name || "").trim();
-      if (name && venue) return `${name} \xB7 ${venue}`;
-      return name || ev.id || "Unknown event";
     }
     _formatTime(value) {
       if (!value) return "";
@@ -679,112 +1093,172 @@
         return value;
       }
     }
-    render() {
+    _toggle(title, copy, on, enabled, set) {
+      const html = window.McPanel.html;
+      return html`<div class="toggle">
+      <div class="grow">
+        ${title}
+        <span class="hint">${copy}</span>
+      </div>
+      <span class="nav-note">${on ? "On" : "Off"}</span>
+      <label class="switch">
+        <input
+          type="checkbox"
+          aria-label=${title}
+          .checked=${on}
+          ?disabled=${!enabled}
+          @change=${(e) => {
+        const input = e.target;
+        const wanted = input.checked;
+        input.checked = on;
+        set(wanted);
+      }}
+        />
+        <span class="slider"></span>
+      </label>
+    </div>`;
+    }
+    _liveView() {
       const html = window.McPanel.html;
       const state = this._state;
+      const ev = state?.active_event;
       const scoringOn = Boolean(state?.scoring?.enabled);
-      const delayedOn = state?.accepting_delayed_scores !== false && state != null ? Boolean(state.accepting_delayed_scores) : false;
-      const hasActive = Boolean(state?.active_event?.id);
-      const canToggle = hasActive && !this._busy;
+      const canToggle = Boolean(ev?.id) && !this._busy;
+      return html`${heading(
+        "Live game",
+        "",
+        state?.server_time_utc ? `Server time ${this._formatTime(state.server_time_utc)}` : ""
+      )}
+      <section class="card">
+        <div class="card-header">Active event</div>
+        <div class="card-body">
+          ${ev?.id ? html`<div class="active-name">${(ev.name || "").trim() || ev.id}</div>
+                <p class="hint">
+                  ${[
+        (ev.venue_name || "").trim(),
+        scoringOn && state?.scoring?.started_at ? `Scoring since ${this._formatTime(state.scoring.started_at)}` : ""
+      ].filter(Boolean).join(" \xB7 ")}
+                </p>
+                <button
+                  class="btn-ghost"
+                  @click=${() => this._select({ type: "event", id: String(ev.id) })}
+                >
+                  View event
+                </button>` : html`<p class="hint">
+                  No active event. Pick one on the left and set it active, or
+                  create a new one.
+                </p>
+                <button
+                  class="btn-primary"
+                  @click=${() => this._select({ type: "new-event" })}
+                >
+                  New event
+                </button>`}
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-header">Gameplay</div>
+        <div class="card-body">
+          ${this._toggle(
+        "Game live",
+        "Turns scoring on or off for the active event.",
+        scoringOn,
+        canToggle,
+        (on) => void this._setScoring(on)
+      )}
+          ${this._toggle(
+        "Accept delayed scores",
+        "When off, matches from closed scoring periods are saved as delayed_scores_disabled.",
+        Boolean(state?.accepting_delayed_scores),
+        canToggle,
+        (on) => void this._setDelayed(on)
+      )}
+        </div>
+      </section>
+      <section class="card">
+        <div class="card-header">Coming later</div>
+        <div class="card-body hint">
+          Hours of operation and special events are waiting on Central.
+        </div>
+      </section>`;
+    }
+    _nav(name, sel, note = "") {
+      const active = JSON.stringify(sel) === JSON.stringify(this._sel);
+      return nav(name, active, () => this._select(sel), { note });
+    }
+    _sidebar() {
+      const html = window.McPanel.html;
+      const activeId = String(this._state?.active_event?.id || "");
+      const cats = this._catalog.categories || [];
+      return html`<nav class="card side" aria-label="Game Master">
+      ${this._nav(
+        "Live game",
+        { type: "live" },
+        this._state?.scoring?.enabled ? "Scoring on" : "Scoring off"
+      )}
+      <div class="side-title"><span>Events</span></div>
+      ${this._events.map((ev) => {
+        const id = String(ev.id ?? "");
+        return this._nav(
+          ev.name || id,
+          { type: "event", id },
+          id === activeId ? "Active" : ""
+        );
+      })}
+      ${!this._eventsReady && this._eventsDetail ? html`<p class="hint">${this._eventsDetail}</p>` : ""}
+      ${this._nav("+ New event", { type: "new-event" })}
+      <div class="side-title"><span>Affiliations</span></div>
+      ${cats.map((cat) => {
+        const n = (cat.affiliations || []).length;
+        return this._nav(
+          cat.name || String(cat.id),
+          { type: "category", id: String(cat.id) },
+          `${n} ${n === 1 ? "choice" : "choices"}`
+        );
+      })}
+      ${this._nav("+ New category", { type: "new-category" })}
+    </nav>`;
+    }
+    _mainView() {
+      const s = this._sel;
+      if (s.type === "new-event") return this._newEventView();
+      if (s.type === "new-category") return this._newCategoryView();
+      if (s.type === "event") {
+        const ev = this._events.find((e) => String(e.id) === s.id);
+        if (ev) return this._eventView(ev);
+        return window.McPanel.html`${heading("Event")}
+        <p class="hint">This event is not in the current event list. Try Refresh.</p>`;
+      }
+      if (s.type === "category") {
+        const cat = this._catalog.categories.find((c) => String(c.id) === s.id);
+        if (cat) return this._categoryView(cat);
+      }
+      return this._liveView();
+    }
+    render() {
+      const html = window.McPanel.html;
       return html`
       <div class="wrap">
         <header class="page-header">
           <h1>Game Master</h1>
-          <p class="sub">
-            Control live gameplay for the active event. Change which event is
-            active in Registration.
-          </p>
-        </header>
-
-        <section class="section">
-          <h2>Active event</h2>
-          <div class="status-card">
-            <p class="status-line">
-              <strong>${this._activeLabel()}</strong>
-            </p>
-            <p class="meta">
-              Server time:
-              ${this._formatTime(state?.server_time_utc) || "\u2014"}
-              ${scoringOn && state?.scoring?.started_at ? html` · Scoring since
-                  ${this._formatTime(state.scoring.started_at)}` : ""}
-            </p>
-          </div>
-          <div class="actions">
+          <div class="header-actions">
+            ${this._feedbackTemplate()}
             <button
-              class="btn-ghost"
+              class="btn btn-secondary"
               ?disabled=${this._busy}
               @click=${() => this._refresh()}
             >
               Refresh
             </button>
           </div>
-        </section>
-
-        <section class="section">
-          <h2>Gameplay</h2>
-          <div class="toggle-row">
-            <div class="toggle-copy">
-              <h3>Game live</h3>
-              <p>Turns scoring on or off for the active event.</p>
-            </div>
-            <label class="switch">
-              <input
-                type="checkbox"
-                .checked=${scoringOn}
-                ?disabled=${!canToggle}
-                @change=${(e) => {
-        const on = e.target.checked;
-        this._setScoring(on);
-      }}
-              />
-              <span class="slider"></span>
-            </label>
-          </div>
-          <div class="toggle-row">
-            <div class="toggle-copy">
-              <h3>Accept delayed scores</h3>
-              <p>
-                When off, matches from closed scoring periods are saved as
-                delayed_scores_disabled.
-              </p>
-            </div>
-            <label class="switch">
-              <input
-                type="checkbox"
-                .checked=${delayedOn}
-                ?disabled=${!canToggle}
-                @change=${(e) => {
-        const on = e.target.checked;
-        this._setDelayed(on);
-      }}
-              />
-              <span class="slider"></span>
-            </label>
-          </div>
-          ${!hasActive ? html`<p class="meta" style="margin-top:12px">
-                Set an active event in Registration before toggling gameplay.
-              </p>` : ""}
-        </section>
-
-        ${this._catalogSection()}
-
-        <section class="section gated">
-          <h2>Hours of operation</h2>
-          <p class="hint">Waiting on Central — venue open/close windows.</p>
-          <button class="btn-ghost" disabled>Configure hours</button>
-        </section>
-
-        <section class="section gated">
-          <h2>Special events</h2>
-          <p class="hint">Waiting on Central — trigger named gameplay specials.</p>
-          <button class="btn-ghost" disabled>Trigger special</button>
-        </section>
-
-        ${this._feedbackTemplate()}
+        </header>
+        <div class="layout">
+          ${this._sidebar()}
+          <main class="main">${this._mainView()}</main>
+        </div>
       </div>
     `;
     }
   };
   customElements.define("game-master-panel", GameMasterPanel);
 })();
-//# sourceMappingURL=game-master-panel.js.map

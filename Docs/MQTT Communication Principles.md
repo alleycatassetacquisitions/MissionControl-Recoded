@@ -8,10 +8,10 @@ Topics are **not** hardcoded per device at flash time. Each device builds its ow
 
 - **Broker:** official Mosquitto broker add-on on Home Assistant OS. HA’s `mqtt` integration is the only Mission Control MQTT client path.
 - Home Assistant is the **only** MQTT command publisher. The AlleycatTV server must not publish the same commands.
-- Apps use Home Assistant’s `mqtt` integration (`async_subscribe` / `async_publish`). Do not open a second broker client inside Digital Node Nexus, AlleycatTV, or Bug Buster.
+- Apps use Home Assistant’s `mqtt` integration (`async_subscribe` / `async_publish`). Do not open a second broker client inside Data Node Nexus, AlleycatTV, or Bug Buster.
 - Status and LWT create a Home Assistant device and a presence entity (`online` / `offline` / `unknown`). Status topics are retained; retiring a device requires clearing that retain (Broadcast Group Controller **Remove from fabric** / `remove_device` on offline devices only).
-- Commands target this device, `all`, or a Broadcast Group. Membership comes from Broadcast Group Controller, not from firmware flash and not from a scrape of another app. Membership assign topics are also retained; remove clears them.
-- Digital Node Nexus owns FDN payloads (LED, haptic, page, protobuf). AlleycatTV owns playback payloads. The MQTT fabric owns presence and routing.
+- Commands target this device, `all`, or a Broadcast Group. Membership comes from Broadcast Group Controller, not from firmware flash and not from a scrape of another app. Membership assign topics are also retained; remove clears them. Delivery policy (D8): (1) retain on assign, (2) republish on offline→online, (3) operator `force_republish_membership` with tv status-JSON ack — no silent periodic watchdog.
+- Data Node Nexus owns FDN payloads (LED, haptic, page, protobuf) reads RDN status reports and publishes RDN settings. AlleycatTV owns playback payloads. The MQTT fabric owns presence and routing.
 
 Bug Buster’s MQTT spy is debug-only. It does not become a second command path.
 
@@ -19,15 +19,17 @@ New code uses the `broadcast` topic segment. Do not add `zone` to new topics, at
 
 ## Fixed Data Nodes (FDNs)
 
-FDN hardware uses the Digital Node Nexus (`dnn`) topic namespace.
+FDN hardware uses the Data Node Nexus (`dnn`) topic namespace.
 
 
 | Who it is for | Topic | How it is assigned |
 | --- | --- | --- |
-| This device | `mc/dnn/cmd/{DEVICE_ID}/#` | Built from the node's own ID |
+| This device | `mc/dnn/cmd/device/{DEVICE_ID}/#` | Built from the node's own ID (same `device` scope as TV) |
 | Every FDN | `mc/dnn/cmd/all/#` | The same constant on every FDN, not a per-device list |
 | Active alert | `mc/dnn/desired/alert` | One shared name for all nodes |
 | This Broadcast Group | `mc/dnn/cmd/broadcast/{id}/#` | Not hardcoded. Broadcast Group Controller assigns the group after the node appears |
+
+**Firmware:** pdn/FDN must subscribe to `mc/dnn/cmd/device/{id}/#` (not the old flat `mc/dnn/cmd/{id}/#`). HA publishers already use the unified grammar.
 
 
 When a node is moved to a new Broadcast Group, firmware subscribes to the new `cmd/broadcast/{id}/#` topic and unsubscribes from the old one.
@@ -40,7 +42,34 @@ Command action segments under those wildcards (Phase 5 DNN):
 | LED | `…/led` | JSON `LedCmd` |
 | Haptic | `…/haptic` | JSON `HapticCmd` |
 
-Schema: [`Apps/Digital_Node_Nexus/docs/dnn_commands.proto`](../Apps/Digital_Node_Nexus/docs/dnn_commands.proto). HA publishes UTF-8 JSON with those field names; firmware may later switch to binary protobuf using the same field numbers.
+Schema SoR: [`Apps/Data_Node_Nexus/docs/dnn_commands.proto`](../Apps/Data_Node_Nexus/docs/dnn_commands.proto) and [`Apps/AlleycatTV/docs/alleycattv.proto`](../Apps/AlleycatTV/docs/alleycattv.proto). HA publishers go through `shared_libraries.mc_codec` (field numbers from those protos). **Default wire is UTF-8 JSON** so current FDN firmware keeps working. **Binary wire** is `MC\x01` + proto3 bytes; Pi (and future FDN) **dual-read** JSON or binary. Flip DNN/ATV publish to `wire="protobuf"` when the fleet is ready — do not dual-publish two payloads on one topic.
+
+## Relay Data Nodes (RDNs)
+
+RDN hardware uses its own `rdn` topic namespace. Data Node Nexus tracks it beside `dnn`. Mission Control reads their reports and publishes each node's settings.
+
+| What | Topic | Retained | Payload |
+| --- | --- | --- | --- |
+| Presence | `mc/rdn/status/{id}` | yes | plain `online`; Last Will `offline` |
+| Status report | `mc/rdn/status/{id}/pb` | yes | `RdnStatus` protobuf, about every 5 s |
+| Settings | `mc/rdn/desired/device/{id}/config` | yes | `RdnConfig` protobuf, published by Data Node Nexus |
+
+`{id}` is the node id as two digits (`07`).
+
+- **Presence decides whether the device exists.** A status report adds detail to a device; it never creates one or marks it online.
+- **Protobuf only:** the report is an encoded `RdnStatus`, with or without the `MC\x01` prefix. JSON is rejected with a log warning. HA subscribes without text decoding because it would otherwise drop binary payloads.
+- **Schema SoR:** `lib/alleycat-server/proto/rdn-status.proto` in the pdn firmware repo. Copy: [`rdn_status.proto`](../Apps/Data_Node_Nexus/docs/rdn_status.proto).
+- **Settings:** each message is the whole truth: version, active event, Net Time address, freeze and pinned parent. Data Node Nexus merges the settings for all RDNs with the node's own before publishing. It is plain protobuf with no `MC\x01` prefix. Schema copy: [`rdn_config.proto`](../Apps/Data_Node_Nexus/docs/rdn_config.proto).
+  - The node carries nothing over from the message before. A field that is missing or zero is off: not frozen, not pinned, no event. The exception is `time_server`: empty means the address the firmware was built with, if any.
+  - An empty payload means everything off, reported as version 0.
+  - The node applies whatever is retained and never compares versions. It echoes the version in `RdnStatus.config_version`, and keeps the last message across restarts.
+  - `RdnConfig` is the only source for the event id, freeze and pinned parent. There is no `mc/rdn/desired/event` topic and no `freeze` or `pin` command. `reboot` is still a command.
+  - Child limit (4), depth limit (3 hops) and report interval (5 s) are firmware constants.
+- **Time:** Mission Control sends Net Time's IPv4 address in `time_server` for the node to ask over SNTP. No time is sent over MQTT. The node reports the result in `RdnStatus`: `time_synced`, `time_sync_age_s` and `utc_ms`. Needs firmware newer than pdn `01baddf`.
+- **Broadcast Groups:** a group can hold RDNs and FDNs together. Broadcast Group Controller stores RDN membership and publishes it, retained, to `mc/rdn/cmd/device/{id}/membership`, as for every other kind. RDN firmware does not act on it yet.
+- **Removal:** removing an offline RDN from the fabric clears its status, report, settings and membership topics.
+
+**Open: command topics differ.** Mission Control publishes on `mc/rdn/cmd/device/{id}/…`, as for every other kind. As of pdn `01baddf` the firmware subscribes to the flat `mc/rdn/cmd/{id}/#` and ignores retained commands, so neither a per-node command nor the retained `membership` reaches it. To follow its group it must subscribe to `mc/rdn/cmd/device/{id}/#`, accept the retained `membership` message, and then subscribe to `mc/rdn/cmd/broadcast/{group}/#`.
 
 ## AlleycatTV devices
 
@@ -55,7 +84,7 @@ AlleycatTV Pis use the `tv` topic namespace.
 | Broadcast Group playback | `mc/tv/desired/broadcast/{id}/playback` | Shared desired state for that Broadcast Group |
 
 
-The playback topic exists so a Pi that was powered off can still start in the right state. When it comes online, it should already be playing or stopped at the Broadcast Group's current volume.
+**Desired vs cmd (D4):** Retained `mc/tv/desired/broadcast/{id}/playback` is the authority for play/stop/volume after reconnect or membership change. `cmd/.../play|stop|volume` remain optional nudges for already-online Pis (HA still publishes both). Interrupt, reload, and cache are cmd-only nudges and do not write desired. On connect / membership resubscribe, the Pi prefers retained desired for a short window and drops duplicate play/stop/volume cmds. Volume updates merge into the retained desired body and must not force `state=playing` on a stopped group.
 
 Command action segments under those wildcards (Phase 6 AlleycatTV):
 
@@ -68,4 +97,4 @@ Command action segments under those wildcards (Phase 6 AlleycatTV):
 | Volume | `…/volume` | JSON `{"volume": 0-100}` |
 | Cache | `…/cache_delete` etc. | JSON |
 
-Presence: plain `online` / `offline` (or empty LWT) on `mc/tv/status/{PI_ID}` (**retain=True**). Optional playback telemetry on `mc/tv/status/{PI_ID}/json`. To reuse or drop a Pi ID that no longer publishes, remove it from the fabric while offline (clears the retained status + membership topics).
+Presence: plain `online` / `offline` (or empty LWT) on `mc/tv/status/{PI_ID}` (**retain=True**). Optional playback telemetry on `mc/tv/status/{PI_ID}/json` (includes `broadcast_group_id` for membership ack). To reuse or drop a Pi ID that no longer publishes, remove it from the fabric while offline (clears the retained status + membership topics).

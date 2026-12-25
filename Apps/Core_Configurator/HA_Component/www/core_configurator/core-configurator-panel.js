@@ -1,5 +1,412 @@
 "use strict";
 (() => {
+  // src/shared/layout.ts
+  var layoutStyles = window.McPanel.css`
+  .wrap {
+    max-width: 1400px;
+    padding-top: 0;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  /* Sticky so save / error messages stay in view on long pages. */
+  .page-header {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    align-items: center;
+    min-height: 40px;
+    padding-top: 1rem;
+    background-color: var(--mc-bg-primary);
+  }
+  .header-actions {
+    min-width: 0;
+  }
+  .feedback {
+    overflow-wrap: anywhere;
+  }
+  .layout {
+    display: grid;
+    grid-template-columns: 270px minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+
+  /* Sidebar */
+  .side {
+    position: sticky;
+    top: 88px;
+    max-height: calc(100vh - 104px);
+    overflow-y: auto;
+    box-sizing: border-box;
+    padding: 12px;
+  }
+  .side-title {
+    display: flex;
+    justify-content: space-between;
+    margin: 18px 8px 6px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--mc-text-secondary);
+  }
+  .side-title:first-child {
+    margin-top: 4px;
+  }
+  .side .hint {
+    margin: 4px 8px;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px;
+    border: 0;
+    border-left: 3px solid transparent;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .nav:hover {
+    background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
+  }
+  .nav.active {
+    border-left-color: var(--mc-accent);
+    background: color-mix(in srgb, var(--mc-accent) 16%, transparent);
+  }
+  .nav-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .nav-note {
+    font-size: 12px;
+    color: var(--mc-text-secondary);
+    white-space: nowrap;
+  }
+  .dot {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--disabled-text-color, #888);
+  }
+  .dot.online {
+    background: var(--mc-color-ok);
+  }
+  .dot.offline {
+    background: var(--mc-color-err);
+  }
+
+  /* Main column */
+  .main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+  }
+  .page {
+    display: contents;
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+  .title h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .title .hint,
+  .title .title-actions {
+    margin-left: auto;
+  }
+  .title-actions,
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .actions {
+    margin-top: 14px;
+  }
+  .cols {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 16px;
+  }
+  .card-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+  .card-top .card-header {
+    flex: 1;
+  }
+  .card-body > .hint:first-child {
+    margin-top: 0;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 16px;
+    margin: 0;
+    font-size: 14px;
+  }
+  dt {
+    color: var(--mc-text-secondary);
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 16px;
+  }
+  .tile {
+    text-align: left;
+    color: inherit;
+    font: inherit;
+  }
+  button.tile {
+    cursor: pointer;
+  }
+  .tile b {
+    display: block;
+    margin-top: 6px;
+    font-size: 28px;
+    font-weight: 600;
+  }
+  .tabs {
+    display: flex;
+    gap: 4px;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  .tab {
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--mc-text-secondary);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  .tab.active {
+    color: var(--mc-accent);
+    border-bottom-color: var(--mc-accent);
+  }
+
+  /* Forms */
+  .form {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    gap: 4px 16px;
+    align-items: end;
+  }
+  .form .wide {
+    grid-column: 1 / -1;
+  }
+  input[type="color"] {
+    height: 37px;
+    padding: 3px;
+  }
+  input[type="checkbox"] {
+    width: auto;
+  }
+  input[type="range"] {
+    padding: 4px 0;
+    accent-color: var(--mc-accent);
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 37px;
+    margin: 0;
+    font-size: 14px;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--mc-text-primary);
+  }
+  .inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .inline button {
+    flex: none;
+  }
+  .btn-danger,
+  .btn.btn-danger {
+    padding: 6px 12px;
+    border: 1px solid var(--mc-color-err);
+    border-radius: var(--mc-radius-btn);
+    background: transparent;
+    color: var(--mc-color-err);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .btn-danger:hover {
+    background: color-mix(in srgb, var(--mc-color-err) 12%, transparent);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .nav:focus-visible,
+  .tab:focus-visible,
+  .link:focus-visible,
+  .tile:focus-visible,
+  .btn:focus-visible,
+  .btn-primary:focus-visible,
+  .btn-ghost:focus-visible,
+  .btn-danger:focus-visible {
+    outline: 2px solid var(--mc-accent);
+    outline-offset: -2px;
+  }
+
+  /* Rows and tables */
+  .member {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--mc-border-subtle);
+    font-size: 14px;
+  }
+  .member:last-child {
+    border-bottom: 0;
+  }
+  .grow {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .link {
+    flex: 1;
+    padding: 4px 0;
+    border: 0;
+    background: transparent;
+    color: var(--mc-text-primary);
+    font: inherit;
+    font-size: 14px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .link:hover {
+    color: var(--mc-accent);
+  }
+  a {
+    color: var(--mc-accent);
+    overflow-wrap: anywhere;
+  }
+  .scroll {
+    overflow-x: auto;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+  }
+  th,
+  td {
+    padding: 8px 10px;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--mc-border-subtle);
+  }
+  th {
+    font-weight: 500;
+    color: var(--mc-text-secondary);
+  }
+  td .link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .empty.error {
+    text-align: left;
+  }
+  .empty.error strong {
+    color: var(--mc-color-err);
+  }
+
+  /* Dialogs */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.65);
+  }
+  .dialog {
+    box-sizing: border-box;
+    width: min(440px, 94vw);
+    max-height: 90vh;
+    overflow: auto;
+    padding: 20px;
+    border: 1px solid var(--mc-border-input);
+    border-radius: var(--mc-radius-card);
+    background: var(--mc-bg-card);
+  }
+  .dialog.wide {
+    width: min(760px, 94vw);
+  }
+
+  @media (max-width: 800px) {
+    .layout {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .side {
+      position: static;
+      max-height: 45vh;
+    }
+  }
+`;
+  function withLayout(base, own) {
+    return [base, layoutStyles, own ?? []].flat(2);
+  }
+  function nav(name, active, onSelect, opts = {}) {
+    const html = window.McPanel.html;
+    return html`<button
+    type="button"
+    class="nav ${active ? "active" : ""}"
+    aria-current=${active ? "true" : "false"}
+    @click=${onSelect}
+  >
+    ${opts.presence ? html`<span class="dot ${opts.presence}" title=${opts.presence}></span>` : ""}
+    <span class="nav-name" title=${name}>${name}</span>
+    <span class="nav-note">${opts.note || ""}</span>
+  </button>`;
+  }
+  function heading(name, presence = "", note = "") {
+    const html = window.McPanel.html;
+    return html`<div class="title">
+    ${presence ? html`<span class="dot ${presence}"></span>` : ""}
+    <h2>${name}</h2>
+    ${presence ? html`<span class="nav-note">${presence}</span>` : ""}
+    ${note ? html`<span class="hint">${note}</span>` : ""}
+  </div>`;
+  }
+
   // src/panels/core-configurator-panel.ts
   var NET_TIME_TIMEZONES = [
     { value: "UTC", label: "UTC" },
@@ -46,6 +453,7 @@
       this._unsub = null;
       this._services = [];
       this._loaded = false;
+      this._selKey = "";
       this._netTimeBusy = false;
       this._netTimeOnline = null;
       this._netTimePublic = null;
@@ -66,6 +474,7 @@
         ...super.properties,
         _services: { state: true },
         _loaded: { state: true },
+        _selKey: { state: true },
         _netTimeBusy: { state: true },
         _netTimeOnline: { state: true },
         _netTimePublic: { state: true },
@@ -83,138 +492,30 @@
       };
     }
     static get styles() {
-      const base = super.styles;
-      const baseArr = Array.isArray(base) ? base : base ? [base] : [];
-      return [
-        ...baseArr,
+      return withLayout(
+        super.styles,
         window.McPanel.css`
-        #cards {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-          gap: 14px;
-        }
-        .card--empty {
-          border-color: rgba(255, 107, 107, 0.35);
-        }
-        .apps {
-          display: block;
-          font-size: 11px;
-          color: var(--primary-color, #00e5ff);
-          margin-top: 4px;
-        }
-        label.check {
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          text-transform: none;
-          letter-spacing: 0;
-          font-size: 13px;
-          color: var(--primary-text-color, #e8eefc);
-          margin-top: 12px;
-        }
-        label.check input {
-          width: auto;
-          margin: 0;
-        }
-        .ghost {
-          background: transparent;
-          color: var(--primary-color, #00e5ff);
-          border: 1px solid
-            color-mix(in srgb, var(--primary-color, #00e5ff) 40%, transparent);
-          border-radius: 6px;
-          padding: 6px 12px;
-          cursor: pointer;
-          font-family: inherit;
-          font-size: 13px;
-        }
-        .ghost:hover {
-          background: color-mix(
-            in srgb,
-            var(--primary-color, #00e5ff) 10%,
-            transparent
-          );
-        }
-        .save {
-          background: var(--primary-color, #00e5ff);
-          color: var(--primary-background-color, #041016);
-          border: 0;
-          border-radius: 6px;
-          padding: 8px 16px;
-          font-weight: 600;
-          cursor: pointer;
-          font-family: inherit;
-          font-size: 13px;
-        }
-        .save:hover {
-          opacity: 0.88;
-        }
-        .key {
-          font-size: 11px;
-          color: var(--secondary-text-color, #9aa8c7);
-        }
-        .badge-empty {
-          margin-left: auto;
-          font-size: 11px;
-          font-weight: 600;
-          color: #ff8a8a;
-          letter-spacing: 0.05em;
-          text-transform: uppercase;
-        }
-        .net-time-ops {
-          margin-top: 12px;
-          padding-top: 12px;
-          border-top: 1px solid
-            color-mix(in srgb, var(--primary-color, #00e5ff) 18%, transparent);
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .net-time-ops .ops-row {
-          display: flex;
-          flex-wrap: wrap;
-          gap: 8px;
-          align-items: center;
-        }
-        .net-time-status {
-          font-size: 12px;
-          color: var(--secondary-text-color, #9aa8c7);
+        .status {
+          margin: 14px 0 0;
+          font-size: 14px;
           line-height: 1.4;
         }
-        .net-time-status strong {
-          color: var(--primary-text-color, #e8eefc);
-          font-weight: 600;
+        .status.ok {
+          color: var(--mc-color-ok);
         }
-        .net-time-status.ok strong {
-          color: #7dffa3;
+        .status.warn {
+          color: var(--mc-color-warn);
         }
-        .net-time-status.warn strong {
-          color: #ffd27d;
+        .status.err {
+          color: var(--mc-color-err);
         }
-        .net-time-status.err strong {
-          color: #ff8a8a;
-        }
-        .net-time-offline {
-          margin-top: 8px;
-          padding: 10px;
-          border: 1px solid
-            color-mix(in srgb, var(--primary-color, #00e5ff) 22%, transparent);
-          border-radius: 6px;
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .net-time-offline .offline-fields {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 8px;
-        }
-        @media (max-width: 420px) {
-          .net-time-offline .offline-fields {
-            grid-template-columns: 1fr;
-          }
+        .offline {
+          margin-top: 14px;
+          padding-top: 14px;
+          border-top: 1px solid var(--mc-border-subtle);
         }
       `
-      ];
+      );
     }
     _cc() {
       return typeof window !== "undefined" && window.CoreConfigurator || null;
@@ -243,6 +544,9 @@
           type: "core_configurator/get_services"
         })).services || [];
         this._loaded = true;
+        if (!this._services.some((s) => s.key === this._selKey)) {
+          this._selKey = this._services[0]?.key || "";
+        }
       } catch (err) {
         this._loaded = true;
         const e = err;
@@ -275,7 +579,8 @@
             extra
           });
         }
-        this._feedback(`Saved ${key}`, "ok");
+        const label = this._services.find((s) => s.key === key)?.label;
+        this._feedback(`Saved ${label || key}`, "ok");
         await this._load();
       } catch (err) {
         const e = err;
@@ -368,13 +673,20 @@
         this._updateLastAt = result.last_updated_at || "";
         this._updateLatest = result.summary || result.latest_release || result.installed_release || "";
         this._updateChanged = result.changed_components || [];
+        const published = (result.latest_published_at || "").slice(0, 10);
+        const release = [result.latest_release || this._updateLatest, published && `published ${published}`].filter(Boolean).join(", ");
+        const running = result.installed_is_local ? `a local build (${result.installed_release}${result.installed_commit ? `, commit ${result.installed_commit}` : ""})` : result.installed_release || "an unrecorded version";
+        const when = this._updateLastAt ? ` \xB7 last updated ${this._updateLastAt}` : "";
         if (result.status === "up_to_date") {
-          this._updateDetail = `Up to date with the latest release${this._updateLatest ? `: ${this._updateLatest}` : ""}${this._updateLastAt ? ` \xB7 last updated ${this._updateLastAt}` : ""}`;
+          this._updateDetail = `Up to date: the running code matches the latest release${release ? ` (${release})` : ""}${when}`;
           this._feedback("Up to date", "ok");
         } else if (result.status === "update_available") {
-          const changed = this._updateChanged.length ? ` (${this._updateChanged.join(", ")})` : "";
-          this._updateDetail = `Update available${changed}${this._updateLatest ? ` \u2014 ${this._updateLatest}` : ""}. Would you like to install?`;
-          this._feedback("Update available", "ok");
+          const parts = this._updateChanged.length ? ` in ${this._updateChanged.join(", ")}` : "";
+          this._updateDetail = result.installed_is_local ? `This venue runs ${running}. The latest GitHub release${release ? ` (${release})` : ""} differs from it${parts}. Installing replaces that local work with the release${when}.` : `Update available: the latest release${release ? ` (${release})` : ""} differs from what is running (${running})${parts}${when}. Would you like to install?`;
+          this._feedback(
+            result.installed_is_local ? "Running a local build" : "Update available",
+            result.installed_is_local ? "warn" : "ok"
+          );
         } else {
           this._updateDetail = result.detail || "Update check failed";
           this._feedback(this._updateDetail, "err");
@@ -438,24 +750,32 @@
     }
     _renderVenueUpdateOps() {
       const html = window.McPanel.html;
+      const cls = { up_to_date: "ok", update_available: "warn", error: "err" }[this._updateStatus || ""] || "";
       return html`
-      <div class="ops" style="margin-top:0.75rem">
-        <button
-          type="button"
-          ?disabled=${this._updateBusy}
-          @click=${() => void this._venueUpdateCheck()}
-        >
-          Check for GitHub Update
-        </button>
-        ${this._updateStatus === "update_available" ? html`<button
+      <section class="card">
+        <div class="card-header">Software update</div>
+        <div class="card-body">
+          <div class="actions" style="margin-top:0">
+            <button
               type="button"
+              class="btn-ghost"
               ?disabled=${this._updateBusy}
-              @click=${() => void this._venueUpdateApply()}
+              @click=${() => void this._venueUpdateCheck()}
             >
-              Install update
-            </button>` : window.McPanel.nothing}
-        ${this._updateDetail ? html`<p class="hint" style="margin-top:0.5rem">${this._updateDetail}</p>` : window.McPanel.nothing}
-      </div>
+              Check for GitHub Update
+            </button>
+            ${this._updateStatus === "update_available" ? html`<button
+                  type="button"
+                  class="btn-primary"
+                  ?disabled=${this._updateBusy}
+                  @click=${() => void this._venueUpdateApply()}
+                >
+                  Install update
+                </button>` : ""}
+          </div>
+          ${this._updateDetail ? html`<p class="status ${cls}">${this._updateDetail}</p>` : ""}
+        </div>
+      </section>
     `;
     }
     async _netTimeAttemptOnlineSync() {
@@ -618,95 +938,95 @@
       const online = this._netTimeOnline;
       const pub = this._netTimePublic;
       const cls = online === false ? "err" : pub === "reachable" ? "ok" : online ? "warn" : "";
+      const cardOf = (e) => e.target.closest(".card");
       return html`
-      <div class="net-time-ops">
-        <label for="net-time-timezone">Timezone</label>
-        <select id="net-time-timezone">
-          ${this._netTimeTimezoneOptions()}
-        </select>
-        <div class="ops-row">
-          <button
-            type="button"
-            class="ghost"
-            ?disabled=${this._netTimeBusy}
-            @click=${() => void this._netTimeAttemptOnlineSync()}
-          >
-            Attempt Online Sync
-          </button>
-          <button
-            type="button"
-            class="ghost"
-            ?disabled=${this._netTimeBusy}
-            @click=${(e) => {
-        const card = e.target.closest(
-          ".card"
-        );
-        if (card) void this._netTimeSetTimezone(card);
-      }}
-          >
-            Set timezone
-          </button>
-          <button
-            type="button"
-            class="save"
-            ?disabled=${this._netTimeBusy}
-            @click=${() => this._toggleOfflineSync()}
-          >
-            Offline Sync
-          </button>
-        </div>
-        ${this._netTimeOfflineOpen ? html`
-              <div class="net-time-offline">
-                <p class="hint">
-                  Set venue date and time in the timezone above, then apply.
-                  Use this when public NTP is unavailable.
-                </p>
-                <div class="offline-fields">
-                  <div>
-                    <label for="net-time-offline-date">Date</label>
-                    <input
-                      id="net-time-offline-date"
-                      type="date"
-                      .value=${this._netTimeOfflineDate}
-                      @input=${(e) => {
+      <section class="card">
+        <div class="card-header">Venue clock</div>
+        <div class="card-body">
+          <label for="net-time-timezone">Timezone</label>
+          <div class="inline">
+            <select id="net-time-timezone">
+              ${this._netTimeTimezoneOptions()}
+            </select>
+            <button
+              type="button"
+              class="btn-ghost"
+              ?disabled=${this._netTimeBusy}
+              @click=${(e) => void this._netTimeSetTimezone(cardOf(e))}
+            >
+              Set timezone
+            </button>
+          </div>
+          <div class="actions">
+            <button
+              type="button"
+              class="btn-primary"
+              ?disabled=${this._netTimeBusy}
+              @click=${() => void this._netTimeAttemptOnlineSync()}
+            >
+              Attempt Online Sync
+            </button>
+            <button
+              type="button"
+              class="btn-ghost"
+              aria-expanded=${this._netTimeOfflineOpen ? "true" : "false"}
+              ?disabled=${this._netTimeBusy}
+              @click=${() => this._toggleOfflineSync()}
+            >
+              Offline Sync${this._netTimeOfflineOpen ? "" : "\u2026"}
+            </button>
+          </div>
+          ${this._netTimeOfflineOpen ? html`
+                <div class="offline">
+                  <p class="hint" style="margin:0">
+                    Use this when the internet time servers cannot be reached.
+                    Enter the venue's date and time in the timezone above.
+                  </p>
+                  <div class="form">
+                    <div>
+                      <label for="net-time-offline-date">Date</label>
+                      <input
+                        id="net-time-offline-date"
+                        type="date"
+                        .value=${this._netTimeOfflineDate}
+                        @input=${(e) => {
         this._netTimeOfflineDate = e.target.value;
       }}
-                    />
-                  </div>
-                  <div>
-                    <label for="net-time-offline-time">Time</label>
-                    <input
-                      id="net-time-offline-time"
-                      type="time"
-                      step="1"
-                      .value=${this._netTimeOfflineTime}
-                      @input=${(e) => {
+                      />
+                    </div>
+                    <div>
+                      <label for="net-time-offline-time">Time</label>
+                      <input
+                        id="net-time-offline-time"
+                        type="time"
+                        step="1"
+                        .value=${this._netTimeOfflineTime}
+                        @input=${(e) => {
         this._netTimeOfflineTime = e.target.value;
       }}
-                    />
+                      />
+                    </div>
+                  </div>
+                  <div class="actions">
+                    <button
+                      type="button"
+                      class="btn-primary"
+                      ?disabled=${this._netTimeBusy}
+                      @click=${(e) => void this._netTimeApplyOfflineSync(cardOf(e))}
+                    >
+                      Apply Offline Sync
+                    </button>
                   </div>
                 </div>
-                <div class="ops-row">
-                  <button
-                    type="button"
-                    class="save"
-                    ?disabled=${this._netTimeBusy}
-                    @click=${(e) => {
-        const card = e.target.closest(
-          ".card"
-        );
-        if (card) void this._netTimeApplyOfflineSync(card);
-      }}
-                  >
-                    Apply Offline Sync
-                  </button>
-                </div>
-              </div>
-            ` : window.McPanel.nothing}
-        <p class="net-time-status ${cls}">
-          ${this._netTimeDetail ? html`<strong>${this._netTimeDetail}</strong>` : html`Save URL + token, then Attempt Online Sync. If that fails, use Offline Sync to set date and time.`}
-        </p>
-      </div>
+              ` : ""}
+          <p class="status ${cls}">
+            ${this._netTimeDetail || html`<span class="hint"
+              >Save the URL and token, then try Online Sync. If that fails, use
+              Offline Sync.</span
+            >`}
+          </p>
+        </div>
+      </section>
     `;
     }
     _renderExtras(svc) {
@@ -745,74 +1065,93 @@
       `;
       });
     }
+    /**
+     * Every service stays in the DOM and only the selected one is shown, so
+     * unsaved edits survive switching between services.
+     */
+    _serviceView(svc) {
+      const html = window.McPanel.html;
+      const apps = (svc.apps || []).join(", ");
+      return html`<div class="page" ?hidden=${svc.key !== this._selKey}>
+      ${heading(svc.label, "", svc.url ? "" : "Not set")}
+      <section class="card" data-key=${svc.key}>
+        <div class="card-header">Connection</div>
+        <div class="card-body">
+          ${svc.hint ? html`<p class="hint">${svc.hint}</p>` : ""}
+          <label for=${`url-${svc.key}`}>URL or IP</label>
+          <input
+            id=${`url-${svc.key}`}
+            class="url"
+            type="text"
+            autocomplete="off"
+            .value=${svc.url || ""}
+            placeholder=${svc.placeholder || ""}
+          />
+          ${this._renderExtras(svc)}
+          <div class="row">
+            <button
+              type="button"
+              class="btn-primary"
+              @click=${(e) => {
+        const card = e.target.closest(
+          ".card"
+        );
+        if (card) void this._save(card);
+      }}
+            >
+              Save
+            </button>
+            ${apps ? html`<span class="hint">Used by ${apps}</span>` : ""}
+          </div>
+        </div>
+      </section>
+      ${svc.key === "net_time" ? this._renderNetTimeOps() : svc.key === "venue_updater" ? this._renderVenueUpdateOps() : ""}
+    </div>`;
+    }
     render() {
       const html = window.McPanel.html;
+      const set = this._services.filter((s) => s.url).length;
       return html`
       <div class="wrap">
         <header class="page-header">
-          <div>
-            <h1>Core Configurator</h1>
-            <p class="sub">
-              Source of truth for Alleycat URLs and API tokens. Set them here —
-              Registration, AlleycatTV, GBN, and Bug Buster follow.
-            </p>
-          </div>
+          <h1>Core Configurator</h1>
           <div class="header-actions">
             ${this._feedbackTemplate()}
             <button
               type="button"
-              class="ghost"
+              class="btn btn-secondary"
               @click=${() => this._load()}
             >
-              Reload
+              Refresh
             </button>
           </div>
         </header>
-        <div id="cards">
-          ${!this._loaded ? html`<p class="empty">Loading…</p>` : !this._services.length ? html`<p class="empty">
-                No services loaded. Check that Core Configurator is configured.
-              </p>` : this._services.map((svc) => {
-        const empty = !svc.url;
-        const apps = (svc.apps || []).join(" \xB7 ");
-        return html`
-                  <article
-                    class="card ${empty ? "card--empty" : ""}"
-                    data-key=${svc.key}
-                  >
-                    <header>
-                      <h2>${svc.label}</h2>
-                      <span class="apps">${apps}</span>
-                    </header>
-                    <p class="hint">${svc.hint || ""}</p>
-                    <label for=${`url-${svc.key}`}>URL or IP</label>
-                    <input
-                      id=${`url-${svc.key}`}
-                      class="url"
-                      type="text"
-                      .value=${svc.url || ""}
-                      placeholder=${svc.placeholder || ""}
-                    />
-                    ${this._renderExtras(svc)}
-                    <div class="row">
-                      <button
-                        type="button"
-                        class="save"
-                        @click=${(e) => {
-          const card = e.target.closest(
-            ".card"
-          );
-          if (card) void this._save(card);
-        }}
-                      >
-                        Apply
-                      </button>
-                      <span class="key">${svc.key}</span>
-                      ${empty ? html`<span class="badge-empty">not set</span>` : window.McPanel.nothing}
-                    </div>
-                    ${svc.key === "net_time" ? this._renderNetTimeOps() : svc.key === "venue_updater" ? this._renderVenueUpdateOps() : window.McPanel.nothing}
-                  </article>
-                `;
-      })}
+        <div class="layout">
+          <nav class="card side" aria-label="Services">
+            <div class="side-title">
+              <span>Services</span>
+              <span>${set} of ${this._services.length} set</span>
+            </div>
+            ${this._services.map(
+        (svc) => nav(
+          svc.label,
+          svc.key === this._selKey,
+          () => {
+            this._selKey = svc.key;
+          },
+          { note: svc.url ? "" : "Not set" }
+        )
+      )}
+            <p class="hint" style="margin-top:14px">
+              Addresses and tokens saved here are used by every Mission Control
+              app.
+            </p>
+          </nav>
+          <main class="main">
+            ${!this._loaded ? html`<p class="empty">Loading…</p>` : !this._services.length ? html`<p class="empty">
+                    No services loaded. Check that Core Configurator is configured.
+                  </p>` : this._services.map((svc) => this._serviceView(svc))}
+          </main>
         </div>
       </div>
     `;
@@ -820,4 +1159,3 @@
   };
   customElements.define("core-configurator-panel", CoreConfiguratorPanel);
 })();
-//# sourceMappingURL=core-configurator-panel.js.map

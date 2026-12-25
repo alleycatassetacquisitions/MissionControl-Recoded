@@ -81,6 +81,15 @@ def _parse_check_json(stdout: str) -> dict:
         return {"status": "error", "detail": text[-500:]}
 
 
+def _error_detail(stderr: str, code: int) -> str:
+    """The updater's ERROR line, else the end of its stderr."""
+    lines = [ln.strip() for ln in (stderr or "").splitlines() if ln.strip()]
+    for ln in reversed(lines):
+        if ln.startswith("ERROR:"):
+            return ln[len("ERROR:"):].strip()[-800:]
+    return ("\n".join(lines[-5:]) or f"updater exited with code {code}")[-800:]
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args) -> None:  # noqa: A003
         sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
@@ -147,11 +156,9 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 code, out, err = _run_update("--check", "--json", timeout=120)
             result = _parse_check_json(out)
-            if code not in (0, 1) and result.get("status") == "error":
-                result = {
-                    "status": "error",
-                    "detail": (err or out or f"exit {code}")[-800:],
-                }
+            if result.get("status") == "error" and not out.strip():
+                # The updater died before printing JSON (mc_die writes to stderr).
+                result = {"status": "error", "detail": _error_detail(err, code)}
             elif "status" not in result:
                 result["status"] = (
                     "update_available" if code == 1 else "up_to_date"
