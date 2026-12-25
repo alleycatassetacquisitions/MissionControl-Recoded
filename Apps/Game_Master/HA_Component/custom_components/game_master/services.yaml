@@ -25,11 +25,27 @@ create_event:
       default: false
       selector:
         boolean:
+    details:
+      name: Event details
+      description: >
+        MCS-owned details: starts_on, schedule (list of date / opens_at / closes_at),
+        timezone, notes, app_settings (key to value).
+      required: false
+      selector:
+        object:
+    copy_details_from:
+      name: Start from event
+      description: >
+        Event ID whose details (hours pattern, timezone, notes, app_settings) are
+        copied and moved to details.starts_on. The earlier event is not changed.
+      required: false
+      selector:
+        text:
 
 update_event:
   name: Update Event
   description: >
-    Patch an event name and/or venue via MCS.
+    Patch an event name, venue and/or MCS event details.
   fields:
     event_id:
       name: Event ID
@@ -49,6 +65,14 @@ update_event:
       required: false
       selector:
         text:
+    details:
+      name: Event details
+      description: >
+        Partial details update. Fields sent replace the stored ones; schedule
+        replaces the whole list; app_settings merge, and an empty value removes a key.
+      required: false
+      selector:
+        object:
 
 set_active_event:
   name: Set Active Event

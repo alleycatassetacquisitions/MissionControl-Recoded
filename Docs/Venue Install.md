@@ -132,6 +132,10 @@ Do these before AlleycatTV / Data Node Nexus / Broadcast Groups will leave “Fa
 3. **Proxmox VE** monitoring — usually created automatically when Core Configurator has Proxmox URL + token (`hass@pve!missioncontrol`). If sensors are missing: Add Integration → **Proxmox VE** (host IP, user `hass`, realm PVE, token id `missioncontrol`, same secret). See [`Bug Buster Config Steps.md`](Bug%20Buster%20Config%20Steps.md).
 4. Hard-refresh the browser (Ctrl+Shift+R). Confirm sidebar says **Mission Control** and Profile theme is **Alleycat** (or Backend-selected).
 5. Flash AlleycatTV Pis / point FDN firmware at HA MQTT (`alleycatTV` / `alleycat`).
+6. **Central URLs** — with `SKIP_CENTRAL_PROMPT=1` the install leaves MCS without Central, so `/events` and player calls fail with "Central Server unreachable". Set Central online / local in Core Configurator.
+7. **Event details** — create the event in **Game Master** and fill the **Event details** box (start date, hours per day, timezone, app settings), or use **Start from** to copy last year's event moved to the new dates. MCS stores these in `/opt/mcs/event_details.db`.
+
+**Check the HA web port.** The installer and these docs assume HA on `:8123`. HA 2026.11 lets onboarding / Settings → System → Network change the port, and the choice is saved in `/config/.storage/http` (`server_port`). If `http://<ha-ip>:8123` refuses connections after the install but `ha core info` shows `state: running`, run `grep server_port /config/.storage/http` over the HA SSH add-on and use that port. The installer's 8123 probes will report HA as unreachable even though it is fine.
 
 Redeploy into an existing HA (after pulling a newer bundle):
 

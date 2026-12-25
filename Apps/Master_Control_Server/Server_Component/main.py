@@ -21,8 +21,25 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Security, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security, status
+from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import ValidationError
+
+import event_details
+from event_details import DetailsError
+from mcs_pb import pb
+from mcs_wire import (
+    details_patch_from_json,
+    event_pb,
+    from_dict,
+    player_pb,
+    protobuf_response,
+    read_protobuf,
+    sends_protobuf,
+    to_dict,
+    wants_protobuf,
+)
 
 from central_client import (
     create_affiliation,
@@ -465,10 +482,11 @@ async def update_config(
 
 @app.get("/players", response_model=Roster, tags=["players"])
 async def get_players(
+    request: Request,
     _token: Annotated[str, Depends(_verify_token)],
     page: Annotated[int | None, Query(ge=0)] = None,
     per_page: Annotated[int | None, Query(ge=0)] = None,
-) -> Roster:
+) -> Roster | Response:
     """Return player roster from Central (canonical fields + optional pagination)."""
     players_raw, pagination = await fetch_normalized_players(
         _config["central_primary"],
@@ -478,22 +496,29 @@ async def get_players(
     )
     players = [Player(**item) for item in players_raw]
     page_model = Pagination(**pagination) if pagination else None
-    return Roster(players=players, count=len(players), pagination=page_model)
+    roster = Roster(players=players, count=len(players), pagination=page_model)
+    if wants_protobuf(request):
+        return protobuf_response(from_dict(roster.model_dump(), pb.Roster))
+    return roster
 
 
 @app.get("/players/{player_id}", response_model=Player, tags=["players"])
 async def get_player(
+    request: Request,
     player_id: str,
     _token: Annotated[str, Depends(_verify_token)],
-) -> Player:
-    """Return a single player by ID."""
+) -> Player | Response:
+    """Return a single player by ID (alleycat.mcs.v1.Player when Accept is protobuf)."""
     players_raw, _pagination = await fetch_normalized_players(
         _config["central_primary"],
         _config["central_secondary"],
     )
     for item in players_raw:
         if item["id"] == player_id:
-            return Player(**item)
+            player = Player(**item)
+            if wants_protobuf(request):
+                return protobuf_response(player_pb(player.model_dump()))
+            return player
     raise HTTPException(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Player {player_id!r} not found.",
@@ -662,11 +687,27 @@ async def remove_player(
 # ---------------------------------------------------------------------------
 
 
-@app.get("/events", tags=["events"])
-async def get_events(
-    _token: Annotated[str, Depends(_verify_token)],
-) -> dict[str, Any]:
-    """List events from Central."""
+def _details_dict(event_id: str) -> dict[str, Any] | None:
+    details = event_details.get_store().get(event_id)
+    return to_dict(details) if details is not None else None
+
+
+def _with_details(event: Event) -> Event:
+    return event.model_copy(update={"details": _details_dict(event.id)})
+
+
+def _event_response(request: Request, event: Event, status_code: int = 200) -> Event | Response:
+    if wants_protobuf(request):
+        details = event_details.get_store().get(event.id)
+        return protobuf_response(event_pb(event.model_dump(), details), status_code)
+    return _with_details(event)
+
+
+def _details_error(err: DetailsError) -> HTTPException:
+    return HTTPException(status_code=422, detail=f"details: {err}")
+
+
+async def _central_events() -> list[Event]:
     _require_central()
     status_code, resp = await list_events(
         _config["central_primary"],
@@ -674,20 +715,57 @@ async def get_events(
     )
     if status_code == 0 or status_code >= 400:
         raise _central_error(status_code, "list events", resp)
-    if isinstance(resp, list):
-        events = [_event_from_central(item) for item in resp]
-        return {"events": [e for e in events if e is not None], "ready": True}
-    if isinstance(resp, dict) and "events" in resp:
-        events = [_event_from_central(item) for item in resp["events"]]
-        return {"events": [e for e in events if e is not None], "ready": True}
-    return {"events": [], "ready": True}
+    items = resp.get("events", []) if isinstance(resp, dict) else resp
+    if not isinstance(items, list):
+        return []
+    return [e for e in (_event_from_central(item) for item in items) if e is not None]
+
+
+async def _central_event(event_id: str) -> Event:
+    for event in await _central_events():
+        if event.id == event_id:
+            return event
+    raise HTTPException(
+        status_code=status.HTTP_404_NOT_FOUND,
+        detail=f"Event {event_id!r} not found on Central.",
+    )
+
+
+@app.get("/events", tags=["events"])
+async def get_events(
+    request: Request,
+    _token: Annotated[str, Depends(_verify_token)],
+) -> Any:
+    """List events from Central with MCS details merged in."""
+    events = await _central_events()
+    if wants_protobuf(request):
+        store = event_details.get_store()
+        return protobuf_response(pb.EventList(
+            events=[event_pb(e.model_dump(), store.get(e.id)) for e in events], ready=True,
+        ))
+    return {"events": [_with_details(e) for e in events], "ready": True}
 
 
 @app.get("/events/active", response_model=ActiveEventState, tags=["events"])
 async def get_active_event_route(
+    request: Request,
     _token: Annotated[str, Depends(_verify_token)],
-) -> ActiveEventState:
-    """Return active event from Central GET /game-state (MCS memory fallback)."""
+) -> ActiveEventState | Response:
+    """Return active event from Central GET /game-state (MCS memory fallback), with details."""
+    state = await _active_event_state()
+    if state.event is not None:
+        state = state.model_copy(update={"event": _with_details(state.event)})
+    if wants_protobuf(request):
+        msg = pb.ActiveEventState(
+            ready=state.ready, active_event_id=state.active_event_id or "", source=state.source,
+        )
+        if state.event is not None:
+            msg.event.CopyFrom(event_pb(state.event.model_dump(), event_details.get_store().get(state.event.id)))
+        return protobuf_response(msg)
+    return state
+
+
+async def _active_event_state() -> ActiveEventState:
     if not (_config["central_primary"] or _config["central_secondary"]):
         return _active_event_from_memory()
     status_code, resp = await fetch_game_state(
@@ -718,6 +796,58 @@ async def get_active_event_route(
     )
 
 
+@app.get("/events/{event_id}", response_model=Event, tags=["events"])
+async def get_event(
+    request: Request,
+    event_id: str,
+    _token: Annotated[str, Depends(_verify_token)],
+) -> Event | Response:
+    """One event from Central with MCS details merged in."""
+    return _event_response(request, await _central_event(event_id))
+
+
+@app.get("/events/{event_id}/details", tags=["events"])
+async def get_event_details_preview(
+    request: Request,
+    event_id: str,
+    _token: Annotated[str, Depends(_verify_token)],
+    starts_on: Annotated[str | None, Query()] = None,
+) -> Any:
+    """Details of an event, optionally moved so day 1 is ``starts_on``.
+
+    Game Master's "Start from" picker previews a copy with this, so the
+    date-moving logic lives only in MCS. 404 when the event has no details.
+    """
+    details = event_details.get_store().get(event_id)
+    if details is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No details stored for event {event_id!r}.",
+        )
+    try:
+        out = event_details.shift_to(details, starts_on) if starts_on else event_details.normalize(details)
+    except DetailsError as err:
+        raise _details_error(err) from err
+    out.copied_from_event_id = event_id if starts_on else out.copied_from_event_id
+    return protobuf_response(out) if wants_protobuf(request) else to_dict(out)
+
+
+async def _read_event_create(request: Request) -> tuple[EventCreate, pb.EventDetails | None]:
+    if sends_protobuf(request):
+        msg = await read_protobuf(request, pb.EventCreate)
+        if not msg.name:
+            raise HTTPException(status_code=422, detail="name is required.")
+        body = EventCreate(
+            name=msg.name, venue_name=msg.venue_name if msg.HasField("venue_name") else None,
+        )
+        return body, (msg.details if msg.HasField("details") else None)
+    try:
+        body = EventCreate.model_validate(await request.json())
+    except (ValueError, ValidationError) as err:
+        raise HTTPException(status_code=422, detail=f"Invalid event body: {err}") from err
+    return body, (from_dict(body.details, pb.EventDetails) if body.details is not None else None)
+
+
 @app.post(
     "/events",
     response_model=Event,
@@ -725,12 +855,34 @@ async def get_active_event_route(
     tags=["events"],
 )
 async def post_event(
-    body: EventCreate,
+    request: Request,
     _token: Annotated[str, Depends(_verify_token)],
     set_active: Annotated[bool, Query()] = False,
-) -> Event:
-    """Create an event on Central. Optional ``set_active`` then PUT .../active."""
+    copy_details_from: Annotated[str | None, Query()] = None,
+) -> Event | Response:
+    """Create an event on Central; store its details in MCS.
+
+    ``copy_details_from=<event id>`` starts the details from an earlier event,
+    moved to the new ``details.starts_on``; fields sent in ``details`` win.
+    The source event is never changed. Optional ``set_active`` then PUT .../active.
+    """
     _require_central()
+    body, details = await _read_event_create(request)
+    store = event_details.get_store()
+    try:
+        if copy_details_from:
+            source = store.get(copy_details_from)
+            if source is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"No details stored for event {copy_details_from!r} to copy from.",
+                )
+            details = event_details.copy_from(source, copy_details_from, details or pb.EventDetails())
+        elif details is not None:
+            details = event_details.normalize(details)
+    except DetailsError as err:
+        raise _details_error(err) from err
+
     payload: dict[str, Any] = {"name": body.name}
     if body.venue_name is not None:
         payload["venue_name"] = body.venue_name
@@ -747,6 +899,8 @@ async def post_event(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Central created event but returned an unexpected body.",
         )
+    if details is not None:
+        store.put(event.id, details)
     if set_active:
         act_status, act_body = await set_active_event(
             _config["central_primary"],
@@ -756,49 +910,80 @@ async def post_event(
         if act_status == 0 or act_status >= 400:
             raise _central_error(act_status, "set active event", act_body)
         _remember_active_event(event)
-    return event
+    return _event_response(request, event, status.HTTP_201_CREATED)
 
 
-@app.patch("/events/{event_id}", response_model=Event, tags=["events"])
-async def patch_event(
-    event_id: str,
-    body: EventUpdate,
-    _token: Annotated[str, Depends(_verify_token)],
-) -> Event:
-    """Update an event on Central."""
-    _require_central()
+async def _read_event_update(request: Request) -> tuple[dict[str, Any], pb.EventDetailsPatch | None]:
+    """Central payload (name / venue_name) and the optional MCS details patch."""
     payload: dict[str, Any] = {}
+    if sends_protobuf(request):
+        msg = await read_protobuf(request, pb.EventUpdate)
+        if msg.HasField("name"):
+            payload["name"] = msg.name
+        if msg.HasField("venue_name"):
+            payload["venue_name"] = msg.venue_name or None  # "" clears, like JSON null
+        return payload, (msg.details if msg.HasField("details") else None)
+    try:
+        body = EventUpdate.model_validate(await request.json())
+    except (ValueError, ValidationError) as err:
+        raise HTTPException(status_code=422, detail=f"Invalid event body: {err}") from err
     if body.name is not None:
         payload["name"] = body.name
     if "venue_name" in body.model_fields_set:
         payload["venue_name"] = body.venue_name
-    if not payload:
+    patch = details_patch_from_json(body.details) if body.details is not None else None
+    return payload, patch
+
+
+@app.patch("/events/{event_id}", response_model=Event, tags=["events"])
+async def patch_event(
+    request: Request,
+    event_id: str,
+    _token: Annotated[str, Depends(_verify_token)],
+) -> Event | Response:
+    """Update name / venue on Central and/or the MCS details (partial)."""
+    _require_central()
+    payload, patch = await _read_event_update(request)
+    if not payload and patch is None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Supply at least one of name or venue_name.",
+            detail="Supply at least one of name, venue_name or details.",
         )
-    status_code, resp = await update_event(
-        _config["central_primary"],
-        _config["central_secondary"],
-        event_id,
-        payload,
-    )
-    if status_code == 404:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Event {event_id!r} not found on Central.",
+    store = event_details.get_store()
+    new_details = None
+    if patch is not None:
+        try:
+            new_details = event_details.apply_patch(store.get(event_id), patch)
+        except DetailsError as err:
+            raise _details_error(err) from err
+
+    if not payload:
+        event = await _central_event(event_id)
+    else:
+        status_code, resp = await update_event(
+            _config["central_primary"],
+            _config["central_secondary"],
+            event_id,
+            payload,
         )
-    if status_code == 0 or status_code >= 400:
-        raise _central_error(status_code, "update event", resp)
-    event = _event_from_central(resp)
-    if event is None:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Central updated event but returned an unexpected body.",
-        )
+        if status_code == 404:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Event {event_id!r} not found on Central.",
+            )
+        if status_code == 0 or status_code >= 400:
+            raise _central_error(status_code, "update event", resp)
+        event = _event_from_central(resp)
+        if event is None:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Central updated event but returned an unexpected body.",
+            )
+    if new_details is not None:
+        store.put(event_id, new_details)
     if _active_event.get("id") == event.id:
         _remember_active_event(event)
-    return event
+    return _event_response(request, event)
 
 
 @app.put(

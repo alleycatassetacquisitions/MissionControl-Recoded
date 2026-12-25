@@ -44,10 +44,41 @@ Central Server (online or LAN)
 | `MCS_API_TOKEN` | _(required)_ | Bearer token — **same value** as Core Configurator `master_control_server` → API token |
 | `CENTRAL_PRIMARY_URL` | `""` | Online / cloud Central Server (overwritten by HA via `/config`) |
 | `CENTRAL_SECONDARY_URL` | `""` | LAN / local Central Server fallback (overwritten by HA via `/config`) |
+| `MCS_EVENT_DETAILS_DB` | `/opt/mcs/event_details.db` | SQLite store for MCS-owned event details (survives restarts and updates) |
 
 **Production deploy:** use [`ProxmoxInstallFiles/install-mcs-proxmox.sh`](../../../ProxmoxInstallFiles/install-mcs-proxmox.sh) — see [`Docs/Master Control Server Config Steps.md`](../../../Docs/Master%20Control%20Server%20Config%20Steps.md). The installer generates the token and prints it for Core Configurator / secrets.
 
 `CENTRAL_PRIMARY_URL` and `CENTRAL_SECONDARY_URL` are **first-boot defaults only** — Registration overwrites them on every HA start via `POST /config`. After that, operators change Central URLs from the Core Configurator sidebar.
+
+---
+
+## Protobuf (`alleycat.mcs.v1`)
+
+Mission Control is moving to plain protobuf over HTTP, the same convention the firmware uses with Central: bare proto3 bodies, `Content-Type` / `Accept: application/protobuf`, HTTP status for success or failure, plain-text error detail. The source of truth is [`mcs.proto`](mcs.proto).
+
+| Endpoint | Protobuf response (`Accept: application/protobuf`) | Protobuf request (`Content-Type: application/protobuf`) |
+|---|---|---|
+| `GET /players` | `Roster` | — |
+| `GET /players/{id}` | `Player` | — |
+| `GET /events` | `EventList` | — |
+| `GET /events/active` | `ActiveEventState` | — |
+| `GET /events/{id}` | `Event` | — |
+| `GET /events/{id}/details` | `EventDetails` | — |
+| `POST /events` | `Event` | `EventCreate` |
+| `PATCH /events/{id}` | `Event` | `EventUpdate` |
+
+Without those headers the endpoints keep their JSON shape (JSON field names are the proto field names), so the remaining JSON callers keep working while they move over. Regenerate the Python code after editing the `.proto` with `python scripts/gen_proto.py` (needs `grpcio-tools==1.75.1`). It writes `Server_Component/mcs_pb/` and the copy HA integrations import from `shared_libraries/mcs_pb2.py`. Gencode 6.31.1 loads under both the LXC and Home Assistant's pinned `protobuf==6.32.0`.
+
+---
+
+## Event details (MCS-owned)
+
+Central owns an event's name, venue and the active event. MCS owns an optional **details** block per event: `starts_on`, `day_count`, `schedule[]` (one `{date, opens_at, closes_at}` per open day; gaps are closed days; `closes_at <= opens_at` means after midnight), `timezone` (IANA), `notes`, `app_settings` (an opaque `"<app>.<key>" → value` map that MCS stores without interpreting) and `copied_from_event_id`.
+
+- Stored by MCS in SQLite (`MCS_EVENT_DETAILS_DB`), keyed by event id. Deleting or deactivating an event leaves its details in place, which keeps history.
+- Merged into `GET /events`, `GET /events/{id}`, `GET /events/active` and the `POST` / `PATCH` responses (`details: null` when MCS has none).
+- Create and patch send only name and venue to Central. A details-only `PATCH` never calls Central's update.
+- `starts_on` and `day_count` are derived from the schedule when left empty. Dates, times and timezone are validated (**422** with a plain detail).
 
 ---
 
@@ -109,11 +140,21 @@ Proxies to Central **`PATCH /players/{id}`**. Body may include `name`, `email` /
 
 ### `POST /events` — Bearer required
 
-Create event → Central `POST /events` JSON `{ name, venue_name? }`. Query `?set_active=true` also calls `PUT /events/{id}/active` and stores the event in MCS active memory.
+Create event → Central `POST /events` JSON `{ name, venue_name? }`, plus optional `details` stored by MCS. Query `?set_active=true` also calls `PUT /events/{id}/active` and stores the event in MCS active memory.
+
+`?copy_details_from=<event id>` starts the details from an earlier event: the hours pattern is moved so day 1 lands on the new `details.starts_on` (day N hours stay day N hours), and the timezone, notes and `app_settings` carry over. Fields sent in `details` win. The source event is never changed. **404** when the source has no details.
 
 ### `PATCH /events/{event_id}` — Bearer required
 
-Update event → Central `PATCH` (at least one of `name` / `venue_name`).
+Update event: `name` / `venue_name` → Central `PATCH`; `details` is a partial update kept by MCS (alleycat.mcs.v1 `EventDetailsPatch`). Fields sent replace the stored ones; `schedule` replaces the whole list (JSON may send a plain list); `app_settings` merge, and an empty value removes that key. At least one of `name`, `venue_name` or `details` is required.
+
+### `GET /events/{event_id}` — Bearer required
+
+One event from Central with details merged in. **404** when Central does not list it.
+
+### `GET /events/{event_id}/details[?starts_on=YYYY-MM-DD]` — Bearer required
+
+The stored details; with `starts_on`, moved there and with `copied_from_event_id` set (the Game Master "Start from" preview, so date moving lives only in MCS). **404** when the event has no details.
 
 ### `PUT /events/{event_id}/active` — Bearer required
 
@@ -121,7 +162,7 @@ Select active event → Central `PUT` (204). Remembers `active_event_id` in MCS 
 
 ### `GET /events` — Bearer required
 
-Lists events from Central (`{ events, ready: true }`).
+Lists events from Central with details merged in (`{ events, ready: true }`).
 
 ### `GET /events/active` — Bearer required
 
@@ -131,7 +172,7 @@ Derived from Central **`GET /game-state`** (`active_event`). Falls back to MCS m
 {
   "ready": true,
   "active_event_id": "…",
-  "event": { "id": "…", "name": "…", "venue_name": null, "created_at": "" },
+  "event": { "id": "…", "name": "…", "venue_name": null, "created_at": "", "details": null },
   "source": "central"
 }
 ```
@@ -274,16 +315,22 @@ Apps/Master_Control_Server/
 │   ├── models.py            Player, Event, DeviceLog, Roster, ConfigUpdate, HealthResponse
 │   ├── player_normalize.py  Central player fields → MCS Player (mode→role)
 │   ├── central_client.py    async httpx — players/events/device-logs + failover
+│   ├── event_details.py     MCS-owned event details: SQLite store, validation, copy / date moving
+│   ├── mcs_wire.py          protobuf content negotiation + json_format conversions
+│   ├── mcs_pb/              generated from docs/mcs.proto (do not edit)
+│   ├── scripts/gen_proto.py regenerate mcs_pb/ and shared_libraries/mcs_pb2.py
 │   └── tests/
 │       ├── conftest.py
 │       ├── test_health.py
 │       ├── test_players.py
 │       ├── test_events.py
+│       ├── test_event_details.py
 │       ├── test_device_logs.py
 │       ├── test_player_normalize.py
 │       ├── test_config.py
 │       └── test_central_client.py
 └── docs/
-    └── README.md            ← this file (endpoint / ops detail)
+    ├── README.md            ← this file (endpoint / ops detail)
+    └── mcs.proto            MCS wire contract (source of truth)
 ```
 

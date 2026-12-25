@@ -116,6 +116,18 @@ pct push 102 /root/main.py /opt/mcs/main.py
 pct exec 102 -- systemctl restart mcs
 ```
 
+## Event details store
+
+MCS keeps event details (per-day hours, timezone, notes, `app_settings`) in its own SQLite file, `/opt/mcs/event_details.db` (override with `MCS_EVENT_DETAILS_DB` in `/etc/mcs.env`). The file is created on first use. Code pushes overlay `/opt/mcs/` without deleting it, so details survive updates and restarts. Back it up alongside the LXC if event history matters.
+
+The install pulls in `protobuf` through `pyproject.toml`. Quick check that MCS speaks protobuf:
+
+```bash
+curl -s -H "Authorization: Bearer ${TOKEN}" -H "Accept: application/protobuf" \
+  -o /tmp/active.bin -w "%{http_code} %{content_type}\n" http://<mcs-ip>:8700/events/active
+# 200 application/protobuf
+```
+
 ## Container resources
 
 
