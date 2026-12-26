@@ -433,7 +433,6 @@ async def test_station_failure_is_not_repeated(hass, desk):
 async def test_band_swapped_while_the_player_loads_gets_its_own(hass, desk):
     desk.online("08")
     session = await desk.session("08")
-    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
     response = desk.request.return_value
 
     async def request(*args, **_kwargs):
@@ -442,6 +441,8 @@ async def test_band_swapped_while_the_player_loads_gets_its_own(hass, desk):
         return response
 
     desk.request.side_effect = request
+    # After the setup above: Home Assistant may start the write inside this call.
+    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
     await hass.async_block_till_done()
     desk.publish.assert_awaited_once()
     assert b"0043" in desk.publish.await_args.kwargs["payload"]
