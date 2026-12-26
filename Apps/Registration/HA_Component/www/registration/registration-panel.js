@@ -478,7 +478,9 @@
     band_removed: "Not written: the band was lifted too soon. Place it again.",
     band_write_failed: "The band could not be written. Try again, or use another band.",
     no_event: "Not written: the station has no active event. Set one in Game Master.",
-    bad_request: "Not written: the station refused the code."
+    bad_request: "Not written: the station refused the code.",
+    pdn_removed: "The band is written, but the PDN was unplugged. Plug it in and write again.",
+    pdn_write_failed: "The band is written, but the PDN did not take the code. Check it is on its Pairing Code screen and write again."
   };
   var BandDesk = class extends window.McPanel.Base {
     constructor() {
@@ -667,18 +669,27 @@
       }
       return null;
     }
+    _pdnText(scan) {
+      if (scan.pdn_state === "no_player") return "Ready, no player";
+      if (scan.pdn_state === "has_player") {
+        return `Already has player ${scan.pdn_code}`;
+      }
+      return "Not connected";
+    }
     _writeStatus(session) {
       const html = window.McPanel.html;
       const write = session.write;
       if (!write) return "";
       if (write.state === "pending") {
         return html`<p class="hint" role="status">
-        Writing ${write.player_code}. Keep the band on the reader.
+        Writing ${write.player_code}.
+        ${write.write_pdn ? "Keep the band on the reader and the PDN plugged in." : "Keep the band on the reader."}
       </p>`;
       }
       if (write.state === "done") {
         return html`<p class="ok" role="status">
-        ${write.player_code} written to the band.
+        ${write.player_code} written to
+        ${write.write_pdn ? "the band and the PDN" : "the band"}.
       </p>`;
       }
       return html`<p class="err" role="alert">
@@ -689,7 +700,9 @@
       const html = window.McPanel.html;
       const prompt = this._prompt(session);
       if (prompt) {
+        const pdn = session.presence === "online" ? session.scan : null;
         return html`<p class="now">${prompt}</p>
+        ${pdn ? html`<p class="hint">PDN: ${this._pdnText(pdn)}</p>` : ""}
         ${this._writeStatus(session)}`;
       }
       const scan = session.scan;
@@ -697,6 +710,7 @@
       const name = scan.current_event ? this._playerName(onBand) : "";
       const typed = PLAYER_CODE.test(this._code);
       const pending = session.write?.state === "pending";
+      const toPdn = scan.pdn_state === "no_player";
       return html`<div class="band">
       <div>
         <p class="now">
@@ -711,6 +725,8 @@
           </dd>
           <dt>Band ID</dt>
           <dd>${scan.band_id}</dd>
+          <dt>PDN</dt>
+          <dd>${this._pdnText(scan)}</dd>
         </dl>
       </div>
       <form
@@ -739,11 +755,11 @@
             class="btn-primary"
             ?disabled=${!typed || pending || this._busy}
           >
-            ${onBand ? "Replace code" : "Write band"}
+            ${toPdn ? "Write band and PDN" : onBand ? "Replace code" : "Write band"}
           </button>
         </div>
         <p class="hint">
-          ${typed ? this._playerName(this._code) || "No player on the roster has this code." : "This only writes the band. The server does not link bands to players yet."}
+          ${typed ? this._playerName(this._code) || "No player on the roster has this code." : `This only writes ${toPdn ? "the band and the PDN" : "the band"}. The server does not link bands to players yet.`}
         </p>
         ${this._writeStatus(session)}
       </form>

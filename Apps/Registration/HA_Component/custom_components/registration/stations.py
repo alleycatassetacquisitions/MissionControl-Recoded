@@ -1,4 +1,4 @@
-"""Registration stations (LDNs): desk sessions, band scans and band writes.
+"""Registration stations (LDNs): desk sessions, scans, and band and PDN writes.
 
 A desk session ties one operator's desk to one station. The station knows nothing
 about sessions: its topics carry its node id, and this module decides which desk
@@ -6,7 +6,7 @@ sees which station. So a station is swapped, and a desk only sees its own bands,
 without the station taking part.
 
   mc/ldn/status/{id}                    presence
-  mc/ldn/registration/{id}/scan         BandScan, what is on the reader now
+  mc/ldn/registration/{id}/scan         BandScan, the band and PDN there now
   mc/ldn/registration/{id}/result       RegistrationResult, how a write went
   mc/ldn/cmd/device/{id}/registration   RegistrationApply, write this player code
 
@@ -51,6 +51,7 @@ from .const import (
     SESSION_STORE,
     SESSION_STORE_VERSION,
     STATIONS_KEY,
+    WRITE_PDN_TIMEOUT_S,
     WRITE_TIMEOUT_S,
 )
 
@@ -67,6 +68,12 @@ _EVENT_TAG_HEX = 12
 WRITE_PENDING = "pending"
 WRITE_NO_ANSWER = "no_answer"
 WRITE_DONE = "done"
+# The band is written before the PDN, so it holds the code in all of these.
+_BAND_WRITTEN = frozenset({WRITE_DONE, "pdn_removed", "pdn_write_failed"})
+
+# PdnState in BandScan
+PDN_NO_PLAYER = "no_player"
+PDN_HAS_PLAYER = "has_player"
 
 
 class StationError(ValueError):
@@ -103,7 +110,8 @@ class StationManager:
         # Everything below is keyed by node id and rebuilt from MQTT.
         self._presence: dict[str, str] = {}
         self._scans: dict[str, dict[str, Any]] = {}
-        # The last write: session_id, scan_id, player_code, event_tag, state
+        # The last write: session_id, scan_id, player_code, write_pdn, event_tag,
+        # state
         self._writes: dict[str, dict[str, Any]] = {}
         self._timers: dict[str, Callable[[], None]] = {}
         self._ready = False
@@ -266,11 +274,11 @@ class StationManager:
         write["state"] = result["outcome"]
         scan = self._scans.get(node)
         if (
-            result["outcome"] == WRITE_DONE
+            result["outcome"] in _BAND_WRITTEN
             and scan is not None
             and scan["scan_id"] == result["scan_id"]
         ):
-            # The station does not announce a band again after writing it.
+            # The station does not announce a band again just for writing it.
             scan["band_code"] = write["player_code"]
             scan["band_event_tag"] = write["event_tag"]
         self._notify()
@@ -342,7 +350,10 @@ class StationManager:
     async def async_write(
         self, session_id: str, scan_id: int, player_code: str
     ) -> None:
-        """Ask the session's station to write a player code on the band."""
+        """Ask the session's station to write a player code on the band.
+
+        A PDN without a player gets the code too.
+        """
         node = self._session(session_id)["station"]
         if node is None:
             raise StationError("Pick a station first")
@@ -361,23 +372,33 @@ class StationManager:
         last = self._writes.get(node)
         if last is not None and last["state"] == WRITE_PENDING:
             raise StationError("Still writing the last code")
+        if scan["pdn_state"] == PDN_HAS_PLAYER and scan["pdn_code"] != player_code:
+            raise StationError("PDN already registered")
+        write_pdn = scan["pdn_state"] == PDN_NO_PLAYER
 
         write = {
             "session_id": session_id,
             "scan_id": scan_id,
             "player_code": player_code,
+            "write_pdn": write_pdn,
             "event_tag": self._event_tag(),
             "state": WRITE_PENDING,
         }
         self._writes[node] = write
         # Before publishing: the answer can arrive while the publish is awaited.
         self._timers[node] = async_call_later(
-            self.hass, WRITE_TIMEOUT_S, self._timeout(node, write)
+            self.hass,
+            WRITE_PDN_TIMEOUT_S if write_pdn else WRITE_TIMEOUT_S,
+            self._timeout(node, write),
         )
         self._notify()
         payload = encode_message(
             "RegistrationApply",
-            {"scan_id": scan_id, "player_code": player_code, "write_pdn": False},
+            {
+                "scan_id": scan_id,
+                "player_code": player_code,
+                "write_pdn": write_pdn,
+            },
             wire="protobuf",
         )[len(WIRE_MAGIC) :]
         try:
@@ -443,6 +464,9 @@ class StationManager:
             "player_code": scan["band_code"],
             "current_event": bool(tag) and tag == self._event_tag(),
             "unreadable": scan["band_unreadable"],
+            "pdn_state": scan["pdn_state"],
+            "pdn_mac": scan["pdn_mac"].upper(),
+            "pdn_code": scan["pdn_code"],
         }
 
     def describe(self, session_id: str | None) -> dict[str, Any]:
@@ -473,7 +497,10 @@ class StationManager:
                 "presence": self._presence.get(node, "unknown") if node else None,
                 "scan": self._describe_scan(node) if node else None,
                 "write": (
-                    {k: write[k] for k in ("scan_id", "player_code", "state")}
+                    {
+                        k: write[k]
+                        for k in ("scan_id", "player_code", "write_pdn", "state")
+                    }
                     if write is not None and write["session_id"] == session_id
                     else None
                 ),

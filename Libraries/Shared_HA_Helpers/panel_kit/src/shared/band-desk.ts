@@ -2,8 +2,8 @@
 /**
  * Band desk — one operator's registration station, inside the Registration panel.
  *
- * Shows the band on the station's reader as it changes, and writes a player code
- * to it. The desk session lives in Home Assistant; this browser only remembers
+ * Shows the band on the station's reader and the PDN on its cable as they change,
+ * and writes a player code to them. The desk session lives in Home Assistant; this browser only remembers
  * which one it is showing, so a reload returns to it.
  *
  * Websocket (all in Registration):
@@ -19,6 +19,10 @@ type Scan = {
   player_code: string;
   current_event: boolean;
   unreadable: boolean;
+  /** "absent", "no_player" or "has_player". Absent also means not ready yet. */
+  pdn_state: string;
+  pdn_mac: string;
+  pdn_code: string;
 };
 type Station = {
   id: string;
@@ -30,7 +34,12 @@ type Session = { id: string; label: string; station: string | null };
 type DeskSession = Session & {
   presence: string | null;
   scan: Scan | null;
-  write: { scan_id: number; player_code: string; state: string } | null;
+  write: {
+    scan_id: number;
+    player_code: string;
+    write_pdn: boolean;
+    state: string;
+  } | null;
 };
 type State = {
   ready: boolean;
@@ -56,6 +65,10 @@ const FAILURES: Record<string, string> = {
   no_event:
     "Not written: the station has no active event. Set one in Game Master.",
   bad_request: "Not written: the station refused the code.",
+  pdn_removed:
+    "The band is written, but the PDN was unplugged. Plug it in and write again.",
+  pdn_write_failed:
+    "The band is written, but the PDN did not take the code. Check it is on its Pairing Code screen and write again.",
 };
 
 class BandDesk extends window.McPanel.Base {
@@ -278,18 +291,30 @@ class BandDesk extends window.McPanel.Base {
     return null;
   }
 
+  _pdnText(scan: Scan): string {
+    if (scan.pdn_state === "no_player") return "Ready, no player";
+    if (scan.pdn_state === "has_player") {
+      return `Already has player ${scan.pdn_code}`;
+    }
+    return "Not connected";
+  }
+
   _writeStatus(session: DeskSession) {
     const html = window.McPanel.html;
     const write = session.write;
     if (!write) return "";
     if (write.state === "pending") {
       return html`<p class="hint" role="status">
-        Writing ${write.player_code}. Keep the band on the reader.
+        Writing ${write.player_code}.
+        ${write.write_pdn
+          ? "Keep the band on the reader and the PDN plugged in."
+          : "Keep the band on the reader."}
       </p>`;
     }
     if (write.state === "done") {
       return html`<p class="ok" role="status">
-        ${write.player_code} written to the band.
+        ${write.player_code} written to
+        ${write.write_pdn ? "the band and the PDN" : "the band"}.
       </p>`;
     }
     return html`<p class="err" role="alert">
@@ -301,7 +326,9 @@ class BandDesk extends window.McPanel.Base {
     const html = window.McPanel.html;
     const prompt = this._prompt(session);
     if (prompt) {
+      const pdn = session.presence === "online" ? session.scan : null;
       return html`<p class="now">${prompt}</p>
+        ${pdn ? html`<p class="hint">PDN: ${this._pdnText(pdn)}</p>` : ""}
         ${this._writeStatus(session)}`;
     }
     const scan = session.scan!;
@@ -309,6 +336,7 @@ class BandDesk extends window.McPanel.Base {
     const name = scan.current_event ? this._playerName(onBand) : "";
     const typed = PLAYER_CODE.test(this._code);
     const pending = session.write?.state === "pending";
+    const toPdn = scan.pdn_state === "no_player";
     return html`<div class="band">
       <div>
         <p class="now">
@@ -323,6 +351,8 @@ class BandDesk extends window.McPanel.Base {
           </dd>
           <dt>Band ID</dt>
           <dd>${scan.band_id}</dd>
+          <dt>PDN</dt>
+          <dd>${this._pdnText(scan)}</dd>
         </dl>
       </div>
       <form
@@ -351,13 +381,17 @@ class BandDesk extends window.McPanel.Base {
             class="btn-primary"
             ?disabled=${!typed || pending || this._busy}
           >
-            ${onBand ? "Replace code" : "Write band"}
+            ${toPdn
+              ? "Write band and PDN"
+              : onBand
+                ? "Replace code"
+                : "Write band"}
           </button>
         </div>
         <p class="hint">
           ${typed
             ? this._playerName(this._code) || "No player on the roster has this code."
-            : "This only writes the band. The server does not link bands to players yet."}
+            : `This only writes ${toPdn ? "the band and the PDN" : "the band"}. The server does not link bands to players yet.`}
         </p>
         ${this._writeStatus(session)}
       </form>

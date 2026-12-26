@@ -16,6 +16,7 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.registration.const import (
     DOMAIN,
     SESSION_STORE,
+    WRITE_PDN_TIMEOUT_S,
     WRITE_TIMEOUT_S,
 )
 from custom_components.registration.stations import StationError, StationManager
@@ -23,6 +24,8 @@ from custom_components.registration.stations import StationError, StationManager
 EVENT = "0123abcd-4567-89ab-cdef-0123456789ab"
 TAG = bytes.fromhex("0123abcd4567")
 UID = bytes.fromhex("04a1b2c3")
+MAC = bytes.fromhex("a0b1c2d3e4f5")
+NO_PLAYER, HAS_PLAYER = 1, 2
 
 
 def _field(number: int, value: int | bytes) -> bytes:
@@ -40,8 +43,19 @@ def _field(number: int, value: int | bytes) -> bytes:
     return varint(number << 3) + varint(value)
 
 
-def band(scan_id, uid=UID, code=b"", tag=b"", unreadable=0) -> bytes:
-    fields = ((1, scan_id), (2, uid), (3, code), (4, tag), (8, unreadable))
+def band(
+    scan_id, uid=UID, code=b"", tag=b"", unreadable=0, pdn=0, pdn_code=b""
+) -> bytes:
+    fields = (
+        (1, scan_id),
+        (2, uid),
+        (3, code),
+        (4, tag),
+        (5, pdn),
+        (6, MAC if pdn else b""),
+        (7, pdn_code),
+        (8, unreadable),
+    )
     return b"".join(_field(n, v) for n, v in fields if v)
 
 
@@ -115,6 +129,9 @@ async def test_scan_reaches_only_the_desk_with_that_station(desk):
         "player_code": "0042",
         "current_event": True,
         "unreadable": False,
+        "pdn_state": "absent",
+        "pdn_mac": "",
+        "pdn_code": "",
     }
     assert desk.view(two)["scan"] is None
     assert "scan" not in str(desk.manager.describe(two)["sessions"])
@@ -190,6 +207,83 @@ async def test_failed_write_leaves_the_band_as_it_was(desk, value, state):
     assert desk.view(session)["scan"]["player_code"] == "0001"
 
 
+async def test_pdn_without_a_player_is_written_too(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    scan = desk.view(session)["scan"]
+    assert (scan["pdn_state"], scan["pdn_mac"], scan["pdn_code"]) == (
+        "no_player",
+        "A0B1C2D3E4F5",
+        "",
+    )
+    await desk.manager.async_write(session, 9, "0042")
+    assert desk.publish.await_args.kwargs["payload"] == (
+        bytes.fromhex("0809" "1204") + b"0042" + bytes.fromhex("1801")
+    )
+    assert desk.view(session)["write"] == {
+        "scan_id": 9,
+        "player_code": "0042",
+        "write_pdn": True,
+        "state": "pending",
+    }
+
+
+async def test_pdn_with_another_player_is_refused(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=HAS_PLAYER, pdn_code=b"0041"))
+    with pytest.raises(StationError, match="PDN already registered"):
+        await desk.manager.async_write(session, 9, "0042")
+    desk.publish.assert_not_awaited()
+    assert desk.view(session)["write"] is None
+
+
+async def test_pdn_that_already_has_the_code_gets_a_band_only_write(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=HAS_PLAYER, pdn_code=b"0042"))
+    await desk.manager.async_write(session, 9, "0042")
+    assert desk.publish.await_args.kwargs["payload"] == (
+        bytes.fromhex("0809" "1204") + b"0042"
+    )
+    assert desk.view(session)["write"]["write_pdn"] is False
+
+
+@pytest.mark.parametrize(
+    ("value", "state"), [(4, "pdn_removed"), (5, "pdn_write_failed")]
+)
+async def test_failed_pdn_write_still_wrote_the_band(desk, value, state):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, code=b"0001", tag=b"\x01" * 6, pdn=NO_PLAYER))
+    await desk.manager.async_write(session, 9, "0042")
+    desk.result("08", outcome(9, b"0042", value))
+    view = desk.view(session)
+    assert view["write"]["state"] == state
+    assert (view["scan"]["player_code"], view["scan"]["current_event"]) == (
+        "0042",
+        True,
+    )
+
+
+async def test_pdn_change_during_a_write_updates_the_view_and_keeps_it(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    await desk.manager.async_write(session, 9, "0042")
+    desk.scan("08", band(9))
+    view = desk.view(session)
+    assert view["scan"]["pdn_state"] == "absent"
+    assert (view["write"]["state"], view["write"]["write_pdn"]) == ("pending", True)
+    # The outcome also stays when the PDN's new state follows it.
+    desk.result("08", outcome(9, b"0042", 1))
+    desk.scan("08", band(9, code=b"0042", tag=TAG, pdn=HAS_PLAYER, pdn_code=b"0042"))
+    view = desk.view(session)
+    assert view["scan"]["pdn_code"] == "0042"
+    assert view["write"]["state"] == "done"
+
+
 async def test_result_for_something_else_is_ignored(desk):
     desk.online("08", "09")
     session = await desk.session("08")
@@ -212,6 +306,24 @@ async def test_no_answer_times_out_and_a_late_one_still_counts(hass, desk):
     )
     await hass.async_block_till_done()
     assert desk.view(session)["write"]["state"] == "no_answer"
+    desk.result("08", outcome(9, b"0042", 1))
+    assert desk.view(session)["write"]["state"] == "done"
+
+
+async def test_pdn_write_is_given_longer(hass, desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    await desk.manager.async_write(session, 9, "0042")
+
+    async def after(seconds):
+        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
+        await hass.async_block_till_done()
+        return desk.view(session)["write"]["state"]
+
+    # Past the band's limit and the station's 15 seconds for the PDN.
+    assert await after(WRITE_PDN_TIMEOUT_S - 5) == "pending"
+    assert await after(WRITE_PDN_TIMEOUT_S + 1) == "no_answer"
     desk.result("08", outcome(9, b"0042", 1))
     assert desk.view(session)["write"]["state"] == "done"
 

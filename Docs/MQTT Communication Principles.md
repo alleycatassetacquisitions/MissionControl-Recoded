@@ -90,11 +90,12 @@ Registration owns what a station scans and writes. All are QoS 1, plain protobuf
 
 | What | Topic | Direction | Payload |
 | --- | --- | --- | --- |
-| Band on the reader | `mc/ldn/registration/{id}/scan` | station → MC | `BandScan`, on every change and after a reconnect |
+| Band on the reader, PDN on the cable | `mc/ldn/registration/{id}/scan` | station → MC | `BandScan`, on every change and after a reconnect |
 | Write a player code | `mc/ldn/cmd/device/{id}/registration` | MC → station | `RegistrationApply`, **never retained** |
 | How a write went | `mc/ldn/registration/{id}/result` | station → MC | `RegistrationResult` |
 
-- `scan_id` names one placement of a band. The station writes nothing for any other placement.
+- `scan_id` names one placement of a band. The station writes nothing for any other placement. A scan repeated with the same `scan_id` means the PDN changed, not the band.
+- With `write_pdn` the station writes the band, then the PDN, and sends one result after both. That can take 16 seconds. `pdn_removed` and `pdn_write_failed` mean the band was written.
 - **Asked of the firmware:** publish `scan` retained, so Home Assistant sees a band that is already there after it restarts. Mission Control accepts it either way and clears the topic when the station is removed.
 - Desk sessions exist only in Mission Control. Stations are not told about them.
 
