@@ -69,7 +69,9 @@ An operator starts a **desk session**, gives it a station (LDN), and sees the ba
 - A session has at most one station and a station at most one session. Sessions and their stations survive a Home Assistant restart. Only an operator ends one.
 - A write names the scan the operator was looking at. If the band has changed since, nothing is written.
 - The PDN decides what a write does. With no player it gets the player after the band does. If it already has that code, only the band is written. If it has another player, the write is refused with "PDN already registered". With no PDN, or one still starting up, only the band is written.
-- A PDN is never written without a band. `pdn_removed` and `pdn_write_failed` mean the band **was** written.
+- **A band registered in this event writes the PDN by itself.** When a band holds a code with the active event's tag and a PDN with no player is plugged in, Registration sends that player to the PDN. No operator, panel or desk session is needed. Each pairing is tried once; plugging the PDN in again retries it. The station cannot do this alone, because it has no link to the server and does not store players.
+- **Write PDN only** is offered while a PDN with no player is plugged in and no band is on the reader. It sends the same message with `write_pdn` for the current `scan_id`. Firmware without that support answers `band_removed` and writes nothing.
+- When there was a band, `pdn_removed` and `pdn_write_failed` mean it **was** written.
 - For a PDN write, Registration first gets the player from Master Control Server (`GET /device/players/by-pin/{code}`) and sends the bytes to the station unchanged. If the player does not load, is over 1024 bytes, or the band or PDN changes meanwhile, nothing is written.
 - With no answer 10 seconds after sending, the panel says so. A late answer still counts.
 - **Not built yet:** linking a band to a player on the server. Writing puts the code and the active event on the band, and the full player on the PDN.
@@ -86,6 +88,7 @@ Sidebar panel (`www/registration/registration-panel.js`):
 - Create mode prefills category defaults from Game Master when set
 - Roster: Player (name + email), **PDN**, **Team**, Affiliations, **Status**, Created, Poster; **Edit** + **Deactivate**
 - **Band station** — the desk session, its station, the band on the reader, the PDN beside it, and writing a code. The browser remembers its session across a reload
+- Loads again whenever the page is seen again or Home Assistant reconnects, and retries every 5 seconds until it works (`shared/stay-synced.ts`). Home Assistant closes the connection of a page hidden for 5 minutes
 - Reads via websocket; player writes via HA services; band commands via websocket
 
 Load order in `configuration.yaml` `frontend.extra_module_url` (panel kit only — full shell order including custom-sidebar is in [`HomeAssist/configuration.yaml`](../../HomeAssist/configuration.yaml)):

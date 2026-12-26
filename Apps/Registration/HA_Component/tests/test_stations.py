@@ -47,7 +47,7 @@ def _field(number: int, value: int | bytes) -> bytes:
 
 
 def band(
-    scan_id, uid=UID, code=b"", tag=b"", unreadable=0, pdn=0, pdn_code=b""
+    scan_id, uid=UID, code=b"", tag=b"", unreadable=0, pdn=0, pdn_code=b"", mac=MAC
 ) -> bytes:
     fields = (
         (1, scan_id),
@@ -55,7 +55,7 @@ def band(
         (3, code),
         (4, tag),
         (5, pdn),
-        (6, MAC if pdn else b""),
+        (6, mac if pdn else b""),
         (7, pdn_code),
         (8, unreadable),
     )
@@ -252,8 +252,11 @@ async def test_pdn_without_a_player_is_written_too(desk):
     assert desk.view(session)["write"] == {
         "scan_id": 9,
         "player_code": "0042",
+        "write_band": True,
         "write_pdn": True,
+        "auto": False,
         "state": "pending",
+        "error": "",
     }
 
 
@@ -311,6 +314,139 @@ async def test_pdn_change_during_a_write_updates_the_view_and_keeps_it(desk):
     view = desk.view(session)
     assert view["scan"]["pdn_code"] == "0042"
     assert view["write"]["state"] == "done"
+
+
+async def test_pdn_without_a_band_can_be_written(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, uid=b""))
+    with pytest.raises(StationError, match="no band"):
+        await desk.manager.async_write(session, 9, "0042")
+    desk.scan("08", band(9, uid=b"", pdn=NO_PLAYER))
+    await desk.manager.async_write(session, 9, "0042")
+    assert desk.publish.await_args.kwargs["payload"].endswith(PLAYER)
+    write = desk.view(session)["write"]
+    assert (write["write_band"], write["write_pdn"]) == (False, True)
+    desk.result("08", outcome(9, b"0042", 1))
+    view = desk.view(session)
+    assert view["write"]["state"] == "done"
+    assert view["scan"]["player_code"] == ""  # there is no band to hold it
+    # The outcome stays with its PDN and goes with the next one.
+    desk.scan("08", band(9, uid=b"", pdn=HAS_PLAYER, pdn_code=b"0042"))
+    desk.scan("08", band(9, uid=b""))
+    assert desk.view(session)["write"]["state"] == "done"
+    desk.scan("08", band(9, uid=b"", pdn=NO_PLAYER, mac=b"\x01" * 6))
+    assert desk.view(session)["write"] is None
+
+
+REGISTERED = {"code": b"0042", "tag": TAG}
+
+
+async def test_registered_band_gives_the_pdn_its_player(hass, desk):
+    """PDN first, then the band. No operator and no desk session."""
+    desk.online("08")
+    desk.scan("08", band(9, uid=b"", pdn=NO_PLAYER))
+    await hass.async_block_till_done()
+    desk.publish.assert_not_awaited()
+    desk.scan("08", band(10, pdn=NO_PLAYER, **REGISTERED))
+    await hass.async_block_till_done()
+    desk.publish.assert_awaited_once()
+    assert desk.publish.await_args.args[1:] == (
+        "ldn", "cmd", "device", "08", "registration",
+    )
+    payload = desk.publish.await_args.kwargs["payload"]
+    assert payload.startswith(bytes.fromhex("080a" "1204") + b"0042")
+    assert payload.endswith(PLAYER)
+    # A desk that has the station sees it.
+    session = await desk.session("08")
+    assert desk.view(session)["write"]["auto"] is True
+    desk.result("08", outcome(10, b"0042", 1))
+    assert desk.view(session)["write"]["state"] == "done"
+
+
+async def test_band_first_then_pdn_also_works(hass, desk):
+    desk.scan("08", band(9, **REGISTERED))
+    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
+    await hass.async_block_till_done()
+    desk.publish.assert_not_awaited()
+    desk.online("08")  # its presence came after its scan
+    await hass.async_block_till_done()
+    desk.publish.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    "scan",
+    [
+        {"code": b"0042", "tag": b"\x01" * 6},  # another event
+        {},  # blank
+        {"unreadable": 1, **REGISTERED},
+        {"code": b"00x2", "tag": TAG},
+        {"uid": b"", **REGISTERED},
+    ],
+)
+async def test_other_bands_wait_for_an_operator(hass, desk, scan):
+    desk.online("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER, **scan))
+    await hass.async_block_till_done()
+    desk.request.assert_not_awaited()
+    desk.publish.assert_not_awaited()
+
+
+async def test_no_active_event_or_a_pdn_with_a_player_starts_nothing(hass, desk):
+    desk.online("08")
+    desk.scan("08", band(9, pdn=HAS_PLAYER, pdn_code=b"0041", **REGISTERED))
+    hass.data["game_master"] = {}
+    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
+    desk.scan("08", band(10, pdn=NO_PLAYER, code=b"0042"))
+    await hass.async_block_till_done()
+    desk.publish.assert_not_awaited()
+
+
+async def test_failure_is_shown_and_retried_only_by_plugging_in_again(hass, desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.server(404, b'{"detail": "No player has the code 0042."}')
+    for _ in range(2):  # the station repeats a scan when it reconnects
+        desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
+        await hass.async_block_till_done()
+    desk.request.assert_awaited_once()
+    write = desk.view(session)["write"]
+    assert write["state"] == "not_sent"
+    assert "No player has the code 0042." in write["error"]
+    desk.server(200, PLAYER)
+    desk.scan("08", band(9, **REGISTERED))
+    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
+    await hass.async_block_till_done()
+    desk.publish.assert_awaited_once()
+
+
+async def test_station_failure_is_not_repeated(hass, desk):
+    desk.online("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
+    await hass.async_block_till_done()
+    desk.result("08", outcome(9, b"0042", 5))
+    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
+    await hass.async_block_till_done()
+    desk.publish.assert_awaited_once()
+
+
+async def test_band_swapped_while_the_player_loads_gets_its_own(hass, desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
+    response = desk.request.return_value
+
+    async def request(*args, **_kwargs):
+        if args[3].endswith("0042"):
+            desk.scan("08", band(10, pdn=NO_PLAYER, code=b"0043", tag=TAG))
+        return response
+
+    desk.request.side_effect = request
+    await hass.async_block_till_done()
+    desk.publish.assert_awaited_once()
+    assert b"0043" in desk.publish.await_args.kwargs["payload"]
+    write = desk.view(session)["write"]
+    assert (write["player_code"], write["state"]) == ("0043", "pending")
 
 
 async def test_result_for_something_else_is_ignored(desk):

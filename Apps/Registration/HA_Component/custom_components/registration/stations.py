@@ -73,6 +73,8 @@ _EVENT_TAG_HEX = 12
 WRITE_PENDING = "pending"
 WRITE_NO_ANSWER = "no_answer"
 WRITE_DONE = "done"
+# Registration started this write itself and it never reached the station.
+WRITE_NOT_SENT = "not_sent"
 # The band is written before the PDN, so it holds the code in all of these.
 _BAND_WRITTEN = frozenset({WRITE_DONE, "pdn_removed", "pdn_write_failed"})
 
@@ -149,10 +151,11 @@ class StationManager:
         # Everything below is keyed by node id and rebuilt from MQTT.
         self._presence: dict[str, str] = {}
         self._scans: dict[str, dict[str, Any]] = {}
-        # The last write: session_id, scan_id, player_code, write_pdn, event_tag,
-        # state
+        # The last write, see _async_send
         self._writes: dict[str, dict[str, Any]] = {}
         self._timers: dict[str, Callable[[], None]] = {}
+        # The (scan_id, pdn_mac) last tried without an operator, so it is tried once.
+        self._auto_tried: dict[str, tuple[int, str]] = {}
         self._ready = False
         self._listeners: set[Callable[[], None]] = set()
         self._unsubs: list[Callable[[], None]] = []
@@ -240,12 +243,14 @@ class StationManager:
                 )
             return
         self._presence[node] = parse_presence_payload(msg.payload)
+        self._auto_write(node)
         self._notify()
 
     async def _async_forget(self, node: str) -> None:
         """Drop a removed station, its session's hold on it and its last scan."""
         self._scans.pop(node, None)
         self._writes.pop(node, None)
+        self._auto_tried.pop(node, None)
         self._cancel_timer(node)
         holder = self._holder(node)
         if holder is not None:
@@ -281,14 +286,17 @@ class StationManager:
             return
         self._scans[node] = scan
         write = self._writes.get(node)
-        # A result stays up while the band is lifted, until the next band.
+        # A result stays up while things are taken away, until the next band or PDN.
         if (
             write is not None
             and write["state"] != WRITE_PENDING
-            and scan["band_id"]
-            and scan["scan_id"] != write["scan_id"]
+            and (
+                (scan["band_id"] and scan["scan_id"] != write["scan_id"])
+                or (scan["pdn_mac"] and scan["pdn_mac"] != write["pdn_mac"])
+            )
         ):
             del self._writes[node]
+        self._auto_write(node)
         self._notify()
 
     @callback
@@ -316,6 +324,7 @@ class StationManager:
             result["outcome"] in _BAND_WRITTEN
             and scan is not None
             and scan["scan_id"] == result["scan_id"]
+            and scan["band_id"]
         ):
             # The station does not announce a band again just for writing it.
             scan["band_code"] = write["player_code"]
@@ -386,13 +395,8 @@ class StationManager:
 
     # --- Writing ------------------------------------------------------------
 
-    def _writable(
-        self, session_id: str, scan_id: int, player_code: str
-    ) -> tuple[str, dict[str, Any]]:
-        """The session's station and its scan, if this write can go ahead now."""
-        node = self._session(session_id)["station"]
-        if node is None:
-            raise StationError("Pick a station first")
+    def _writable(self, node: str, scan_id: int, player_code: str) -> dict[str, Any]:
+        """The station's scan, if this write can go ahead now."""
         if not _PLAYER_CODE.fullmatch(player_code):
             raise StationError("A player code is four digits")
         if not self._ready:
@@ -400,7 +404,10 @@ class StationManager:
         if self._presence.get(node) != PRESENCE_ONLINE:
             raise StationError(f"LDN {node} is not online")
         scan = self._scans.get(node)
-        if scan is None or not scan["band_id"]:
+        # Without a band, a PDN with no player can still be written.
+        if scan is None or not (
+            scan["band_id"] or scan["pdn_state"] == PDN_NO_PLAYER
+        ):
             raise StationError("There is no band on the reader")
         # The operator must be writing to the band they were looking at.
         if scan["scan_id"] != scan_id:
@@ -409,29 +416,104 @@ class StationManager:
             raise StationError("This band cannot be read. Lift it and place it again")
         if scan["pdn_state"] == PDN_HAS_PLAYER and scan["pdn_code"] != player_code:
             raise StationError("PDN already registered")
-        return node, scan
+        return scan
 
     async def async_write(
         self, session_id: str, scan_id: int, player_code: str
     ) -> None:
-        """Ask the session's station to write a player code on the band.
+        """Ask the session's station to write a player code.
 
-        A PDN without a player gets the whole player too, from the server.
+        It goes on the band, if there is one. A PDN without a player gets the whole
+        player too, from the server.
         """
-        node, scan = self._writable(session_id, scan_id, player_code)
+        node = self._session(session_id)["station"]
+        if node is None:
+            raise StationError("Pick a station first")
+        await self._async_send(node, scan_id, player_code, session_id)
+
+    @callback
+    def _auto_write(self, node: str) -> None:
+        """Give a PDN its player from a band registered in this event.
+
+        Nobody has to ask, and the station needs no desk session. Each band and PDN
+        placed together is tried once; plugging the PDN in again tries again.
+        """
+        scan = self._scans.get(node)
+        if scan is None:
+            return
+        if scan["pdn_state"] != PDN_NO_PLAYER:
+            self._auto_tried.pop(node, None)
+            return
+        key = (scan["scan_id"], scan["pdn_mac"])
+        write = self._writes.get(node)
+        if (
+            not self._ready
+            or self._presence.get(node) != PRESENCE_ONLINE
+            or self._auto_tried.get(node) == key
+            or (write is not None and write["state"] == WRITE_PENDING)
+            or not scan["band_id"]
+            or scan["band_unreadable"]
+            or not _PLAYER_CODE.fullmatch(scan["band_code"])
+            or not scan["band_event_tag"]
+            or scan["band_event_tag"] != self._event_tag()
+        ):
+            return
+        self._auto_tried[node] = key
+        self.hass.async_create_task(
+            self._async_auto_write(node, key, scan["band_code"]),
+            "registration give PDN its player",
+        )
+
+    async def _async_auto_write(
+        self, node: str, key: tuple[int, str], player_code: str
+    ) -> None:
+        try:
+            await self._async_send(node, key[0], player_code, None)
+        except (StationError, HomeAssistantError) as err:
+            # Something newer is on the station, or an operator is writing.
+            scan = self._scans.get(node)
+            if (
+                scan is None
+                or (scan["scan_id"], scan["pdn_mac"]) != key
+                or node in self._writes
+            ):
+                return
+            _LOGGER.warning(
+                "LDN %s: player %s not given to the PDN: %s", node, player_code, err
+            )
+            self._writes[node] = {
+                **self._new_write(None, scan, player_code),
+                "state": WRITE_NOT_SENT,
+                "error": str(err),
+            }
+            self._notify()
+
+    def _new_write(
+        self, session_id: str | None, scan: dict[str, Any], player_code: str
+    ) -> dict[str, Any]:
+        """A write as it is kept. No session_id: Registration started it itself."""
+        return {
+            "session_id": session_id,
+            "auto": session_id is None,
+            "scan_id": scan["scan_id"],
+            "pdn_mac": scan["pdn_mac"],
+            "player_code": player_code,
+            "write_band": bool(scan["band_id"]),
+            "write_pdn": scan["pdn_state"] == PDN_NO_PLAYER,
+            "event_tag": self._event_tag(),
+            "state": WRITE_PENDING,
+            "error": "",
+        }
+
+    async def _async_send(
+        self, node: str, scan_id: int, player_code: str, session_id: str | None
+    ) -> None:
+        """Send one write to a station, with the player when a PDN is to get it."""
+        scan = self._writable(node, scan_id, player_code)
         last = self._writes.get(node)
         if last is not None and last["state"] == WRITE_PENDING:
             raise StationError("Still writing the last code")
-        write_pdn = scan["pdn_state"] == PDN_NO_PLAYER
-
-        write = {
-            "session_id": session_id,
-            "scan_id": scan_id,
-            "player_code": player_code,
-            "write_pdn": write_pdn,
-            "event_tag": self._event_tag(),
-            "state": WRITE_PENDING,
-        }
+        write = self._new_write(session_id, scan, player_code)
         # Pending from here, so a second write waits while the player is fetched.
         self._writes[node] = write
         self._notify()
@@ -439,17 +521,20 @@ class StationManager:
             apply = {
                 "scan_id": scan_id,
                 "player_code": player_code,
-                "write_pdn": write_pdn,
+                "write_pdn": write["write_pdn"],
             }
-            if write_pdn:
+            if write["write_pdn"]:
                 apply["player"] = (
                     await _async_fetch_player(self.hass, player_code)
                 ).hex()
                 # The band, the PDN or the desk can have changed meanwhile.
-                now = self._writable(session_id, scan_id, player_code)
-                if self._writes.get(node) is not write or now[0] != node:
+                now = self._writable(node, scan_id, player_code)
+                if self._writes.get(node) is not write or (
+                    session_id is not None
+                    and self._session(session_id)["station"] != node
+                ):
                     raise StationError("The station changed. Try again")
-                if any(now[1][k] != scan[k] for k in ("pdn_state", "pdn_mac")):
+                if any(now[k] != scan[k] for k in ("pdn_state", "pdn_mac")):
                     raise StationError("The PDN changed. Try again")
             payload = encode_message("RegistrationApply", apply, wire="protobuf")
             # Before publishing: the answer can arrive while the publish is awaited.
@@ -473,6 +558,8 @@ class StationManager:
             if self._writes.get(node) is write:
                 self._cancel_timer(node)
                 del self._writes[node]
+                # What came meanwhile was held back by this write.
+                self._auto_write(node)
                 self._notify()
             raise
 
@@ -555,9 +642,18 @@ class StationManager:
                 "write": (
                     {
                         k: write[k]
-                        for k in ("scan_id", "player_code", "write_pdn", "state")
+                        for k in (
+                            "scan_id",
+                            "player_code",
+                            "write_band",
+                            "write_pdn",
+                            "auto",
+                            "state",
+                            "error",
+                        )
                     }
-                    if write is not None and write["session_id"] == session_id
+                    if write is not None
+                    and (write["auto"] or write["session_id"] == session_id)
                     else None
                 ),
             }

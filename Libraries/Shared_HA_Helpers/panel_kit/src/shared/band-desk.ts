@@ -12,6 +12,7 @@
  */
 
 import { options, withLayout } from "./layout";
+import { StaySynced } from "./stay-synced";
 
 type Scan = {
   scan_id: number;
@@ -37,8 +38,13 @@ type DeskSession = Session & {
   write: {
     scan_id: number;
     player_code: string;
+    /** False when there was no band: only the PDN gets the player. */
+    write_band: boolean;
     write_pdn: boolean;
+    /** Started by Registration itself, from a band registered in this event. */
+    auto: boolean;
     state: string;
+    error: string;
   } | null;
 };
 type State = {
@@ -71,6 +77,16 @@ const FAILURES: Record<string, string> = {
     "The band is written, but the PDN did not take the player. Check it is on its Pairing Code screen and write again.",
 };
 
+/** The same, when only the PDN was to be written. */
+const PDN_FAILURES: Record<string, string> = {
+  no_answer: "The station did not answer. Unplug the PDN and plug it in again.",
+  band_removed:
+    "Not written: a band was placed meanwhile, or the station's firmware cannot write a PDN without one yet.",
+  pdn_removed: "Not written: the PDN was unplugged. Plug it in again.",
+  pdn_write_failed:
+    "The PDN did not take the player. Check it is on its Pairing Code screen, then unplug it and plug it in again.",
+};
+
 class BandDesk extends window.McPanel.Base {
   static get properties() {
     return {
@@ -91,6 +107,7 @@ class BandDesk extends window.McPanel.Base {
   private _unsub: (() => void) | null = null;
   /** Moves on each subscribe, so an answer to an older one is dropped. */
   private _turn = 0;
+  private _sync = new StaySynced(() => this._subscribe());
 
   constructor() {
     super();
@@ -143,24 +160,36 @@ class BandDesk extends window.McPanel.Base {
     } catch {
       this._sessionId = "";
     }
-    await this._subscribe();
+    await this._sync.start(this.hass);
+  }
+
+  override connectedCallback() {
+    super.connectedCallback();
+    // Put back on the page: boot now, not at the next change of hass.
+    if (this.hasUpdated) this.requestUpdate("hass", null);
   }
 
   override disconnectedCallback() {
     super.disconnectedCallback();
+    this._sync.stop();
     this._turn += 1;
-    this._unsub?.();
+    this._drop();
+  }
+
+  /** Leave the subscription. The connection it was on may be gone already. */
+  _drop() {
+    const unsub = this._unsub;
     this._unsub = null;
+    void (async () => unsub?.())().catch(() => {});
   }
 
   _errText(err: unknown): string {
     return (err as { message?: string })?.message || String(err);
   }
 
-  async _subscribe() {
+  async _subscribe(): Promise<boolean> {
     const turn = ++this._turn;
-    this._unsub?.();
-    this._unsub = null;
+    this._drop();
     try {
       const unsub = await this.hass!.connection.subscribeMessage(
         (msg) => {
@@ -173,10 +202,13 @@ class BandDesk extends window.McPanel.Base {
       );
       if (turn === this._turn) this._unsub = unsub;
       else unsub();
+      if (this._feedbackMsg.startsWith("Stations: ")) this._clearFeedback();
+      return true;
     } catch (err) {
-      if (turn === this._turn) {
-        this._feedback("Stations: " + this._errText(err), "err");
-      }
+      // An older try: the newer one answers for both.
+      if (turn !== this._turn) return true;
+      this._feedback("Stations: " + this._errText(err), "err");
+      return false;
     }
   }
 
@@ -303,23 +335,81 @@ class BandDesk extends window.McPanel.Base {
     const html = window.McPanel.html;
     const write = session.write;
     if (!write) return "";
+    // Registration only starts a write for a band that already has the code.
+    const pdnOnly = write.auto || !write.write_band;
     if (write.state === "pending") {
       return html`<p class="hint" role="status">
-        Writing ${write.player_code}.
-        ${write.write_pdn
-          ? "Keep the band on the reader and the PDN plugged in."
-          : "Keep the band on the reader."}
+        Writing ${write.player_code}${pdnOnly ? " to the PDN" : ""}.
+        ${!write.write_band
+          ? "Keep the PDN plugged in."
+          : write.write_pdn
+            ? "Keep the band on the reader and the PDN plugged in."
+            : "Keep the band on the reader."}
       </p>`;
     }
     if (write.state === "done") {
       return html`<p class="ok" role="status">
         ${write.player_code} written to
-        ${write.write_pdn ? "the band and the PDN" : "the band"}.
+        ${pdnOnly
+          ? "the PDN"
+          : write.write_pdn
+            ? "the band and the PDN"
+            : "the band"}.
       </p>`;
     }
     return html`<p class="err" role="alert">
-      ${FAILURES[write.state] || `The write ended as "${write.state}".`}
+      ${write.error ||
+      (pdnOnly && PDN_FAILURES[write.state]) ||
+      FAILURES[write.state] ||
+      `The write ended as "${write.state}".`}
     </p>`;
+  }
+
+  _codeForm(session: DeskSession, button: string) {
+    const html = window.McPanel.html;
+    const typed = PLAYER_CODE.test(this._code);
+    const pending = session.write?.state === "pending";
+    const target = !session.scan?.band_id
+      ? "the PDN"
+      : session.scan.pdn_state === "no_player"
+        ? "the band and the PDN"
+        : "the band";
+    return html`<form
+      @submit=${(e: Event) => {
+        e.preventDefault();
+        void this._write(session);
+      }}
+    >
+      <label for="code">Player code to write</label>
+      <div class="inline">
+        <input
+          id="code"
+          class="code"
+          type="text"
+          inputmode="numeric"
+          maxlength="4"
+          autocomplete="off"
+          placeholder="Four digits"
+          .value=${this._code}
+          @input=${(e: Event) => {
+            this._code = (e.target as HTMLInputElement).value.trim();
+          }}
+        />
+        <button
+          type="submit"
+          class="btn-primary"
+          ?disabled=${!typed || pending || this._busy}
+        >
+          ${button}
+        </button>
+      </div>
+      <p class="hint">
+        ${typed
+          ? this._playerName(this._code) || "No player on the roster has this code."
+          : `This only writes ${target}. The server does not link bands to players yet.`}
+      </p>
+      ${this._writeStatus(session)}
+    </form>`;
   }
 
   _bandView(session: DeskSession) {
@@ -327,6 +417,17 @@ class BandDesk extends window.McPanel.Base {
     const prompt = this._prompt(session);
     if (prompt) {
       const pdn = session.presence === "online" ? session.scan : null;
+      if (pdn && !pdn.band_id && pdn.pdn_state === "no_player") {
+        return html`<div class="band">
+          <div>
+            <p class="now">The PDN is ready</p>
+            <p class="hint">
+              Place a band on the reader, or write the PDN without one.
+            </p>
+          </div>
+          ${this._codeForm(session, "Write PDN only")}
+        </div>`;
+      }
       return html`<p class="now">${prompt}</p>
         ${pdn ? html`<p class="hint">PDN: ${this._pdnText(pdn)}</p>` : ""}
         ${this._writeStatus(session)}`;
@@ -334,9 +435,12 @@ class BandDesk extends window.McPanel.Base {
     const scan = session.scan!;
     const onBand = scan.player_code;
     const name = scan.current_event ? this._playerName(onBand) : "";
-    const typed = PLAYER_CODE.test(this._code);
-    const pending = session.write?.state === "pending";
-    const toPdn = scan.pdn_state === "no_player";
+    const button =
+      scan.pdn_state === "no_player"
+        ? "Write band and PDN"
+        : onBand
+          ? "Replace code"
+          : "Write band";
     return html`<div class="band">
       <div>
         <p class="now">
@@ -355,46 +459,7 @@ class BandDesk extends window.McPanel.Base {
           <dd>${this._pdnText(scan)}</dd>
         </dl>
       </div>
-      <form
-        @submit=${(e: Event) => {
-          e.preventDefault();
-          void this._write(session);
-        }}
-      >
-        <label for="code">Player code to write</label>
-        <div class="inline">
-          <input
-            id="code"
-            class="code"
-            type="text"
-            inputmode="numeric"
-            maxlength="4"
-            autocomplete="off"
-            placeholder="Four digits"
-            .value=${this._code}
-            @input=${(e: Event) => {
-              this._code = (e.target as HTMLInputElement).value.trim();
-            }}
-          />
-          <button
-            type="submit"
-            class="btn-primary"
-            ?disabled=${!typed || pending || this._busy}
-          >
-            ${toPdn
-              ? "Write band and PDN"
-              : onBand
-                ? "Replace code"
-                : "Write band"}
-          </button>
-        </div>
-        <p class="hint">
-          ${typed
-            ? this._playerName(this._code) || "No player on the roster has this code."
-            : `This only writes ${toPdn ? "the band and the PDN" : "the band"}. The server does not link bands to players yet.`}
-        </p>
-        ${this._writeStatus(session)}
-      </form>
+      ${this._codeForm(session, button)}
     </div>`;
   }
 

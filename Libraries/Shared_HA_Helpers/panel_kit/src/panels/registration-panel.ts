@@ -28,6 +28,7 @@
  * Categories/choices/defaults are managed in Game Master (HA-only defaults).
  */
 
+import { StaySynced } from "../shared/stay-synced";
 import {
   AffCatalog,
   AffCategory,
@@ -83,6 +84,8 @@ type RegPoster = {
   video_url?: string;
 };
 
+const ROSTER_ERROR = "Could not load roster: ";
+
 class RegistrationPanel extends window.McPanel.Base {
   static get properties() {
     return {
@@ -126,6 +129,7 @@ class RegistrationPanel extends window.McPanel.Base {
   private _checkTimer: ReturnType<typeof setTimeout> | null = null;
   private _factionBlurTimer: ReturnType<typeof setTimeout> | null = null;
   private _editPrevAff: Record<string, string> = {};
+  private _sync = new StaySynced(() => this._loadAll());
 
   constructor() {
     super();
@@ -343,7 +347,14 @@ class RegistrationPanel extends window.McPanel.Base {
     );
   }
 
+  override connectedCallback(): void {
+    super.connectedCallback();
+    // Put back on the page: boot now, not at the next change of hass.
+    if (this.hasUpdated) this.requestUpdate("hass", null);
+  }
+
   override disconnectedCallback(): void {
+    this._sync.stop();
     if (this._checkTimer) {
       clearTimeout(this._checkTimer);
       this._checkTimer = null;
@@ -505,17 +516,19 @@ class RegistrationPanel extends window.McPanel.Base {
   }
 
   override async _boot() {
-    await this._loadAll();
+    await this._sync.start(this.hass);
   }
 
-  async _loadAll() {
-    await Promise.all([
+  /** True when the roster loaded. What does not load keeps what it had. */
+  async _loadAll(): Promise<boolean> {
+    const [loaded] = await Promise.all([
       this._loadRoster(),
       this._loadActiveEvent(),
       this._loadPosters(),
     ]);
     await this._loadTeams();
     await this._loadCatalog();
+    return loaded;
   }
 
   async _loadTeams() {
@@ -529,7 +542,7 @@ class RegistrationPanel extends window.McPanel.Base {
       });
       this._teams = result?.teams ?? [];
     } catch (_) {
-      this._teams = [];
+      // Keep the teams already shown.
     }
   }
 
@@ -555,12 +568,11 @@ class RegistrationPanel extends window.McPanel.Base {
         this._applyCreateDefaults();
       }
     } catch (_) {
-      this._catalog = emptyCatalog();
+      // Keep the categories already shown; someone may be filling in the form.
     }
   }
 
   async _loadPosters() {
-    this._postersByPlayer = {};
     try {
       const headers: Record<string, string> = { "cache-control": "no-store" };
       if (this._token()) headers.Authorization = `Bearer ${this._token()}`;
@@ -586,16 +598,18 @@ class RegistrationPanel extends window.McPanel.Base {
     }
   }
 
-  async _loadRoster() {
+  async _loadRoster(): Promise<boolean> {
     try {
       const result = await this.hass!.callWS<{ players?: RegPlayer[] }>({
         type: "registration/get_roster",
       });
       this._roster = result?.players ?? [];
       if (this._fName.trim()) this._checkName(this._fName);
+      if (this._feedbackMsg.startsWith(ROSTER_ERROR)) this._clearFeedback();
+      return true;
     } catch (err) {
-      this._roster = [];
-      this._feedback("Could not load roster: " + this._formatErr(err), "err");
+      this._feedback(ROSTER_ERROR + this._formatErr(err), "err");
+      return false;
     }
   }
 
@@ -608,8 +622,7 @@ class RegistrationPanel extends window.McPanel.Base {
       this._activeEventId = result?.active_event_id ?? null;
       this._activeEvent = result?.event ?? null;
     } catch (_) {
-      this._activeEventId = null;
-      this._activeEvent = null;
+      // Keep the event already shown.
     }
   }
 
@@ -1116,7 +1129,7 @@ class RegistrationPanel extends window.McPanel.Base {
     const loadFailed =
       !this.hass ||
       (this._feedbackKind === "err" &&
-        String(this._feedbackMsg).includes("Could not load roster"));
+        this._feedbackMsg.startsWith(ROSTER_ERROR));
 
     return html`
       <div class="wrap">

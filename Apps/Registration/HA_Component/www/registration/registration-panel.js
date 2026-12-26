@@ -1,5 +1,47 @@
 "use strict";
 (() => {
+  // src/shared/stay-synced.ts
+  var RETRY_MS = 5e3;
+  var StaySynced = class {
+    /** `load` brings everything up to date; false means it did not work. */
+    constructor(_load) {
+      this._load = _load;
+      this._stop = null;
+      this._retry = null;
+    }
+    /** Load now, and again on every return. Safe to call again. */
+    async start(hass) {
+      this.stop();
+      const connection = hass?.connection ?? {};
+      const again = () => void this._run();
+      const seen = () => {
+        if (!document.hidden) again();
+      };
+      connection.addEventListener?.("ready", again);
+      document.addEventListener("visibilitychange", seen);
+      this._stop = () => {
+        connection.removeEventListener?.("ready", again);
+        document.removeEventListener("visibilitychange", seen);
+      };
+      await this._run();
+    }
+    stop() {
+      this._stop?.();
+      this._stop = null;
+      if (this._retry) clearTimeout(this._retry);
+      this._retry = null;
+    }
+    async _run() {
+      if (this._retry) clearTimeout(this._retry);
+      this._retry = null;
+      const running = this._stop;
+      const worked = await this._load();
+      if (!worked && running && running === this._stop && !this._retry) {
+        this._retry = setTimeout(() => void this._run(), RETRY_MS);
+      }
+    }
+  };
+
   // src/shared/affiliations.ts
   function emptyCatalog() {
     return { event_id: null, categories: [] };
@@ -482,12 +524,19 @@
     pdn_removed: "The band is written, but the PDN was unplugged. Plug it in and write again.",
     pdn_write_failed: "The band is written, but the PDN did not take the player. Check it is on its Pairing Code screen and write again."
   };
+  var PDN_FAILURES = {
+    no_answer: "The station did not answer. Unplug the PDN and plug it in again.",
+    band_removed: "Not written: a band was placed meanwhile, or the station's firmware cannot write a PDN without one yet.",
+    pdn_removed: "Not written: the PDN was unplugged. Plug it in again.",
+    pdn_write_failed: "The PDN did not take the player. Check it is on its Pairing Code screen, then unplug it and plug it in again."
+  };
   var BandDesk = class extends window.McPanel.Base {
     constructor() {
       super();
       this._unsub = null;
       /** Moves on each subscribe, so an answer to an older one is dropped. */
       this._turn = 0;
+      this._sync = new StaySynced(() => this._subscribe());
       this.players = [];
       this._state = null;
       this._sessionId = "";
@@ -545,21 +594,31 @@
       } catch {
         this._sessionId = "";
       }
-      await this._subscribe();
+      await this._sync.start(this.hass);
+    }
+    connectedCallback() {
+      super.connectedCallback();
+      if (this.hasUpdated) this.requestUpdate("hass", null);
     }
     disconnectedCallback() {
       super.disconnectedCallback();
+      this._sync.stop();
       this._turn += 1;
-      this._unsub?.();
+      this._drop();
+    }
+    /** Leave the subscription. The connection it was on may be gone already. */
+    _drop() {
+      const unsub = this._unsub;
       this._unsub = null;
+      void (async () => unsub?.())().catch(() => {
+      });
     }
     _errText(err) {
       return err?.message || String(err);
     }
     async _subscribe() {
       const turn = ++this._turn;
-      this._unsub?.();
-      this._unsub = null;
+      this._drop();
       try {
         const unsub = await this.hass.connection.subscribeMessage(
           (msg) => {
@@ -572,10 +631,12 @@
         );
         if (turn === this._turn) this._unsub = unsub;
         else unsub();
+        if (this._feedbackMsg.startsWith("Stations: ")) this._clearFeedback();
+        return true;
       } catch (err) {
-        if (turn === this._turn) {
-          this._feedback("Stations: " + this._errText(err), "err");
-        }
+        if (turn !== this._turn) return true;
+        this._feedback("Stations: " + this._errText(err), "err");
+        return false;
       }
     }
     async _open(sessionId) {
@@ -680,27 +741,79 @@
       const html = window.McPanel.html;
       const write = session.write;
       if (!write) return "";
+      const pdnOnly = write.auto || !write.write_band;
       if (write.state === "pending") {
         return html`<p class="hint" role="status">
-        Writing ${write.player_code}.
-        ${write.write_pdn ? "Keep the band on the reader and the PDN plugged in." : "Keep the band on the reader."}
+        Writing ${write.player_code}${pdnOnly ? " to the PDN" : ""}.
+        ${!write.write_band ? "Keep the PDN plugged in." : write.write_pdn ? "Keep the band on the reader and the PDN plugged in." : "Keep the band on the reader."}
       </p>`;
       }
       if (write.state === "done") {
         return html`<p class="ok" role="status">
         ${write.player_code} written to
-        ${write.write_pdn ? "the band and the PDN" : "the band"}.
+        ${pdnOnly ? "the PDN" : write.write_pdn ? "the band and the PDN" : "the band"}.
       </p>`;
       }
       return html`<p class="err" role="alert">
-      ${FAILURES[write.state] || `The write ended as "${write.state}".`}
+      ${write.error || pdnOnly && PDN_FAILURES[write.state] || FAILURES[write.state] || `The write ended as "${write.state}".`}
     </p>`;
+    }
+    _codeForm(session, button) {
+      const html = window.McPanel.html;
+      const typed = PLAYER_CODE.test(this._code);
+      const pending = session.write?.state === "pending";
+      const target = !session.scan?.band_id ? "the PDN" : session.scan.pdn_state === "no_player" ? "the band and the PDN" : "the band";
+      return html`<form
+      @submit=${(e) => {
+        e.preventDefault();
+        void this._write(session);
+      }}
+    >
+      <label for="code">Player code to write</label>
+      <div class="inline">
+        <input
+          id="code"
+          class="code"
+          type="text"
+          inputmode="numeric"
+          maxlength="4"
+          autocomplete="off"
+          placeholder="Four digits"
+          .value=${this._code}
+          @input=${(e) => {
+        this._code = e.target.value.trim();
+      }}
+        />
+        <button
+          type="submit"
+          class="btn-primary"
+          ?disabled=${!typed || pending || this._busy}
+        >
+          ${button}
+        </button>
+      </div>
+      <p class="hint">
+        ${typed ? this._playerName(this._code) || "No player on the roster has this code." : `This only writes ${target}. The server does not link bands to players yet.`}
+      </p>
+      ${this._writeStatus(session)}
+    </form>`;
     }
     _bandView(session) {
       const html = window.McPanel.html;
       const prompt = this._prompt(session);
       if (prompt) {
         const pdn = session.presence === "online" ? session.scan : null;
+        if (pdn && !pdn.band_id && pdn.pdn_state === "no_player") {
+          return html`<div class="band">
+          <div>
+            <p class="now">The PDN is ready</p>
+            <p class="hint">
+              Place a band on the reader, or write the PDN without one.
+            </p>
+          </div>
+          ${this._codeForm(session, "Write PDN only")}
+        </div>`;
+        }
         return html`<p class="now">${prompt}</p>
         ${pdn ? html`<p class="hint">PDN: ${this._pdnText(pdn)}</p>` : ""}
         ${this._writeStatus(session)}`;
@@ -708,9 +821,7 @@
       const scan = session.scan;
       const onBand = scan.player_code;
       const name = scan.current_event ? this._playerName(onBand) : "";
-      const typed = PLAYER_CODE.test(this._code);
-      const pending = session.write?.state === "pending";
-      const toPdn = scan.pdn_state === "no_player";
+      const button = scan.pdn_state === "no_player" ? "Write band and PDN" : onBand ? "Replace code" : "Write band";
       return html`<div class="band">
       <div>
         <p class="now">
@@ -729,40 +840,7 @@
           <dd>${this._pdnText(scan)}</dd>
         </dl>
       </div>
-      <form
-        @submit=${(e) => {
-        e.preventDefault();
-        void this._write(session);
-      }}
-      >
-        <label for="code">Player code to write</label>
-        <div class="inline">
-          <input
-            id="code"
-            class="code"
-            type="text"
-            inputmode="numeric"
-            maxlength="4"
-            autocomplete="off"
-            placeholder="Four digits"
-            .value=${this._code}
-            @input=${(e) => {
-        this._code = e.target.value.trim();
-      }}
-          />
-          <button
-            type="submit"
-            class="btn-primary"
-            ?disabled=${!typed || pending || this._busy}
-          >
-            ${toPdn ? "Write band and PDN" : onBand ? "Replace code" : "Write band"}
-          </button>
-        </div>
-        <p class="hint">
-          ${typed ? this._playerName(this._code) || "No player on the roster has this code." : `This only writes ${toPdn ? "the band and the PDN" : "the band"}. The server does not link bands to players yet.`}
-        </p>
-        ${this._writeStatus(session)}
-      </form>
+      ${this._codeForm(session, button)}
     </div>`;
     }
     render() {
@@ -844,12 +922,14 @@
 
   // src/panels/registration-panel.ts
   var PLAYER_NAME_MAX = 32;
+  var ROSTER_ERROR = "Could not load roster: ";
   var RegistrationPanel = class extends window.McPanel.Base {
     constructor() {
       super();
       this._checkTimer = null;
       this._factionBlurTimer = null;
       this._editPrevAff = {};
+      this._sync = new StaySynced(() => this._loadAll());
       this._roster = [];
       this._postersByPlayer = {};
       this._search = "";
@@ -1083,7 +1163,12 @@
       `
       );
     }
+    connectedCallback() {
+      super.connectedCallback();
+      if (this.hasUpdated) this.requestUpdate("hass", null);
+    }
     disconnectedCallback() {
+      this._sync.stop();
       if (this._checkTimer) {
         clearTimeout(this._checkTimer);
         this._checkTimer = null;
@@ -1202,16 +1287,18 @@
       return "None";
     }
     async _boot() {
-      await this._loadAll();
+      await this._sync.start(this.hass);
     }
+    /** True when the roster loaded. What does not load keeps what it had. */
     async _loadAll() {
-      await Promise.all([
+      const [loaded] = await Promise.all([
         this._loadRoster(),
         this._loadActiveEvent(),
         this._loadPosters()
       ]);
       await this._loadTeams();
       await this._loadCatalog();
+      return loaded;
     }
     async _loadTeams() {
       try {
@@ -1221,7 +1308,6 @@
         });
         this._teams = result?.teams ?? [];
       } catch (_) {
-        this._teams = [];
       }
     }
     async _loadCatalog() {
@@ -1243,11 +1329,9 @@
           this._applyCreateDefaults();
         }
       } catch (_) {
-        this._catalog = emptyCatalog();
       }
     }
     async _loadPosters() {
-      this._postersByPlayer = {};
       try {
         const headers = { "cache-control": "no-store" };
         if (this._token()) headers.Authorization = `Bearer ${this._token()}`;
@@ -1276,9 +1360,11 @@
         });
         this._roster = result?.players ?? [];
         if (this._fName.trim()) this._checkName(this._fName);
+        if (this._feedbackMsg.startsWith(ROSTER_ERROR)) this._clearFeedback();
+        return true;
       } catch (err) {
-        this._roster = [];
-        this._feedback("Could not load roster: " + this._formatErr(err), "err");
+        this._feedback(ROSTER_ERROR + this._formatErr(err), "err");
+        return false;
       }
     }
     async _loadActiveEvent() {
@@ -1287,8 +1373,6 @@
         this._activeEventId = result?.active_event_id ?? null;
         this._activeEvent = result?.event ?? null;
       } catch (_) {
-        this._activeEventId = null;
-        this._activeEvent = null;
       }
     }
     _posterCell(player) {
@@ -1734,7 +1818,7 @@
       const html = window.McPanel.html;
       const count = this._roster.length;
       const filtered = this._filteredRoster();
-      const loadFailed = !this.hass || this._feedbackKind === "err" && String(this._feedbackMsg).includes("Could not load roster");
+      const loadFailed = !this.hass || this._feedbackKind === "err" && this._feedbackMsg.startsWith(ROSTER_ERROR);
       return html`
       <div class="wrap">
         <header class="page-header">
