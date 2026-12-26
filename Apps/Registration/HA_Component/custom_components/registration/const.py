@@ -28,7 +28,27 @@ WS_GET_ACTIVE_EVENT = f"{DOMAIN}/get_active_event"
 WS_GET_TEAMS = f"{DOMAIN}/get_teams"
 WS_GET_AFFILIATION_CATALOG = f"{DOMAIN}/get_affiliation_catalog"
 
+# Registration stations (LDNs) — topics are mc/ldn/... Data Node Nexus owns the
+# device itself; Registration owns what it scans and writes.
+MQTT_KIND_LDN = "ldn"
+WS_SUBSCRIBE_STATIONS = f"{DOMAIN}/subscribe_stations"
+WS_START_SESSION = f"{DOMAIN}/start_session"
+WS_END_SESSION = f"{DOMAIN}/end_session"
+WS_ASSIGN_STATION = f"{DOMAIN}/assign_station"
+WS_WRITE_BAND = f"{DOMAIN}/write_band"
+SESSION_LABEL_MAX = 32
+SESSION_STORE = f"{DOMAIN}.sessions"
+SESSION_STORE_VERSION = 1
+# A station tries a band for about a second; the rest is network.
+WRITE_TIMEOUT_S = 10
+
+# Game Master is optional, so its strings are repeated here.
+GAME_MASTER_DOMAIN = "game_master"
+GAME_MASTER_ACTIVE_EVENT_ID = "active_event_id"
+GAME_MASTER_ACTIVE_CHANGED = "game_master_active_event_changed"
+
 # hass.data keys (under DOMAIN)
+STATIONS_KEY = "stations"
 # Event-keyed affiliation catalog: {event_id, categories:[...]} — not MCS durable.
 AFFILIATION_CATALOG_KEY = "affiliation_catalog"
 

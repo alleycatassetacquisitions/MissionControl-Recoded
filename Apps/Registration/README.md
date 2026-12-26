@@ -16,6 +16,8 @@ Home Assistant face of **Master Control Server** for **player roster** managemen
 | Shared HA Helpers | `async_request`, `mc-panel.js` |
 | Master Control Server | Roster + players + teams |
 | Game Master | Active-event cache (read-only); affiliation catalog ownership |
+| HA `mqtt` integration | Registration stations (LDNs). The roster works without it |
+| Data Node Nexus | Optional: station labels. It also sends each station the active event, without which a station refuses to write |
 
 Registration never stores the MCS token in its own config entry.
 
@@ -48,9 +50,27 @@ Register payload: `name` (max 32 characters for device displays) + optional `ema
 | `registration/get_active_event` | Active event from MCS — read-only; name enriched from Game Master's event cache |
 | `registration/get_teams` | Teams for active (or given) event |
 
+| `registration/subscribe_stations` | Stations, desk sessions, and the band at the given `session_id`, sent now and on every change |
+| `registration/start_session` / `end_session` | Start (optional `label`) or end a desk session |
+| `registration/assign_station` | Give a session a `station`, or null. `take: true` takes one another session has |
+| `registration/write_band` | Write `player_code` on the band with that `scan_id`. The outcome arrives on the subscription |
+
 Affiliation catalog: `game_master/get_affiliation_catalog` (includes HA-only `default_affiliation_id` per category).
 
 Event list: `game_master/get_events` (not Registration).
+
+---
+
+## Bands
+
+An operator starts a **desk session**, gives it a station (LDN), and sees the band on its reader as it changes. They can write a four-digit player code to it. `stations.py` holds all of this. Messages: [`docs/rdn_registration.proto`](docs/rdn_registration.proto).
+
+- Sessions exist only in Mission Control. Topics carry the station's node ID, and each desk is sent only its own station's bands.
+- A session has at most one station and a station at most one session. Sessions and their stations survive a Home Assistant restart. Only an operator ends one.
+- A write names the scan the operator was looking at. If the band has changed since, nothing is written.
+- With no answer in 10 seconds, the panel says so. A late answer still counts.
+- **Not built yet:** linking a band to a player on the server, and putting a player on a PDN. Writing only puts the code and the active event on the band.
+- After a Home Assistant restart, a band already on the reader shows only once it is lifted and placed again, until the firmware publishes scans retained.
 
 ---
 
@@ -62,7 +82,8 @@ Sidebar panel (`www/registration/registration-panel.js`):
 - **Register / Edit player** — same form switches mode; Name + Email + affiliation dropdowns (Faction creatable); edit adds Team + Active
 - Create mode prefills category defaults from Game Master when set
 - Roster: Player (name + email), **PDN**, **Team**, Affiliations, **Status**, Created, Poster; **Edit** + **Deactivate**
-- Reads via websocket; writes via HA services only
+- **Band station** — the desk session, its station, the band on the reader, and writing a code. The browser remembers its session across a reload
+- Reads via websocket; player writes via HA services; band commands via websocket
 
 Load order in `configuration.yaml` `frontend.extra_module_url` (panel kit only — full shell order including custom-sidebar is in [`HomeAssist/configuration.yaml`](../../HomeAssist/configuration.yaml)):
 
@@ -78,6 +99,7 @@ HA_Component/
 ├── custom_components/registration/
 │   ├── __init__.py        setup, services (players only), websocket
 │   ├── coordinator.py     polls MCS GET /players
+│   ├── stations.py        desk sessions, band scans and writes (MQTT)
 │   ├── sensor.py          roster count + attributes
 │   ├── config_flow.py     install-only
 │   ├── const.py
@@ -126,6 +148,9 @@ When you rename an identity string, update this section and `const.py` in the sa
 | WS (roster) | `registration/get_roster` | `WS_GET_ROSTER` in `const.py` |
 | WS (active event — read only) | `registration/get_active_event` | `WS_GET_ACTIVE_EVENT` in `const.py` |
 | WS (teams) | `registration/get_teams` | `WS_GET_TEAMS` in `const.py` |
+| MQTT fabric kind (LDN) | `ldn` | `MQTT_KIND_LDN` in `const.py` |
+| WS (stations) | `registration/subscribe_stations`, `start_session`, `end_session`, `assign_station`, `write_band` | `WS_*` in `const.py` |
+| Session storage key | `registration.sessions` | `SESSION_STORE` in `const.py` |
 | Player name max len | `32` | `PLAYER_NAME_MAX_LEN` in `const.py` |
 | Panel url_path | `registration` | bare literal in `HomeAssist/configuration.yaml` |
 | **Note — no event CRUD** | Registration does **not** own events | Event create/edit/set-active → `Game Master`; event list → `game_master/get_events` |

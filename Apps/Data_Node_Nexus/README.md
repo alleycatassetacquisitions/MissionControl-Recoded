@@ -62,6 +62,8 @@ RDNs onboard like FDNs: the first presence message on `mc/rdn/status/{id}` creat
 - `last_report_at` is null for a retained report replayed after an HA restart, because its age is unknown.
 - Page, LED and haptic still target FDNs only.
 
+**LDNs** (registration stations) onboard the same way from `mc/ldn/status/{id}`, as `LDN {id}` and `sensor.data_node_nexus_ldn_{id}_presence`. They are listed under `ldns`.
+
 ---
 
 ## RDN settings
@@ -77,6 +79,7 @@ Admins change RDN settings in the panel, for all RDNs or for one. `rdn_config.py
 - `version` changes with the content. The panel compares it with `config_version` in the node's report to show **Current**, **Out of date** or **Not applied** (version 0).
 - Labels ("Gate A") stay in Mission Control and are not sent.
 - Removing an RDN from the fabric clears its config topic, settings and label.
+- **LDNs** get the same message on `mc/ldn/desired/device/{id}/config`. They have a label and a pinned parent but no freeze, and freezing all RDNs does not affect them. Their settings are stored separately (`data_node_nexus.ldn_config`).
 
 ---
 
@@ -84,16 +87,17 @@ Admins change RDN settings in the panel, for all RDNs or for one. `rdn_config.py
 
 Sidebar panel (`www/data_node_nexus/dnn-panel.js`):
 
-- Sidebar: FDNs, RDNs and Broadcast Groups, with live presence and a search box
+- Sidebar: FDNs, RDNs, LDNs and Broadcast Groups, with live presence and a search box
 - FDN: details, Area and group, then Page / LED / Haptic for that device
 - RDN: connection, health, stability and PDN records from its latest report, Area and group, and its settings
-- Broadcast Group: its FDNs and RDNs, add or remove members, page the group's FDNs
+- LDN: the same as an RDN, without freeze
+- Broadcast Group: its FDNs, RDNs and LDNs, add or remove members, page the group's FDNs
 - All FDNs: page everyone, one player, or a role|NeoCorp filter; LED and haptic for all
 - All RDNs: side-by-side comparison table, and the settings for all RDNs
 - Devices from websocket `data_node_nexus/get_devices` (fabric presence), polled every 5 s
 - Areas and groups through Broadcast Group Controller's websocket and services, which still own them
 - Roster from `registration/get_roster` (Registration SoR)
-- Writes via `hass.callService`, and `data_node_nexus/set_rdn_config` for RDN settings (admin only) — no LAN `fetch`
+- Writes via `hass.callService`, and `data_node_nexus/set_rdn_config` for RDN and LDN settings (admin only) — no LAN `fetch`
 
 ---
 
@@ -170,12 +174,13 @@ When you rename an identity string, update this section and `const.py` in the sa
 | HA domain | `data_node_nexus` | `DOMAIN` in `const.py` |
 | MQTT fabric kind | `dnn` | `MQTT_KIND` in `const.py` |
 | MQTT fabric kind (RDN) | `rdn` | `MQTT_KIND_RDN` in `const.py`; BGC `KIND_RDN`; `_PREFIXED_KINDS` in `fabric.py` |
+| MQTT fabric kind (LDN) | `ldn` | `MQTT_KIND_LDN` in `const.py`; BGC `KIND_LDN`; `_PREFIXED_KINDS` in `fabric.py` |
 | Roster (panel) | `registration/get_roster` | Registration WS — DNN does not own an MCS client |
 | Extra field (MCS token) | `token` | `EXTRA_MCS_TOKEN` in `const.py` |
 | Role values | `hunter`, `bounty`, `unassigned` | `ROLES` tuple in `const.py` — HA aliases only |
 | NeoCorp values | `freelancer`, `helix`, `endline`, `reboot` | `NEOCORPS` tuple in `const.py` |
 | WS namespace | `data_node_nexus/get_devices` | `WS_GET_DEVICES` in `const.py` |
-| WS set RDN settings | `data_node_nexus/set_rdn_config` | `WS_SET_RDN_CONFIG` in `const.py` |
+| WS set RDN / LDN settings | `data_node_nexus/set_rdn_config` | `WS_SET_RDN_CONFIG` in `const.py`; `kind` is `rdn` (default) or `ldn` |
 | Active event changed (HA event) | `game_master_active_event_changed` | `EVENT_ACTIVE_CHANGED` in Game Master, `GAME_MASTER_ACTIVE_CHANGED` here |
 | Panel url_path | `data-node-nexus` | bare literal in `HomeAssist/configuration.yaml` |
 | MQTT topic root | `mc/dnn/cmd/device/…`, `mc/dnn/status/…` | `mc_topic` + `resolve_cmd_segments` in `Shared_HA_Helpers` |

@@ -106,6 +106,29 @@ _SCHEMAS: dict[str, dict[int, tuple[str, str]]] = {
         40: ("frozen", "bool"),
         42: ("pinned_parent", "uint32"),
     },
+    # LDN ↔ HA. SoR is the firmware repo's rdn-registration.proto; see the copy in
+    # Apps/Registration/docs/rdn_registration.proto.
+    "BandScan": {
+        1: ("scan_id", "uint32"),
+        2: ("band_id", "bytes"),
+        3: ("band_code", "string"),
+        4: ("band_event_tag", "bytes"),
+        5: ("pdn_state", "enum:PdnState"),
+        6: ("pdn_mac", "bytes"),
+        7: ("pdn_code", "string"),
+        8: ("band_unreadable", "bool"),
+    },
+    "RegistrationApply": {
+        1: ("scan_id", "uint32"),
+        2: ("player_code", "string"),
+        3: ("write_pdn", "bool"),
+    },
+    "RegistrationResult": {
+        1: ("scan_id", "uint32"),
+        2: ("outcome", "enum:RegistrationResult.Outcome"),
+        3: ("band_id", "bytes"),
+        4: ("player_code", "string"),
+    },
 }
 
 _ENUMS: dict[str, dict[int, str]] = {
@@ -116,6 +139,17 @@ _ENUMS: dict[str, dict[int, str]] = {
         3: "seeking",
         4: "joining",
         5: "child",
+    },
+    "PdnState": {0: "absent", 1: "no_player", 2: "has_player"},
+    "RegistrationResult.Outcome": {
+        0: "unknown",
+        1: "done",
+        2: "band_removed",
+        3: "band_write_failed",
+        4: "pdn_removed",
+        5: "pdn_write_failed",
+        6: "no_event",
+        7: "bad_request",
     },
 }
 

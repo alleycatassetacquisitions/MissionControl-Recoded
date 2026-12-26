@@ -160,7 +160,7 @@ devices = tracker.list_devices()
 
 On unload call `async_stop_presence_tracking(hass, "dnn")`.
 
-Pass `telemetry_parser=` to also read reports on `mc/{kind}/status/{device_id}/pb` (RDNs do). `list_devices()` then includes `telemetry` and `last_report_at`; `telemetry_attributes=` picks the slow-changing fields to show on the entity. `on_presence=` is called with `(device_id, presence)` on every status message, and with `None` when the device is forgotten.
+Pass `telemetry_parser=` to also read reports on `mc/{kind}/status/{device_id}/pb` (RDNs and LDNs do). `list_devices()` then includes `telemetry` and `last_report_at`; `telemetry_attributes=` picks the slow-changing fields to show on the entity. `on_presence=` is called with `(device_id, presence)` on every status message, and with `None` when the device is forgotten.
 
 ### 5. Panel kit (frontend)
 
@@ -292,6 +292,7 @@ When you rename an identity string, update this section and `const.py` in the sa
 | Topic: all / broadcast | `mc/{kind}/cmd/all/…`, `mc/{kind}/cmd/broadcast/{id}/…` | same helper — always `broadcast`, never `zone` |
 | Topic: presence / LWT | `mc/{kind}/status/{device_id}` | `mc_topic(kind, "status", device_id)` |
 | RDN fabric kind | `rdn` | named in DNN `MQTT_KIND_RDN`, BGC `KIND_RDN` |
+| LDN fabric kind | `ldn` | named in DNN `MQTT_KIND_LDN`, BGC `KIND_LDN` |
 | Topic: status report | `mc/{kind}/status/{device_id}/pb` | `TELEMETRY_SEGMENT` in `fabric.py` |
 | Topic: desired state | `mc/{kind}/desired/…` | `mc_topic(kind, "desired", …)` |
 | Presence: online | `online` | `PRESENCE_ONLINE` in `fabric.py` |

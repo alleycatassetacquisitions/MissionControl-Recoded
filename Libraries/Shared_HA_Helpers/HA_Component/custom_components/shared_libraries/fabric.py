@@ -1,6 +1,6 @@
 """MQTT fabric presence — status/LWT → HA devices and presence entities.
 
-Reusable by Data Node Nexus (``dnn`` FDNs, ``rdn`` RDNs) and AlleycatTV (``tv``).
+Reusable by Data Node Nexus (``dnn`` FDNs, ``rdn`` RDNs, ``ldn`` LDNs) and AlleycatTV (``tv``).
 
 Design contracts
 ----------------
@@ -45,7 +45,7 @@ TELEMETRY_SEGMENT = "pb"
 
 # Kinds that share an HA domain with another kind. Their ids are prefixed in HA
 # so RDN "07" and an FDN "07" (both data_node_nexus) stay separate devices.
-_PREFIXED_KINDS = frozenset({"rdn"})
+_PREFIXED_KINDS = frozenset({"rdn", "ldn"})
 
 # payload -> normalised report, or None when it cannot be read
 TelemetryParser = Callable[[bytes | str], dict[str, Any] | None]

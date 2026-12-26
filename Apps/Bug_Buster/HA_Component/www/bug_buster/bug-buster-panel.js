@@ -1084,7 +1084,8 @@ ${item.hex}` : "";
         ["", "All"],
         ["mc/tv/", "AlleycatTV"],
         ["mc/dnn/", "FDN"],
-        ["mc/rdn/", "RDN"]
+        ["mc/rdn/", "RDN"],
+        ["mc/ldn/", "LDN"]
       ];
       this.shadowRoot.innerHTML = `
       <style>@import url("/local/bug_buster/vendor/xterm.css");</style>

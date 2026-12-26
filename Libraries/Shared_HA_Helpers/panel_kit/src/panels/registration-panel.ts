@@ -18,6 +18,8 @@
  *  - registration.register_player (name + email + affiliations)
  *  - registration.update_player / delete_player (soft-deactivate)
  *
+ * Reading and writing bands is its own component: ../shared/band-desk.
+ *
  * Event management (create / edit / set-active) lives on Game Master so
  * registration-desk staff cannot mis-click set-active.
  *
@@ -39,6 +41,7 @@ import {
   isFactionCategory,
   playerAssignmentForCategory,
 } from "../shared/affiliations";
+import "../shared/band-desk";
 import { options, withLayout } from "../shared/layout";
 import { playerRole } from "../shared/players";
 
@@ -1127,6 +1130,10 @@ class RegistrationPanel extends window.McPanel.Base {
           </div>
         </header>
         ${this._statsRow()}
+        <mc-band-desk
+          .hass=${this.hass}
+          .players=${this._livePlayers()}
+        ></mc-band-desk>
         <div class="layout">
           ${this._formCard()}
           <main class="main">

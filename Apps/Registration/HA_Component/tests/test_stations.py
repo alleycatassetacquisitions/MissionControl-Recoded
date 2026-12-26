@@ -1,0 +1,359 @@
+"""Registration stations: desk sessions, band scans and band writes over MQTT."""
+from __future__ import annotations
+
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
+
+from custom_components.registration.const import (
+    DOMAIN,
+    SESSION_STORE,
+    WRITE_TIMEOUT_S,
+)
+from custom_components.registration.stations import StationError, StationManager
+
+EVENT = "0123abcd-4567-89ab-cdef-0123456789ab"
+TAG = bytes.fromhex("0123abcd4567")
+UID = bytes.fromhex("04a1b2c3")
+
+
+def _field(number: int, value: int | bytes) -> bytes:
+    """One protobuf field, encoded here so the codec is not testing itself."""
+
+    def varint(n: int) -> bytes:
+        out = b""
+        while n > 0x7F:
+            out += bytes([n & 0x7F | 0x80])
+            n >>= 7
+        return out + bytes([n])
+
+    if isinstance(value, bytes):
+        return varint(number << 3 | 2) + varint(len(value)) + value
+    return varint(number << 3) + varint(value)
+
+
+def band(scan_id, uid=UID, code=b"", tag=b"", unreadable=0) -> bytes:
+    fields = ((1, scan_id), (2, uid), (3, code), (4, tag), (8, unreadable))
+    return b"".join(_field(n, v) for n, v in fields if v)
+
+
+def outcome(scan_id, code, value) -> bytes:
+    return _field(1, scan_id) + _field(2, value) + _field(3, UID) + _field(4, code)
+
+
+class Desk:
+    """A StationManager with a fake broker."""
+
+    def __init__(self, hass) -> None:
+        self.manager = StationManager(hass)
+        self.handlers = {}
+        self.publish = AsyncMock()
+
+    async def subscribe(self, _hass, kind, *segments, callback, qos, encoding):
+        # HA would drop binary payloads if it tried to decode them as UTF-8.
+        assert (kind, qos, encoding) == ("ldn", 1, None)
+        self.handlers[segments[-1]] = callback
+        return MagicMock()
+
+    def feed(self, suffix, payload):
+        name = suffix.split("/")[-1] if suffix.startswith("reg") else "+"
+        self.handlers[name](
+            SimpleNamespace(topic=f"mc/ldn/{suffix}", payload=payload, retain=False)
+        )
+
+    def online(self, *nodes):
+        for node in nodes:
+            self.feed(f"status/{node}", b"online")
+
+    def scan(self, node, payload):
+        self.feed(f"registration/{node}/scan", payload)
+
+    def result(self, node, payload):
+        self.feed(f"registration/{node}/result", payload)
+
+    async def session(self, node=None) -> str:
+        session_id = await self.manager.async_start_session()
+        if node:
+            await self.manager.async_assign(session_id, node)
+        return session_id
+
+    def view(self, session_id):
+        return self.manager.describe(session_id)["session"]
+
+
+@pytest.fixture
+async def desk(hass, hass_storage):
+    hass.data["game_master"] = {"active_event_id": EVENT}
+    desk = Desk(hass)
+    base = "custom_components.registration.stations."
+    with (
+        patch(base + "async_ensure_mqtt", new=AsyncMock()),
+        patch(base + "async_subscribe", new=desk.subscribe),
+        patch(base + "async_publish", new=desk.publish),
+    ):
+        await desk.manager.async_load()
+        await desk.manager.async_start()
+        yield desk
+        desk.manager.async_stop()
+
+
+async def test_scan_reaches_only_the_desk_with_that_station(desk):
+    desk.online("08", "09")
+    one, two = await desk.session("08"), await desk.session("09")
+    desk.scan("08", band(65537, code=b"0042", tag=TAG))
+    assert desk.view(one)["scan"] == {
+        "scan_id": 65537,
+        "band_id": "04A1B2C3",
+        "player_code": "0042",
+        "current_event": True,
+        "unreadable": False,
+    }
+    assert desk.view(two)["scan"] is None
+    assert "scan" not in str(desk.manager.describe(two)["sessions"])
+
+
+async def test_band_of_another_event_blank_and_unreadable(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(1, code=b"0042", tag=b"\x01" * 6))
+    assert desk.view(session)["scan"]["current_event"] is False
+    desk.scan("08", band(2))
+    assert desk.view(session)["scan"]["player_code"] == ""
+    desk.scan("08", band(3, unreadable=1))
+    assert desk.view(session)["scan"]["unreadable"] is True
+    desk.scan("08", b"\xff\xff")  # not a scan: the last one stands
+    assert desk.view(session)["scan"]["scan_id"] == 3
+
+
+async def test_band_already_there_shows_as_soon_as_the_station_is_assigned(desk):
+    desk.online("08")
+    desk.scan("08", band(5))
+    assert desk.view(await desk.session("08"))["scan"]["scan_id"] == 5
+
+
+async def test_write_goes_to_the_station_and_reports_done(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(65537))
+    await desk.manager.async_write(session, 65537, "0042")
+    call = desk.publish.await_args
+    assert call.args[1:] == ("ldn", "cmd", "device", "08", "registration")
+    # scan_id and code; write_pdn is false, so it is not on the wire.
+    assert call.kwargs == {
+        "payload": bytes.fromhex("0881800412" "04") + b"0042",
+        "qos": 1,
+        "retain": False,
+    }
+    assert desk.view(session)["write"]["state"] == "pending"
+    with pytest.raises(StationError):
+        await desk.manager.async_write(session, 65537, "0043")
+
+    desk.result("08", outcome(65537, b"0042", 1))
+    view = desk.view(session)
+    assert view["write"]["state"] == "done"
+    assert (view["scan"]["player_code"], view["scan"]["current_event"]) == (
+        "0042",
+        True,
+    )
+    # The result stays while the band is lifted and goes with the next band.
+    desk.scan("08", band(65538, uid=b""))
+    assert desk.view(session)["write"]["state"] == "done"
+    desk.scan("08", band(65539))
+    assert desk.view(session)["write"] is None
+
+
+@pytest.mark.parametrize(
+    ("value", "state"),
+    [
+        (2, "band_removed"),
+        (3, "band_write_failed"),
+        (6, "no_event"),
+        (7, "bad_request"),
+        (42, "42"),
+    ],
+)
+async def test_failed_write_leaves_the_band_as_it_was(desk, value, state):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, code=b"0001", tag=TAG))
+    await desk.manager.async_write(session, 9, "0042")
+    desk.result("08", outcome(9, b"0042", value))
+    assert desk.view(session)["write"]["state"] == state
+    assert desk.view(session)["scan"]["player_code"] == "0001"
+
+
+async def test_result_for_something_else_is_ignored(desk):
+    desk.online("08", "09")
+    session = await desk.session("08")
+    desk.scan("08", band(9))
+    await desk.manager.async_write(session, 9, "0042")
+    desk.result("08", outcome(8, b"0042", 1))
+    desk.result("08", outcome(9, b"0041", 1))
+    desk.result("09", outcome(9, b"0042", 1))
+    desk.result("08", b"\xff")
+    assert desk.view(session)["write"]["state"] == "pending"
+
+
+async def test_no_answer_times_out_and_a_late_one_still_counts(hass, desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9))
+    await desk.manager.async_write(session, 9, "0042")
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=WRITE_TIMEOUT_S + 1)
+    )
+    await hass.async_block_till_done()
+    assert desk.view(session)["write"]["state"] == "no_answer"
+    desk.result("08", outcome(9, b"0042", 1))
+    assert desk.view(session)["write"]["state"] == "done"
+
+
+async def test_writes_that_cannot_work_are_refused(desk):
+    session = await desk.session()
+
+    async def refused(scan_id=9, code="0042"):
+        with pytest.raises(StationError):
+            await desk.manager.async_write(session, scan_id, code)
+
+    await refused()  # no station
+    desk.online("08")
+    await desk.manager.async_assign(session, "08")
+    await refused()  # nothing scanned
+    desk.scan("08", band(8, uid=b""))
+    await refused(scan_id=8)  # no band
+    desk.scan("08", band(9))
+    await refused(scan_id=8)  # not the band the operator saw
+    for code in ("42", "00420", "abcd", ""):
+        await refused(code=code)
+    desk.scan("08", band(10, unreadable=1))
+    await refused(scan_id=10)
+    desk.scan("08", band(9))
+    desk.feed("status/08", b"offline")
+    await refused()
+    desk.online("08")
+    await desk.manager.async_end_session(session)
+    await refused()  # ended session
+    desk.publish.assert_not_awaited()
+
+
+async def test_broker_failure_is_not_left_pending(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9))
+    desk.publish.side_effect = HomeAssistantError("broker away")
+    with pytest.raises(HomeAssistantError):
+        await desk.manager.async_write(session, 9, "0042")
+    assert desk.view(session)["write"] is None
+
+
+async def test_a_station_has_one_session_and_can_be_taken(desk):
+    desk.online("08", "09")
+    one, two = await desk.session("08"), await desk.session()
+    with pytest.raises(StationError, match="in use by Desk 1"):
+        await desk.manager.async_assign(two, "08")
+    await desk.manager.async_assign(two, "08", take=True)
+    assert desk.view(one)["station"] is None
+    assert desk.view(two)["station"] == "08"
+    with pytest.raises(StationError):
+        await desk.manager.async_assign(one, "42")  # never seen
+
+
+async def test_swapped_station_goes_quiet(desk):
+    desk.online("08", "09")
+    session = await desk.session("08")
+    await desk.manager.async_assign(session, "09")
+    desk.scan("08", band(1))
+    assert desk.view(session)["scan"] is None
+    desk.scan("09", band(2))
+    assert desk.view(session)["scan"]["scan_id"] == 2
+
+
+async def test_sessions_survive_a_restart(hass, desk, hass_storage):
+    desk.online("08")
+    session = await desk.session("08")
+    after = StationManager(hass)
+    await after.async_load()
+    view = after.describe(session)["session"]
+    assert (view["label"], view["station"], view["presence"]) == (
+        "Desk 1",
+        "08",
+        "unknown",
+    )
+    await desk.manager.async_end_session(session)
+    assert hass_storage[SESSION_STORE]["data"]["sessions"] == {}
+
+
+async def test_removed_station_is_released(hass, desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(1))
+    desk.feed("status/08", b"")
+    await hass.async_block_till_done()
+    assert desk.view(session)["station"] is None
+    assert desk.manager.describe(session)["stations"] == []
+    assert desk.publish.await_args.args[1:] == ("ldn", "registration", "08", "scan")
+    assert desk.publish.await_args.kwargs == {
+        "payload": b"",
+        "qos": 1,
+        "retain": True,
+    }
+
+
+async def test_without_mqtt_registration_still_loads(hass, hass_storage):
+    manager = StationManager(hass)
+    with patch(
+        "custom_components.registration.stations.async_ensure_mqtt",
+        side_effect=HomeAssistantError("no mqtt"),
+    ):
+        await manager.async_start()
+    assert manager.describe(None)["ready"] is False
+
+
+async def test_websocket_pushes_scans_and_runs_commands(hass, desk, hass_ws_client):
+    entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
+    entry.add_to_hass(hass)
+    with (
+        patch(
+            "custom_components.registration._push_central_config", new=AsyncMock()
+        ),
+        patch(
+            "custom_components.registration.coordinator.get_mcs_token",
+            return_value="",
+        ),
+        patch("custom_components.registration.StationManager", return_value=desk.manager),
+        patch.object(desk.manager, "async_start", new=AsyncMock()),
+    ):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        await hass.async_block_till_done()
+    client = await hass_ws_client(hass)
+
+    async def call(kind, **msg):
+        await client.send_json_auto_id({"type": f"registration/{kind}", **msg})
+        return await client.receive_json()
+
+    desk.online("08")
+    session = (await call("start_session"))["result"]["session_id"]
+    assert (await call("assign_station", session_id=session, station="08"))["success"]
+    assert (await call("subscribe_stations", session_id=session))["success"]
+    first = (await client.receive_json())["event"]
+    assert first["session"]["scan"] is None
+    assert first["stations"] == [
+        {"id": "08", "label": "", "presence": "online", "session_id": session}
+    ]
+
+    desk.scan("08", band(9))
+    assert (await client.receive_json())["event"]["session"]["scan"]["scan_id"] == 9
+
+    failed = await call("write_band", session_id=session, scan_id=8, player_code="0042")
+    assert failed["error"]["message"] == "The band on the reader changed. Try again"
+
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    assert not (await call("start_session"))["success"]

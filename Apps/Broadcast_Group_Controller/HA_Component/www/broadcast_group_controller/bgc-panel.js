@@ -418,9 +418,10 @@
   var KINDS = [
     ["tv", "AlleycatTV screens"],
     ["dnn", "FDNs"],
-    ["rdn", "RDNs"]
+    ["rdn", "RDNs"],
+    ["ldn", "LDNs"]
   ];
-  var deviceName = (kind, id) => kind === "dnn" ? `FDN ${id}` : kind === "rdn" ? `RDN ${id}` : id;
+  var deviceName = (kind, id) => kind === "tv" ? id : `${kind === "dnn" ? "FDN" : kind.toUpperCase()} ${id}`;
   var BroadcastGroupControllerPanel = class extends window.McPanel.Base {
     static get properties() {
       return {
@@ -711,7 +712,7 @@ This deletes the HA device and clears retained MQTT so the name can be reused or
     _overview() {
       const html = window.McPanel.html;
       const unassigned = this._devices.filter(
-        (d) => d.kind !== "rdn" && !d.broadcast_group_id
+        (d) => !["rdn", "ldn"].includes(d.kind) && !d.broadcast_group_id
       );
       const offline = this._devices.filter((d) => d.presence !== "online");
       const list = (title, rows, note, none) => html`<section class="card">

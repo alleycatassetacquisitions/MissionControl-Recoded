@@ -1,0 +1,481 @@
+"""Registration stations (LDNs): desk sessions, band scans and band writes.
+
+A desk session ties one operator's desk to one station. The station knows nothing
+about sessions: its topics carry its node id, and this module decides which desk
+sees which station. So a station is swapped, and a desk only sees its own bands,
+without the station taking part.
+
+  mc/ldn/status/{id}                    presence
+  mc/ldn/registration/{id}/scan         BandScan, what is on the reader now
+  mc/ldn/registration/{id}/result       RegistrationResult, how a write went
+  mc/ldn/cmd/device/{id}/registration   RegistrationApply, write this player code
+
+Payloads are plain protobuf (no fabric prefix), as defined by
+docs/rdn_registration.proto.
+"""
+from __future__ import annotations
+
+import logging
+import re
+import secrets
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.event import async_call_later
+from homeassistant.helpers.storage import Store
+
+from custom_components.shared_libraries.fabric import (
+    PRESENCE_ONLINE,
+    parse_presence_payload,
+)
+from custom_components.shared_libraries.mc_codec import (
+    WIRE_MAGIC,
+    decode_message,
+    encode_message,
+)
+from custom_components.shared_libraries.mqtt import (
+    async_ensure_mqtt,
+    async_publish,
+    async_subscribe,
+)
+
+from .const import (
+    DOMAIN,
+    GAME_MASTER_ACTIVE_CHANGED,
+    GAME_MASTER_ACTIVE_EVENT_ID,
+    GAME_MASTER_DOMAIN,
+    MQTT_KIND_LDN,
+    SESSION_STORE,
+    SESSION_STORE_VERSION,
+    STATIONS_KEY,
+    WRITE_TIMEOUT_S,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+# Node ids are 2 to 99, written as two digits.
+_NODE_ID = re.compile(r"0[2-9]|[1-9][0-9]")
+_PLAYER_CODE = re.compile(r"[0-9]{4}")
+
+# A band holds the first 6 bytes of its event's UUID.
+_EVENT_TAG_HEX = 12
+
+# Write states beside the station's own outcomes.
+WRITE_PENDING = "pending"
+WRITE_NO_ANSWER = "no_answer"
+WRITE_DONE = "done"
+
+
+class StationError(ValueError):
+    """The operator asked for something that cannot be done now."""
+
+
+def get_station_manager(hass: HomeAssistant) -> StationManager | None:
+    """Return the running manager, if Registration is loaded."""
+    return hass.data.get(DOMAIN, {}).get(STATIONS_KEY)
+
+
+def _decode(payload: Any, message: str) -> dict[str, Any] | None:
+    """Decode plain protobuf; None when it is not that message."""
+    if not isinstance(payload, bytes):
+        return None
+    try:
+        body = decode_message(WIRE_MAGIC + payload, message, fill_defaults=True)
+    except ValueError:
+        return None
+    # Plain protobuf has no signature. Every real message names its scan.
+    return body if body["scan_id"] else None
+
+
+class StationManager:
+    """Desk sessions, and the last known state of every station."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self.hass = hass
+        self._store: Store[dict[str, Any]] = Store(
+            hass, SESSION_STORE_VERSION, SESSION_STORE
+        )
+        # session id -> {"label", "station"}; station is a node id or None
+        self._sessions: dict[str, dict[str, Any]] = {}
+        # Everything below is keyed by node id and rebuilt from MQTT.
+        self._presence: dict[str, str] = {}
+        self._scans: dict[str, dict[str, Any]] = {}
+        # The last write: session_id, scan_id, player_code, event_tag, state
+        self._writes: dict[str, dict[str, Any]] = {}
+        self._timers: dict[str, Callable[[], None]] = {}
+        self._ready = False
+        self._listeners: set[Callable[[], None]] = set()
+        self._unsubs: list[Callable[[], None]] = []
+
+    # --- Lifecycle ----------------------------------------------------------
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load() or {}
+        self._sessions = data.get("sessions") or {}
+
+    async def _async_save(self) -> None:
+        await self._store.async_save({"sessions": self._sessions})
+
+    async def async_start(self) -> None:
+        """Follow every station. The rest of Registration works without MQTT."""
+        try:
+            await async_ensure_mqtt(self.hass)
+            for segments, handler in (
+                (("status", "+"), self._handle_status),
+                (("registration", "+", "scan"), self._handle_scan),
+                (("registration", "+", "result"), self._handle_result),
+            ):
+                self._unsubs.append(
+                    await async_subscribe(
+                        self.hass,
+                        MQTT_KIND_LDN,
+                        *segments,
+                        callback=handler,
+                        qos=1,
+                        encoding=None,
+                    )
+                )
+        except HomeAssistantError as err:
+            _LOGGER.warning("Registration stations are unavailable: %s", err)
+            return
+
+        @callback
+        def _event_changed(_event: Event) -> None:
+            self._notify()
+
+        self._unsubs.append(
+            self.hass.bus.async_listen(GAME_MASTER_ACTIVE_CHANGED, _event_changed)
+        )
+        self._ready = True
+        self._notify()
+
+    @callback
+    def async_stop(self) -> None:
+        self._ready = False
+        while self._unsubs:
+            self._unsubs.pop()()
+        for cancel in self._timers.values():
+            cancel()
+        self._timers.clear()
+
+    @callback
+    def async_listen(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Call ``listener`` after every change; returns the unsubscribe."""
+        self._listeners.add(listener)
+        return lambda: self._listeners.discard(listener)
+
+    @callback
+    def _notify(self) -> None:
+        for listener in list(self._listeners):
+            listener()
+
+    # --- From the stations --------------------------------------------------
+
+    @staticmethod
+    def _node_of(msg: Any, index: int) -> str | None:
+        parts = msg.topic.split("/")
+        node = parts[index] if len(parts) > index else ""
+        return node if _NODE_ID.fullmatch(node) else None
+
+    @callback
+    def _handle_status(self, msg: Any) -> None:
+        node = self._node_of(msg, 3)
+        if node is None:
+            return
+        if not msg.payload:
+            # Removed from the fabric: its retained presence was cleared.
+            if self._presence.pop(node, None) is not None:
+                self.hass.async_create_task(
+                    self._async_forget(node), "registration forget station"
+                )
+            return
+        self._presence[node] = parse_presence_payload(msg.payload)
+        self._notify()
+
+    async def _async_forget(self, node: str) -> None:
+        """Drop a removed station, its session's hold on it and its last scan."""
+        self._scans.pop(node, None)
+        self._writes.pop(node, None)
+        self._cancel_timer(node)
+        holder = self._holder(node)
+        if holder is not None:
+            self._sessions[holder]["station"] = None
+            await self._async_save()
+        self._notify()
+        try:
+            await async_publish(
+                self.hass,
+                MQTT_KIND_LDN,
+                "registration",
+                node,
+                "scan",
+                payload=b"",
+                qos=1,
+                retain=True,
+            )
+        except HomeAssistantError as err:
+            _LOGGER.warning("LDN %s scan topic not cleared: %s", node, err)
+
+    @callback
+    def _handle_scan(self, msg: Any) -> None:
+        node = self._node_of(msg, 3)
+        if node is None:
+            return
+        if not msg.payload:
+            self._scans.pop(node, None)
+            self._notify()
+            return
+        scan = _decode(msg.payload, "BandScan")
+        if scan is None:
+            _LOGGER.warning("LDN %s sent an unreadable band scan", node)
+            return
+        self._scans[node] = scan
+        write = self._writes.get(node)
+        # A result stays up while the band is lifted, until the next band.
+        if (
+            write is not None
+            and write["state"] != WRITE_PENDING
+            and scan["band_id"]
+            and scan["scan_id"] != write["scan_id"]
+        ):
+            del self._writes[node]
+        self._notify()
+
+    @callback
+    def _handle_result(self, msg: Any) -> None:
+        node = self._node_of(msg, 3)
+        if node is None:
+            return
+        result = _decode(msg.payload, "RegistrationResult")
+        if result is None:
+            _LOGGER.warning("LDN %s sent an unreadable write result", node)
+            return
+        write = self._writes.get(node)
+        # Late answers still count, but only to the write they are for.
+        if (
+            write is None
+            or write["state"] not in (WRITE_PENDING, WRITE_NO_ANSWER)
+            or result["scan_id"] != write["scan_id"]
+            or result["player_code"] != write["player_code"]
+        ):
+            return
+        self._cancel_timer(node)
+        write["state"] = result["outcome"]
+        scan = self._scans.get(node)
+        if (
+            result["outcome"] == WRITE_DONE
+            and scan is not None
+            and scan["scan_id"] == result["scan_id"]
+        ):
+            # The station does not announce a band again after writing it.
+            scan["band_code"] = write["player_code"]
+            scan["band_event_tag"] = write["event_tag"]
+        self._notify()
+
+    def _cancel_timer(self, node: str) -> None:
+        cancel = self._timers.pop(node, None)
+        if cancel is not None:
+            cancel()
+
+    # --- Desk sessions ------------------------------------------------------
+
+    def _holder(self, node: str) -> str | None:
+        """The session that has this station."""
+        for session_id, session in self._sessions.items():
+            if session["station"] == node:
+                return session_id
+        return None
+
+    def _session(self, session_id: str) -> dict[str, Any]:
+        session = self._sessions.get(session_id)
+        if session is None:
+            raise StationError("This session has ended")
+        return session
+
+    async def async_start_session(self, label: str = "") -> str:
+        session_id = secrets.token_hex(4)
+        while session_id in self._sessions:
+            session_id = secrets.token_hex(4)
+        label = label.strip()
+        if not label:
+            used = {session["label"] for session in self._sessions.values()}
+            number = 1
+            while f"Desk {number}" in used:
+                number += 1
+            label = f"Desk {number}"
+        self._sessions[session_id] = {"label": label, "station": None}
+        await self._async_save()
+        self._notify()
+        return session_id
+
+    async def async_end_session(self, session_id: str) -> None:
+        self._session(session_id)
+        del self._sessions[session_id]
+        await self._async_save()
+        self._notify()
+
+    async def async_assign(
+        self, session_id: str, station: str | None, *, take: bool = False
+    ) -> None:
+        """Give a session a station, or none. ``take`` moves one already in use."""
+        session = self._session(session_id)
+        if station is not None:
+            if station not in self._presence:
+                raise StationError(f"LDN {station} is not known")
+            holder = self._holder(station)
+            if holder not in (None, session_id):
+                other = self._sessions[holder]
+                if not take:
+                    raise StationError(
+                        f"LDN {station} is in use by {other['label']}"
+                    )
+                other["station"] = None
+        session["station"] = station
+        await self._async_save()
+        self._notify()
+
+    # --- Writing ------------------------------------------------------------
+
+    async def async_write(
+        self, session_id: str, scan_id: int, player_code: str
+    ) -> None:
+        """Ask the session's station to write a player code on the band."""
+        node = self._session(session_id)["station"]
+        if node is None:
+            raise StationError("Pick a station first")
+        if not _PLAYER_CODE.fullmatch(player_code):
+            raise StationError("A player code is four digits")
+        if self._presence.get(node) != PRESENCE_ONLINE:
+            raise StationError(f"LDN {node} is not online")
+        scan = self._scans.get(node)
+        if scan is None or not scan["band_id"]:
+            raise StationError("There is no band on the reader")
+        # The operator must be writing to the band they were looking at.
+        if scan["scan_id"] != scan_id:
+            raise StationError("The band on the reader changed. Try again")
+        if scan["band_unreadable"]:
+            raise StationError("This band cannot be read. Lift it and place it again")
+        last = self._writes.get(node)
+        if last is not None and last["state"] == WRITE_PENDING:
+            raise StationError("Still writing the last code")
+
+        write = {
+            "session_id": session_id,
+            "scan_id": scan_id,
+            "player_code": player_code,
+            "event_tag": self._event_tag(),
+            "state": WRITE_PENDING,
+        }
+        self._writes[node] = write
+        # Before publishing: the answer can arrive while the publish is awaited.
+        self._timers[node] = async_call_later(
+            self.hass, WRITE_TIMEOUT_S, self._timeout(node, write)
+        )
+        self._notify()
+        payload = encode_message(
+            "RegistrationApply",
+            {"scan_id": scan_id, "player_code": player_code, "write_pdn": False},
+            wire="protobuf",
+        )[len(WIRE_MAGIC) :]
+        try:
+            await async_publish(
+                self.hass,
+                MQTT_KIND_LDN,
+                "cmd",
+                "device",
+                node,
+                "registration",
+                payload=payload,
+                qos=1,
+                # Never retained: it is for the band on the reader right now.
+                retain=False,
+            )
+        except HomeAssistantError:
+            self._cancel_timer(node)
+            self._writes.pop(node, None)
+            self._notify()
+            raise
+
+    def _timeout(self, node: str, write: dict[str, Any]) -> Callable[[Any], None]:
+        @callback
+        def _expired(_now: Any) -> None:
+            self._timers.pop(node, None)
+            if write["state"] == WRITE_PENDING:
+                write["state"] = WRITE_NO_ANSWER
+                self._notify()
+
+        return _expired
+
+    # --- For the panel ------------------------------------------------------
+
+    def _event_tag(self) -> str:
+        """The active event as bands hold it, in hex. Empty: no event."""
+        event_id = self.hass.data.get(GAME_MASTER_DOMAIN, {}).get(
+            GAME_MASTER_ACTIVE_EVENT_ID
+        )
+        try:
+            return uuid.UUID(str(event_id)).hex[:_EVENT_TAG_HEX] if event_id else ""
+        except ValueError:
+            return ""
+
+    def _station_label(self, node: str) -> str:
+        """The name staff gave the station in Data Node Nexus, if it is loaded."""
+        try:
+            from custom_components.data_node_nexus.rdn_config import (
+                get_rdn_config_manager,
+            )
+        except ImportError:
+            return ""
+        manager = get_rdn_config_manager(self.hass, MQTT_KIND_LDN)
+        return manager.describe_node(node)["label"] if manager is not None else ""
+
+    def _describe_scan(self, node: str) -> dict[str, Any] | None:
+        scan = self._scans.get(node)
+        if scan is None:
+            return None
+        tag = scan["band_event_tag"]
+        return {
+            "scan_id": scan["scan_id"],
+            "band_id": scan["band_id"].upper(),
+            "player_code": scan["band_code"],
+            "current_event": bool(tag) and tag == self._event_tag(),
+            "unreadable": scan["band_unreadable"],
+        }
+
+    def describe(self, session_id: str | None) -> dict[str, Any]:
+        """State for one desk. Only its own session carries a band."""
+        result: dict[str, Any] = {
+            "ready": self._ready,
+            "stations": [
+                {
+                    "id": node,
+                    "label": self._station_label(node),
+                    "presence": presence,
+                    "session_id": self._holder(node),
+                }
+                for node, presence in sorted(self._presence.items())
+            ],
+            "sessions": [
+                {"id": sid, **session} for sid, session in self._sessions.items()
+            ],
+            "session": None,
+        }
+        session = self._sessions.get(session_id or "")
+        if session is not None:
+            node = session["station"]
+            write = self._writes.get(node)
+            result["session"] = {
+                "id": session_id,
+                **session,
+                "presence": self._presence.get(node, "unknown") if node else None,
+                "scan": self._describe_scan(node) if node else None,
+                "write": (
+                    {k: write[k] for k in ("scan_id", "player_code", "state")}
+                    if write is not None and write["session_id"] == session_id
+                    else None
+                ),
+            }
+        return result

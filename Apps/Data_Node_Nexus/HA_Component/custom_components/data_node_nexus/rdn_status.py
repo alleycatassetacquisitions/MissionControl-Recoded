@@ -1,4 +1,4 @@
-"""RDN status reports — ``mc/rdn/status/{id}/pb`` → RdnStatus fields.
+"""RDN and LDN status reports — ``mc/{kind}/status/{id}/pb`` → RdnStatus fields.
 
 Reports are protobuf only, as defined by docs/rdn_status.proto (copied from the
 firmware repo).
