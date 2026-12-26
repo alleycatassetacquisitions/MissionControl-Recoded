@@ -3,14 +3,15 @@
  * Band desk — one operator's registration station, inside the Registration panel.
  *
  * Shows the band on the station's reader and the PDN on its cable as they change,
- * and writes a player code to them. The desk session lives in Home Assistant; this browser only remembers
- * which one it is showing, so a reload returns to it.
+ * writes a player to them, and clears a band. The desk session lives in Home Assistant;
+ * this browser only remembers which one it is showing, so a reload returns to it.
  *
  * Websocket (all in Registration):
  *  - registration/subscribe_stations → stations, sessions and this desk's band
- *  - registration/start_session | end_session | assign_station | write_band
+ *  - registration/start_session | end_session | assign_station | write_band | clear_band
  */
 
+import { comboStyles } from "./combo";
 import { options, withLayout } from "./layout";
 import { StaySynced } from "./stay-synced";
 
@@ -43,6 +44,8 @@ export type DeskSession = Session & {
     write_pdn: boolean;
     /** Started by Registration itself, from a band registered in this event. */
     auto: boolean;
+    /** Takes the code off the band; player_code is empty. */
+    clear: boolean;
     state: string;
     error: string;
   } | null;
@@ -62,6 +65,8 @@ export type DeskPlayer = {
 
 const STORAGE_KEY = "mc-registration-session";
 const PLAYER_CODE = /^[0-9]{4}$/;
+/** Choices listed at once; typing narrows them. */
+const MAX_CHOICES = 50;
 
 /** What each write state means to the operator. */
 const FAILURES: Record<string, string> = {
@@ -85,6 +90,13 @@ const PDN_FAILURES: Record<string, string> = {
   pdn_removed: "Not written: the PDN was unplugged. Plug it in again.",
   pdn_write_failed:
     "The PDN did not take the player. Check it is on its Pairing Code screen, then unplug it and plug it in again.",
+};
+
+/** The same, when the band was to be cleared. */
+const CLEAR_FAILURES: Record<string, string> = {
+  band_removed: "Not cleared: the band was lifted too soon. Place it again.",
+  band_write_failed: "The band could not be cleared. Lift it, place it again and check its code.",
+  bad_request: "Not cleared: the station needs newer firmware to clear bands.",
 };
 
 /**
@@ -122,6 +134,9 @@ class BandDesk extends window.McPanel.Base {
       _state: { state: true },
       _sessionId: { state: true },
       _code: { state: true },
+      _query: { state: true },
+      _listOpen: { state: true },
+      _marked: { state: true },
       _busy: { state: true },
     };
   }
@@ -129,7 +144,12 @@ class BandDesk extends window.McPanel.Base {
   declare players: DeskPlayer[];
   declare _state: State | null;
   declare _sessionId: string;
+  /** The code of the player picked from the list; empty while typing. */
   declare _code: string;
+  declare _query: string;
+  declare _listOpen: boolean;
+  /** The choice the arrow keys are on; -1 for none. */
+  declare _marked: number;
   declare _busy: boolean;
   private _unsub: (() => void) | null = null;
   /** Moves on each subscribe, so an answer to an older one is dropped. */
@@ -142,6 +162,9 @@ class BandDesk extends window.McPanel.Base {
     this._state = null;
     this._sessionId = "";
     this._code = "";
+    this._query = "";
+    this._listOpen = false;
+    this._marked = -1;
     this._busy = false;
   }
 
@@ -155,10 +178,21 @@ class BandDesk extends window.McPanel.Base {
           background: none;
           margin-bottom: 20px;
         }
-        select,
-        .code {
+        ${comboStyles()}
+        select {
           width: auto;
           min-width: 150px;
+        }
+        .inline .combo {
+          flex: 1 1 220px;
+        }
+        .combo-menu li {
+          display: flex;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .combo-menu b {
+          font-variant-numeric: tabular-nums;
         }
         .band {
           display: grid;
@@ -258,12 +292,12 @@ class BandDesk extends window.McPanel.Base {
 
   /** Put a code in the box, unless the operator is typing another. */
   offer(code: string) {
-    if (!this._code) this._code = code;
+    if (!this._code && !this._query) this._code = code;
   }
 
   async _open(sessionId: string) {
     this._sessionId = sessionId;
-    this._code = "";
+    this._pick("");
     try {
       localStorage.setItem(STORAGE_KEY, sessionId);
     } catch {
@@ -325,13 +359,84 @@ class BandDesk extends window.McPanel.Base {
   }
 
   async _write(session: DeskSession) {
-    if (!session.scan || !PLAYER_CODE.test(this._code)) return;
+    const code = this._chosen();
+    if (!session.scan || !code) return;
     const done = await this._run("write_band", {
       session_id: session.id,
       scan_id: session.scan.scan_id,
-      player_code: this._code,
+      player_code: code,
     });
-    if (done) this._code = "";
+    if (done) this._pick("");
+  }
+
+  async _clear(session: DeskSession) {
+    const scan = session.scan;
+    if (!scan) return;
+    const name = scan.current_event ? this._playerName(scan.player_code) : "";
+    const who = name ? `${scan.player_code} (${name})` : scan.player_code;
+    if (
+      !window.confirm(
+        `Clear player code ${who} from this band? The player stays on the roster.`
+      )
+    ) {
+      return;
+    }
+    await this._run("clear_band", {
+      session_id: session.id,
+      scan_id: scan.scan_id,
+    });
+  }
+
+  /** Hold this player's code, or nothing, and close the list. */
+  _pick(code: string) {
+    this._code = code;
+    this._query = "";
+    this._listOpen = false;
+    this._marked = -1;
+  }
+
+  /** The code to write: the player picked, or four digits typed in full. */
+  _chosen(): string {
+    const typed = this._query.trim();
+    return this._code || (PLAYER_CODE.test(typed) ? typed : "");
+  }
+
+  /** Players with every typed word in their name or code, by name. */
+  _choices(): DeskPlayer[] {
+    const words = this._query.toLowerCase().split(/[\s·]+/).filter(Boolean);
+    return this.players
+      .filter((p) => {
+        if (!PLAYER_CODE.test(p.pdn_code || "")) return false;
+        const text = `${p.name || ""} ${p.pdn_code}`.toLowerCase();
+        return words.every((word) => text.includes(word));
+      })
+      .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  }
+
+  _onKey(e: KeyboardEvent, choices: DeskPlayer[]) {
+    if (e.key === "Escape") {
+      this._listOpen = false;
+      this._marked = -1;
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      this._listOpen = true;
+      this._marked = Math.max(
+        0,
+        Math.min(choices.length - 1, this._marked + step)
+      );
+      void this.updateComplete.then(() =>
+        this.renderRoot
+          .querySelector(".combo-menu .active")
+          ?.scrollIntoView?.({ block: "nearest" })
+      );
+    } else if (e.key === "Enter" && this._listOpen) {
+      // Enter picks first; only a player already chosen is written.
+      const only = choices.length === 1 && !this._chosen() ? choices[0] : null;
+      const player = choices[this._marked] || only;
+      if (player || !this._chosen()) e.preventDefault();
+      if (player) this._pick(player.pdn_code!);
+    }
   }
 
   /** Codes are per event, so a name is only sure for the active one. */
@@ -386,6 +491,14 @@ class BandDesk extends window.McPanel.Base {
     if (!write) return "";
     // Registration only starts a write for a band that already has the code.
     const pdnOnly = write.auto || !write.write_band;
+    if (write.clear && write.state === "pending") {
+      return html`<p class="hint" role="status">
+        Clearing the band. Keep it on the reader.
+      </p>`;
+    }
+    if (write.clear && write.state === "done") {
+      return html`<p class="ok" role="status">The band is cleared.</p>`;
+    }
     if (write.state === "pending") {
       return html`<p class="hint" role="status">
         Writing ${write.player_code}${pdnOnly ? " to the PDN" : ""}.
@@ -408,6 +521,7 @@ class BandDesk extends window.McPanel.Base {
     }
     return html`<p class="err" role="alert">
       ${write.error ||
+      (write.clear && CLEAR_FAILURES[write.state]) ||
       (pdnOnly && PDN_FAILURES[write.state]) ||
       FAILURES[write.state] ||
       `The write ended as "${write.state}".`}
@@ -416,7 +530,10 @@ class BandDesk extends window.McPanel.Base {
 
   _codeForm(session: DeskSession, button: string) {
     const html = window.McPanel.html;
-    const typed = PLAYER_CODE.test(this._code);
+    const code = this._chosen();
+    const name = this._playerName(code);
+    const matches = this._listOpen ? this._choices() : [];
+    const choices = matches.slice(0, MAX_CHOICES);
     const pending = session.write?.state === "pending";
     const target = !session.scan?.band_id
       ? "the PDN"
@@ -429,32 +546,81 @@ class BandDesk extends window.McPanel.Base {
         void this._write(session);
       }}
     >
-      <label for="code">Player code to write</label>
+      <label for="code">Player to write</label>
       <div class="inline">
-        <input
-          id="code"
-          class="code"
-          type="text"
-          inputmode="numeric"
-          maxlength="4"
-          autocomplete="off"
-          placeholder="Four digits"
-          .value=${this._code}
-          @input=${(e: Event) => {
-            this._code = (e.target as HTMLInputElement).value.trim();
-          }}
-        />
+        <div class="combo">
+          <input
+            id="code"
+            type="text"
+            role="combobox"
+            autocomplete="off"
+            aria-autocomplete="list"
+            aria-controls="players"
+            aria-expanded=${this._listOpen ? "true" : "false"}
+            aria-activedescendant=${this._marked >= 0
+              ? `player-${this._marked}`
+              : ""}
+            placeholder="Search by name or code"
+            .value=${this._code
+              ? [name, this._code].filter(Boolean).join(" · ")
+              : this._query}
+            @focus=${(e: Event) => (e.target as HTMLInputElement).select()}
+            @click=${() => {
+              this._listOpen = true;
+            }}
+            @input=${(e: Event) => {
+              this._pick("");
+              this._query = (e.target as HTMLInputElement).value;
+              this._listOpen = true;
+            }}
+            @keydown=${(e: KeyboardEvent) => this._onKey(e, choices)}
+            @blur=${() => {
+              this._listOpen = false;
+              this._marked = -1;
+            }}
+          />
+          ${this._listOpen
+            ? html`<ul
+                id="players"
+                class="combo-menu"
+                role="listbox"
+                @mousedown=${(e: Event) => e.preventDefault()}
+              >
+                ${choices.map(
+                  (p, i) => html`<li
+                    id=${`player-${i}`}
+                    role="option"
+                    aria-selected=${i === this._marked ? "true" : "false"}
+                    class=${i === this._marked ? "active" : ""}
+                    @click=${() => this._pick(p.pdn_code!)}
+                  >
+                    <span>${p.name || "No name"}</span><b>${p.pdn_code}</b>
+                  </li>`
+                )}
+                ${matches.length > choices.length
+                  ? html`<li class="note">
+                      ${matches.length - choices.length} more. Keep typing.
+                    </li>`
+                  : ""}
+                ${matches.length
+                  ? ""
+                  : html`<li class="note">No active player matches.</li>`}
+              </ul>`
+            : ""}
+        </div>
         <button
           type="submit"
           class="btn-primary"
-          ?disabled=${!typed || pending || this._busy}
+          ?disabled=${!code || pending || this._busy}
         >
           ${button}
         </button>
       </div>
       <p class="hint">
-        ${typed
-          ? this._playerName(this._code) || "No player on the roster has this code."
+        ${code
+          ? name
+            ? `Writes ${name}, player ${code}, to ${target}.`
+            : `No player on the roster has the code ${code}.`
           : `This only writes ${target}. The server does not link bands to players yet.`}
       </p>
       ${this._writeStatus(session)}
@@ -507,6 +673,17 @@ class BandDesk extends window.McPanel.Base {
           <dt>PDN</dt>
           <dd>${this._pdnText(scan)}</dd>
         </dl>
+        ${onBand && scan.pdn_state === "absent"
+          ? html`<button
+              type="button"
+              class="btn-danger"
+              style="margin-top:12px"
+              ?disabled=${session.write?.state === "pending" || this._busy}
+              @click=${() => this._clear(session)}
+            >
+              Clear band
+            </button>`
+          : ""}
       </div>
       ${this._codeForm(session, button)}
     </div>`;

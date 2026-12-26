@@ -8,7 +8,7 @@ without the station taking part.
   mc/ldn/status/{id}                    presence
   mc/ldn/registration/{id}/scan         BandScan, the band and PDN there now
   mc/ldn/registration/{id}/result       RegistrationResult, how a write went
-  mc/ldn/cmd/device/{id}/registration   RegistrationApply, write this player code
+  mc/ldn/cmd/device/{id}/registration   RegistrationApply, write this player or clear the band
 
 Payloads are plain protobuf (no fabric prefix), as defined by
 docs/rdn_registration.proto.
@@ -79,6 +79,7 @@ WRITE_NOT_SENT = "not_sent"
 _BAND_WRITTEN = frozenset({WRITE_DONE, "pdn_removed", "pdn_write_failed"})
 
 # PdnState in BandScan
+PDN_ABSENT = "absent"
 PDN_NO_PLAYER = "no_player"
 PDN_HAS_PLAYER = "has_player"
 
@@ -435,6 +436,18 @@ class StationManager:
             raise StationError("PDN already registered")
         return scan
 
+    def _clearable(self, node: str, scan_id: int) -> dict[str, Any]:
+        """The station's scan, if its band can be cleared now."""
+        scan = self._current_scan(node, scan_id)
+        if not scan["band_id"]:
+            raise StationError("There is no band on the reader")
+        # A PDN next to a registered band is there to be given its player.
+        if scan["pdn_state"] != PDN_ABSENT:
+            raise StationError("Unplug the PDN first")
+        if not scan["band_code"]:
+            raise StationError("This band is already blank")
+        return scan
+
     def _current_scan(self, node: str, scan_id: int) -> dict[str, Any]:
         """The station's scan, if it is the one meant and can be written to."""
         if not self._ready:
@@ -464,6 +477,11 @@ class StationManager:
         """
         node = self._station_of(session_id)
         await self._async_send(node, scan_id, player_code, session_id)
+
+    async def async_clear(self, session_id: str, scan_id: int) -> None:
+        """Ask the session's station to take the player code off the band."""
+        node = self._station_of(session_id)
+        await self._async_send(node, scan_id, "", session_id, clear=True)
 
     @callback
     def _auto_write(self, node: str) -> None:
@@ -523,9 +541,17 @@ class StationManager:
             self._notify()
 
     def _new_write(
-        self, session_id: str | None, scan: dict[str, Any], player_code: str
+        self,
+        session_id: str | None,
+        scan: dict[str, Any],
+        player_code: str,
+        *,
+        clear: bool = False,
     ) -> dict[str, Any]:
-        """A write as it is kept. No session_id: Registration started it itself."""
+        """A write as it is kept. No session_id: Registration started it itself.
+
+        Clearing is a write of no code and no event.
+        """
         return {
             "session_id": session_id,
             "auto": session_id is None,
@@ -534,20 +560,30 @@ class StationManager:
             "player_code": player_code,
             "write_band": bool(scan["band_id"]),
             "write_pdn": scan["pdn_state"] == PDN_NO_PLAYER,
-            "event_tag": self._event_tag(),
+            "clear": clear,
+            "event_tag": "" if clear else self._event_tag(),
             "state": WRITE_PENDING,
             "error": "",
         }
 
     async def _async_send(
-        self, node: str, scan_id: int, player_code: str, session_id: str | None
+        self,
+        node: str,
+        scan_id: int,
+        player_code: str,
+        session_id: str | None,
+        *,
+        clear: bool = False,
     ) -> None:
         """Send one write to a station, with the player when a PDN is to get it."""
-        scan = self._writable(node, scan_id, player_code)
+        if clear:
+            scan = self._clearable(node, scan_id)
+        else:
+            scan = self._writable(node, scan_id, player_code)
         last = self._writes.get(node)
         if last is not None and last["state"] == WRITE_PENDING:
             raise StationError("Still writing the last code")
-        write = self._new_write(session_id, scan, player_code)
+        write = self._new_write(session_id, scan, player_code, clear=clear)
         # Pending from here, so a second write waits while the player is fetched.
         self._writes[node] = write
         self._notify()
@@ -556,6 +592,7 @@ class StationManager:
                 "scan_id": scan_id,
                 "player_code": player_code,
                 "write_pdn": write["write_pdn"],
+                "clear_band": clear,
             }
             if write["write_pdn"]:
                 apply["player"] = (
@@ -682,6 +719,7 @@ class StationManager:
                             "write_band",
                             "write_pdn",
                             "auto",
+                            "clear",
                             "state",
                             "error",
                         )

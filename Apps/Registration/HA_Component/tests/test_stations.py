@@ -255,6 +255,7 @@ async def test_pdn_without_a_player_is_written_too(desk):
         "write_band": True,
         "write_pdn": True,
         "auto": False,
+        "clear": False,
         "state": "pending",
         "error": "",
     }
@@ -340,6 +341,82 @@ async def test_pdn_without_a_band_can_be_written(desk):
 
 
 REGISTERED = {"code": b"0042", "tag": TAG}
+
+
+async def test_clearing_makes_the_band_blank(hass, desk):
+    hass.data["game_master"] = {}  # it needs no event
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, **REGISTERED))
+    await desk.manager.async_clear(session, 9)
+    assert desk.publish.await_args.args[1:] == (
+        "ldn", "cmd", "device", "08", "registration",
+    )
+    # scan_id and clear_band, and no code.
+    assert desk.publish.await_args.kwargs["payload"] == bytes.fromhex("0809" "2801")
+    desk.request.assert_not_awaited()
+    write = desk.view(session)["write"]
+    assert (write["clear"], write["state"]) == (True, "pending")
+    with pytest.raises(StationError, match="Still writing"):
+        await desk.manager.async_clear(session, 9)
+    desk.result("08", outcome(9, b"0042", 1))  # an answer to an older write
+    assert desk.view(session)["write"]["state"] == "pending"
+
+    desk.result("08", outcome(9, b"", 1))
+    view = desk.view(session)
+    assert view["write"]["state"] == "done"
+    assert (view["scan"]["player_code"], view["scan"]["current_event"]) == ("", False)
+    with pytest.raises(StationError, match="already blank"):
+        await desk.manager.async_clear(session, 9)
+
+
+@pytest.mark.parametrize(
+    ("value", "state"), [(2, "band_removed"), (3, "band_write_failed"), (7, "bad_request")]
+)
+async def test_band_that_was_not_cleared_keeps_its_code(desk, value, state):
+    """bad_request is what firmware that cannot clear answers."""
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, **REGISTERED))
+    await desk.manager.async_clear(session, 9)
+    desk.result("08", outcome(9, b"", value))
+    view = desk.view(session)
+    assert view["write"]["state"] == state
+    assert view["scan"]["player_code"] == "0042"
+
+
+@pytest.mark.parametrize(
+    ("scan", "message"),
+    [
+        (band(10, **REGISTERED), "changed"),
+        (band(9), "already blank"),
+        (band(9, unreadable=1), "cannot be read"),
+        (band(9, uid=b""), "no band"),
+        (band(9, uid=b"", pdn=NO_PLAYER), "no band"),
+        (band(9, pdn=HAS_PLAYER, pdn_code=b"0042", **REGISTERED), "Unplug the PDN"),
+    ],
+)
+async def test_only_a_band_with_a_code_and_no_pdn_can_be_cleared(
+    desk, ws, scan, message
+):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", scan)
+    answer = await ws.call("clear_band", session_id=session, scan_id=9)
+    assert message in answer["error"]["message"]
+    desk.publish.assert_not_awaited()
+
+
+async def test_cleared_band_does_not_register_the_next_pdn(hass, desk, ws):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, **REGISTERED))
+    assert (await ws.call("clear_band", session_id=session, scan_id=9))["success"]
+    desk.result("08", outcome(9, b"", 1))
+    desk.publish.reset_mock()
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    await hass.async_block_till_done()
+    desk.publish.assert_not_awaited()
 
 
 async def test_registered_band_gives_the_pdn_its_player(hass, desk):

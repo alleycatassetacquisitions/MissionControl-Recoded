@@ -1,7 +1,8 @@
 // COPY — the SoR is lib/alleycat-server/proto/rdn-registration.proto in the pdn
 // firmware repo. Change it there first, then update this copy and the BandScan,
 // RegistrationApply and RegistrationResult schemas in shared_libraries/mc_codec.py
-// together. Copied from pdn dff23f96 (branch ldn-to-pdn).
+// together. Copied from pdn dff23f96 (branch ldn-to-pdn), plus clear_band, which is
+// proposed here and not in the firmware yet.
 
 syntax = "proto3";
 
@@ -66,6 +67,11 @@ message RegistrationApply {
   // The player, for the PDN: the DevicePlayerResponse body the server gives for
   // GET /device/players/by-pin/{player_code}, byte for byte. Required with write_pdn.
   bytes player = 4;
+
+  // True to make the band blank. player_code, write_pdn and player are then unset, and
+  // no event is needed. Firmware without this field answers OUTCOME_BAD_REQUEST and
+  // leaves the band alone, because the code is not four digits.
+  bool clear_band = 5;
 }
 
 // Station to Mission Control, on mc/ldn/registration/{node}/result: how an

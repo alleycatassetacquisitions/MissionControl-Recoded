@@ -54,6 +54,7 @@ Register payload: `name` (max 32 characters for device displays) + optional `ema
 | `registration/start_session` / `end_session` | Start (optional `label`) or end a desk session |
 | `registration/assign_station` | Give a session a `station`, or null. `take: true` takes one another session has |
 | `registration/write_band` | Write `player_code` on the band with that `scan_id`, and on the PDN if one without a player is plugged in. The outcome arrives on the subscription |
+| `registration/clear_band` | Take the player code off the band with that `scan_id`. Refused while a PDN is plugged in. The outcome arrives on the subscription |
 | `registration/create_and_write` | Create `player` (`name`, `email`, `affiliations`) and write them to the band and PDN of that `scan_id`, or only the PDN with `write_band: false`. Returns `name`, `pdn_code`, and `error` when the write did not start |
 
 Affiliation catalog: `game_master/get_affiliation_catalog` (includes HA-only `default_affiliation_id` per category).
@@ -76,6 +77,8 @@ An operator starts a **desk session**, gives it a station (LDN), and sees the ba
 - For a PDN write, Registration first gets the player from Master Control Server (`GET /device/players/by-pin/{code}`) and sends the bytes to the station unchanged. If the player does not load, is over 1024 bytes, or the band or PDN changes meanwhile, nothing is written.
 - **Create player and assign to PDN** does the next steps for a PDN alone. The reader must be empty, because the station writes any band that is there.
 - **Create player and assign to band and PDN** checks that both are ready, creates the player, then writes the new code to both. Nothing is created when something is missing. If the band or PDN changes meanwhile, the player exists but nothing is written, and the code is left in the Band station box.
+- **Clear band** is offered for a band with a player code while no PDN is plugged in. It sends `clear_band`, which makes the band blank. The player stays on the roster. The station needs firmware with that field; older firmware answers `bad_request` and leaves the band as it was.
+- The player to write is picked by name or code from the active players of this event. Four digits typed in full also work when the roster does not have them.
 - With no answer 10 seconds after sending, the panel says so. A late answer still counts.
 - **Not built yet:** linking a band to a player on the server ([ticket](../../Docs/Server%20Ticket%20-%20Link%20Bands%20to%20Players.md)). Writing puts the code and the active event on the band, and the full player on the PDN.
 - After a Home Assistant restart, a band already on the reader shows only once it is lifted and placed again, until the firmware publishes scans retained.
@@ -158,7 +161,7 @@ When you rename an identity string, update this section and `const.py` in the sa
 | WS (active event — read only) | `registration/get_active_event` | `WS_GET_ACTIVE_EVENT` in `const.py` |
 | WS (teams) | `registration/get_teams` | `WS_GET_TEAMS` in `const.py` |
 | MQTT fabric kind (LDN) | `ldn` | `MQTT_KIND_LDN` in `const.py` |
-| WS (stations) | `registration/subscribe_stations`, `start_session`, `end_session`, `assign_station`, `write_band` | `WS_*` in `const.py` |
+| WS (stations) | `registration/subscribe_stations`, `start_session`, `end_session`, `assign_station`, `write_band`, `clear_band` | `WS_*` in `const.py` |
 | Session storage key | `registration.sessions` | `SESSION_STORE` in `const.py` |
 | Player name max len | `32` | `PLAYER_NAME_MAX_LEN` in `const.py` |
 | Panel url_path | `registration` | bare literal in `HomeAssist/configuration.yaml` |

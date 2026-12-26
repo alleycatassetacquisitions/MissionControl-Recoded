@@ -123,6 +123,7 @@ _SCHEMAS: dict[str, dict[int, tuple[str, str]]] = {
         2: ("player_code", "string"),
         3: ("write_pdn", "bool"),
         4: ("player", "bytes"),
+        5: ("clear_band", "bool"),
     },
     "RegistrationResult": {
         1: ("scan_id", "uint32"),

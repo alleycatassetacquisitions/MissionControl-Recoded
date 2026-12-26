@@ -51,6 +51,7 @@ from .const import (
     SESSION_LABEL_MAX,
     STATIONS_KEY,
     WS_ASSIGN_STATION,
+    WS_CLEAR_BAND,
     WS_CREATE_AND_WRITE,
     WS_END_SESSION,
     WS_GET_ACTIVE_EVENT,
@@ -705,6 +706,25 @@ async def ws_write_band(hass: HomeAssistant, connection, msg) -> None:
 
 @websocket_api.websocket_command(
     {
+        vol.Required("type"): WS_CLEAR_BAND,
+        vol.Required("session_id"): cv.string,
+        # The scan the operator was looking at.
+        vol.Required("scan_id"): vol.All(int, vol.Range(min=1, max=0xFFFFFFFF)),
+    }
+)
+@websocket_api.async_response
+async def ws_clear_band(hass: HomeAssistant, connection, msg) -> None:
+    """Make the band blank. The outcome follows on the subscription."""
+    await _station_command(
+        hass,
+        connection,
+        msg,
+        lambda m: m.async_clear(msg["session_id"], msg["scan_id"]),
+    )
+
+
+@websocket_api.websocket_command(
+    {
         vol.Required("type"): WS_CREATE_AND_WRITE,
         vol.Required("session_id"): cv.string,
         # The scan the operator was looking at.
@@ -768,6 +788,7 @@ def _register_ws(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_end_session)
     websocket_api.async_register_command(hass, ws_assign_station)
     websocket_api.async_register_command(hass, ws_write_band)
+    websocket_api.async_register_command(hass, ws_clear_band)
     websocket_api.async_register_command(hass, ws_create_and_write)
     store["ws_registered"] = True
 

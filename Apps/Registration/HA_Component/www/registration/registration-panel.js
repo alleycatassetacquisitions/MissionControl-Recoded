@@ -120,6 +120,46 @@
     return findChoiceExact(cat?.affiliations || [], cleaned) || null;
   }
 
+  // src/shared/combo.ts
+  function comboStyles() {
+    return window.McPanel.css`
+    .combo {
+      position: relative;
+    }
+    .combo-menu {
+      position: absolute;
+      z-index: 5;
+      left: 0;
+      right: 0;
+      top: calc(100% + 2px);
+      max-height: 220px;
+      overflow-y: auto;
+      margin: 0;
+      padding: 4px 0;
+      list-style: none;
+      background: var(--mc-bg-secondary);
+      border: 1px solid var(--mc-border-input);
+      border-radius: var(--mc-radius-input);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .combo-menu li {
+      padding: 8px 12px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .combo-menu li:hover,
+    .combo-menu li.active {
+      background: color-mix(in srgb, var(--mc-accent) 14%, transparent);
+    }
+    .combo-menu li.note {
+      color: var(--mc-text-secondary);
+      font-size: 12px;
+      cursor: default;
+      background: transparent;
+    }
+  `;
+  }
+
   // src/shared/layout.ts
   var layoutStyles = window.McPanel.css`
   .wrap {
@@ -515,6 +555,7 @@
   // src/shared/band-desk.ts
   var STORAGE_KEY = "mc-registration-session";
   var PLAYER_CODE = /^[0-9]{4}$/;
+  var MAX_CHOICES = 50;
   var FAILURES = {
     no_answer: "The station did not answer. Lift the band, place it again and check its code.",
     band_removed: "Not written: the band was lifted too soon. Place it again.",
@@ -529,6 +570,11 @@
     band_removed: "Not written: a band was placed meanwhile, or the station needs newer firmware.",
     pdn_removed: "Not written: the PDN was unplugged. Plug it in again.",
     pdn_write_failed: "The PDN did not take the player. Check it is on its Pairing Code screen, then unplug it and plug it in again."
+  };
+  var CLEAR_FAILURES = {
+    band_removed: "Not cleared: the band was lifted too soon. Place it again.",
+    band_write_failed: "The band could not be cleared. Lift it, place it again and check its code.",
+    bad_request: "Not cleared: the station needs newer firmware to clear bands."
   };
   function assignBlocker(session, withBand) {
     if (!session) return "Start a session under Band station first.";
@@ -559,6 +605,9 @@
       this._state = null;
       this._sessionId = "";
       this._code = "";
+      this._query = "";
+      this._listOpen = false;
+      this._marked = -1;
       this._busy = false;
     }
     static get properties() {
@@ -568,6 +617,9 @@
         _state: { state: true },
         _sessionId: { state: true },
         _code: { state: true },
+        _query: { state: true },
+        _listOpen: { state: true },
+        _marked: { state: true },
         _busy: { state: true }
       };
     }
@@ -581,10 +633,21 @@
           background: none;
           margin-bottom: 20px;
         }
-        select,
-        .code {
+        ${comboStyles()}
+        select {
           width: auto;
           min-width: 150px;
+        }
+        .inline .combo {
+          flex: 1 1 220px;
+        }
+        .combo-menu li {
+          display: flex;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .combo-menu b {
+          font-variant-numeric: tabular-nums;
         }
         .band {
           display: grid;
@@ -668,11 +731,11 @@
     }
     /** Put a code in the box, unless the operator is typing another. */
     offer(code) {
-      if (!this._code) this._code = code;
+      if (!this._code && !this._query) this._code = code;
     }
     async _open(sessionId) {
       this._sessionId = sessionId;
-      this._code = "";
+      this._pick("");
       try {
         localStorage.setItem(STORAGE_KEY, sessionId);
       } catch {
@@ -725,13 +788,72 @@
       if (!done) select.value = session.station || "";
     }
     async _write(session) {
-      if (!session.scan || !PLAYER_CODE.test(this._code)) return;
+      const code = this._chosen();
+      if (!session.scan || !code) return;
       const done = await this._run("write_band", {
         session_id: session.id,
         scan_id: session.scan.scan_id,
-        player_code: this._code
+        player_code: code
       });
-      if (done) this._code = "";
+      if (done) this._pick("");
+    }
+    async _clear(session) {
+      const scan = session.scan;
+      if (!scan) return;
+      const name = scan.current_event ? this._playerName(scan.player_code) : "";
+      const who = name ? `${scan.player_code} (${name})` : scan.player_code;
+      if (!window.confirm(
+        `Clear player code ${who} from this band? The player stays on the roster.`
+      )) {
+        return;
+      }
+      await this._run("clear_band", {
+        session_id: session.id,
+        scan_id: scan.scan_id
+      });
+    }
+    /** Hold this player's code, or nothing, and close the list. */
+    _pick(code) {
+      this._code = code;
+      this._query = "";
+      this._listOpen = false;
+      this._marked = -1;
+    }
+    /** The code to write: the player picked, or four digits typed in full. */
+    _chosen() {
+      const typed = this._query.trim();
+      return this._code || (PLAYER_CODE.test(typed) ? typed : "");
+    }
+    /** Players with every typed word in their name or code, by name. */
+    _choices() {
+      const words = this._query.toLowerCase().split(/[\s·]+/).filter(Boolean);
+      return this.players.filter((p) => {
+        if (!PLAYER_CODE.test(p.pdn_code || "")) return false;
+        const text = `${p.name || ""} ${p.pdn_code}`.toLowerCase();
+        return words.every((word) => text.includes(word));
+      }).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    }
+    _onKey(e, choices) {
+      if (e.key === "Escape") {
+        this._listOpen = false;
+        this._marked = -1;
+      } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        this._listOpen = true;
+        this._marked = Math.max(
+          0,
+          Math.min(choices.length - 1, this._marked + step)
+        );
+        void this.updateComplete.then(
+          () => this.renderRoot.querySelector(".combo-menu .active")?.scrollIntoView?.({ block: "nearest" })
+        );
+      } else if (e.key === "Enter" && this._listOpen) {
+        const only = choices.length === 1 && !this._chosen() ? choices[0] : null;
+        const player = choices[this._marked] || only;
+        if (player || !this._chosen()) e.preventDefault();
+        if (player) this._pick(player.pdn_code);
+      }
     }
     /** Codes are per event, so a name is only sure for the active one. */
     _playerName(code) {
@@ -773,6 +895,14 @@
       const write = session.write;
       if (!write) return "";
       const pdnOnly = write.auto || !write.write_band;
+      if (write.clear && write.state === "pending") {
+        return html`<p class="hint" role="status">
+        Clearing the band. Keep it on the reader.
+      </p>`;
+      }
+      if (write.clear && write.state === "done") {
+        return html`<p class="ok" role="status">The band is cleared.</p>`;
+      }
       if (write.state === "pending") {
         return html`<p class="hint" role="status">
         Writing ${write.player_code}${pdnOnly ? " to the PDN" : ""}.
@@ -786,12 +916,15 @@
       </p>`;
       }
       return html`<p class="err" role="alert">
-      ${write.error || pdnOnly && PDN_FAILURES[write.state] || FAILURES[write.state] || `The write ended as "${write.state}".`}
+      ${write.error || write.clear && CLEAR_FAILURES[write.state] || pdnOnly && PDN_FAILURES[write.state] || FAILURES[write.state] || `The write ended as "${write.state}".`}
     </p>`;
     }
     _codeForm(session, button) {
       const html = window.McPanel.html;
-      const typed = PLAYER_CODE.test(this._code);
+      const code = this._chosen();
+      const name = this._playerName(code);
+      const matches = this._listOpen ? this._choices() : [];
+      const choices = matches.slice(0, MAX_CHOICES);
       const pending = session.write?.state === "pending";
       const target = !session.scan?.band_id ? "the PDN" : session.scan.pdn_state === "no_player" ? "the band and the PDN" : "the band";
       return html`<form
@@ -800,31 +933,68 @@
         void this._write(session);
       }}
     >
-      <label for="code">Player code to write</label>
+      <label for="code">Player to write</label>
       <div class="inline">
-        <input
-          id="code"
-          class="code"
-          type="text"
-          inputmode="numeric"
-          maxlength="4"
-          autocomplete="off"
-          placeholder="Four digits"
-          .value=${this._code}
-          @input=${(e) => {
-        this._code = e.target.value.trim();
+        <div class="combo">
+          <input
+            id="code"
+            type="text"
+            role="combobox"
+            autocomplete="off"
+            aria-autocomplete="list"
+            aria-controls="players"
+            aria-expanded=${this._listOpen ? "true" : "false"}
+            aria-activedescendant=${this._marked >= 0 ? `player-${this._marked}` : ""}
+            placeholder="Search by name or code"
+            .value=${this._code ? [name, this._code].filter(Boolean).join(" \xB7 ") : this._query}
+            @focus=${(e) => e.target.select()}
+            @click=${() => {
+        this._listOpen = true;
       }}
-        />
+            @input=${(e) => {
+        this._pick("");
+        this._query = e.target.value;
+        this._listOpen = true;
+      }}
+            @keydown=${(e) => this._onKey(e, choices)}
+            @blur=${() => {
+        this._listOpen = false;
+        this._marked = -1;
+      }}
+          />
+          ${this._listOpen ? html`<ul
+                id="players"
+                class="combo-menu"
+                role="listbox"
+                @mousedown=${(e) => e.preventDefault()}
+              >
+                ${choices.map(
+        (p, i) => html`<li
+                    id=${`player-${i}`}
+                    role="option"
+                    aria-selected=${i === this._marked ? "true" : "false"}
+                    class=${i === this._marked ? "active" : ""}
+                    @click=${() => this._pick(p.pdn_code)}
+                  >
+                    <span>${p.name || "No name"}</span><b>${p.pdn_code}</b>
+                  </li>`
+      )}
+                ${matches.length > choices.length ? html`<li class="note">
+                      ${matches.length - choices.length} more. Keep typing.
+                    </li>` : ""}
+                ${matches.length ? "" : html`<li class="note">No active player matches.</li>`}
+              </ul>` : ""}
+        </div>
         <button
           type="submit"
           class="btn-primary"
-          ?disabled=${!typed || pending || this._busy}
+          ?disabled=${!code || pending || this._busy}
         >
           ${button}
         </button>
       </div>
       <p class="hint">
-        ${typed ? this._playerName(this._code) || "No player on the roster has this code." : `This only writes ${target}. The server does not link bands to players yet.`}
+        ${code ? name ? `Writes ${name}, player ${code}, to ${target}.` : `No player on the roster has the code ${code}.` : `This only writes ${target}. The server does not link bands to players yet.`}
       </p>
       ${this._writeStatus(session)}
     </form>`;
@@ -870,6 +1040,15 @@
           <dt>PDN</dt>
           <dd>${this._pdnText(scan)}</dd>
         </dl>
+        ${onBand && scan.pdn_state === "absent" ? html`<button
+              type="button"
+              class="btn-danger"
+              style="margin-top:12px"
+              ?disabled=${session.write?.state === "pending" || this._busy}
+              @click=${() => this._clear(session)}
+            >
+              Clear band
+            </button>` : ""}
       </div>
       ${this._codeForm(session, button)}
     </div>`;
@@ -1039,40 +1218,7 @@
         .name-status.taken {
           color: var(--mc-color-err);
         }
-        .combo {
-          position: relative;
-        }
-        .combo-menu {
-          position: absolute;
-          z-index: 5;
-          left: 0;
-          right: 0;
-          top: calc(100% + 2px);
-          max-height: 220px;
-          overflow-y: auto;
-          margin: 0;
-          padding: 4px 0;
-          list-style: none;
-          background: var(--mc-bg-secondary);
-          border: 1px solid var(--mc-border-input);
-          border-radius: var(--mc-radius-input);
-          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
-        }
-        .combo-menu li {
-          padding: 8px 12px;
-          font-size: 14px;
-          cursor: pointer;
-        }
-        .combo-menu li:hover,
-        .combo-menu li.active {
-          background: color-mix(in srgb, var(--mc-accent) 14%, transparent);
-        }
-        .combo-menu li.note {
-          color: var(--mc-text-secondary);
-          font-size: 12px;
-          cursor: default;
-          background: transparent;
-        }
+        ${comboStyles()}
         .stats {
           display: grid;
           grid-template-columns: 340px minmax(0, 1fr);
