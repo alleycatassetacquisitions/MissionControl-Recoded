@@ -32,7 +32,7 @@ type Station = {
   session_id?: string | null;
 };
 type Session = { id: string; label: string; station: string | null };
-type DeskSession = Session & {
+export type DeskSession = Session & {
   presence: string | null;
   scan: Scan | null;
   write: {
@@ -81,11 +81,30 @@ const FAILURES: Record<string, string> = {
 const PDN_FAILURES: Record<string, string> = {
   no_answer: "The station did not answer. Unplug the PDN and plug it in again.",
   band_removed:
-    "Not written: a band was placed meanwhile, or the station's firmware cannot write a PDN without one yet.",
+    "Not written: a band was placed meanwhile, or the station needs newer firmware.",
   pdn_removed: "Not written: the PDN was unplugged. Plug it in again.",
   pdn_write_failed:
     "The PDN did not take the player. Check it is on its Pairing Code screen, then unplug it and plug it in again.",
 };
+
+/** Why a new player cannot go on this desk's band and PDN now; empty when it can. */
+export function assignBlocker(session: DeskSession | null): string {
+  if (!session) return "Start a session under Band station first.";
+  if (!session.station) return "Pick a station under Band station first.";
+  if (session.presence !== "online") return `LDN ${session.station} is not online.`;
+  if (session.write?.state === "pending") return "Wait for the current write.";
+  const scan = session.scan;
+  const band = Boolean(scan?.band_id);
+  const pdn = scan?.pdn_state === "no_player";
+  if (scan?.unreadable) return "Lift the band and place it again.";
+  if (scan?.pdn_state === "has_player") {
+    return `The PDN already has player ${scan.pdn_code}. Plug in one with no player.`;
+  }
+  if (!band && !pdn) return "Place a band and plug in a PDN.";
+  if (!band) return "Place a band on the reader.";
+  if (!pdn) return "Plug in a PDN on its Pairing Code screen.";
+  return "";
+}
 
 class BandDesk extends window.McPanel.Base {
   static get properties() {
@@ -193,7 +212,7 @@ class BandDesk extends window.McPanel.Base {
     try {
       const unsub = await this.hass!.connection.subscribeMessage(
         (msg) => {
-          if (turn === this._turn) this._state = msg as State;
+          if (turn === this._turn) this._show(msg as State);
         },
         {
           type: "registration/subscribe_stations",
@@ -210,6 +229,28 @@ class BandDesk extends window.McPanel.Base {
       this._feedback("Stations: " + this._errText(err), "err");
       return false;
     }
+  }
+
+  _show(state: State) {
+    const before = this._state?.session?.write;
+    const write = state.session?.write;
+    this._state = state;
+    // A failed write leaves its code in the box, ready to send again.
+    if (
+      write &&
+      !write.auto &&
+      before?.state === "pending" &&
+      write.state !== "pending" &&
+      write.state !== "done"
+    ) {
+      this.offer(write.player_code);
+    }
+    this.dispatchEvent(new CustomEvent("mc-desk", { detail: state.session }));
+  }
+
+  /** Put a code in the box, unless the operator is typing another. */
+  offer(code: string) {
+    if (!this._code) this._code = code;
   }
 
   async _open(sessionId: string) {

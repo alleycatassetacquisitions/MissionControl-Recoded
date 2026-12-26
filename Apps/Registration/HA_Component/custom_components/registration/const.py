@@ -36,6 +36,7 @@ WS_START_SESSION = f"{DOMAIN}/start_session"
 WS_END_SESSION = f"{DOMAIN}/end_session"
 WS_ASSIGN_STATION = f"{DOMAIN}/assign_station"
 WS_WRITE_BAND = f"{DOMAIN}/write_band"
+WS_CREATE_AND_WRITE = f"{DOMAIN}/create_and_write"
 SESSION_LABEL_MAX = 32
 SESSION_STORE = f"{DOMAIN}.sessions"
 SESSION_STORE_VERSION = 1

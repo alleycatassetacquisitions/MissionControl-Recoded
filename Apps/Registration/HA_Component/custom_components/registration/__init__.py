@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -50,6 +51,7 @@ from .const import (
     SESSION_LABEL_MAX,
     STATIONS_KEY,
     WS_ASSIGN_STATION,
+    WS_CREATE_AND_WRITE,
     WS_END_SESSION,
     WS_GET_ACTIVE_EVENT,
     WS_GET_AFFILIATION_CATALOG,
@@ -204,21 +206,21 @@ async def _push_central_config(hass: HomeAssistant) -> None:
         )
 
 
-def _player_payload(service_call: ServiceCall) -> dict[str, Any]:
+def _player_payload(data: Mapping[str, Any]) -> dict[str, Any]:
     """Build MCS player create/update JSON body."""
     payload: dict[str, Any] = {}
-    if "name" in service_call.data and service_call.data.get("name") is not None:
-        name = str(service_call.data.get("name") or "").strip()
+    if "name" in data and data.get("name") is not None:
+        name = str(data.get("name") or "").strip()
         if name:
             if len(name) > PLAYER_NAME_MAX_LEN:
                 raise HomeAssistantError(
                     f"name must be at most {PLAYER_NAME_MAX_LEN} characters"
                 )
             payload["name"] = name
-    if service_call.data.get("clear_email"):
+    if data.get("clear_email"):
         payload["clear_email"] = True
-    elif "email" in service_call.data:
-        email = service_call.data.get("email")
+    elif "email" in data:
+        email = data.get("email")
         if email is None:
             payload["clear_email"] = True
         else:
@@ -227,18 +229,18 @@ def _player_payload(service_call: ServiceCall) -> dict[str, Any]:
                 payload["email"] = email_s
             else:
                 payload["clear_email"] = True
-    if service_call.data.get("clear_team"):
+    if data.get("clear_team"):
         payload["clear_team"] = True
-    elif "team_id" in service_call.data:
-        team_id = service_call.data.get("team_id")
+    elif "team_id" in data:
+        team_id = data.get("team_id")
         if team_id is None or str(team_id).strip() == "":
             payload["clear_team"] = True
         else:
             payload["team_id"] = str(team_id).strip()
-    if "active" in service_call.data and service_call.data.get("active") is not None:
-        payload["active"] = bool(service_call.data["active"])
-    if "affiliations" in service_call.data:
-        raw = service_call.data.get("affiliations")
+    if "active" in data and data.get("active") is not None:
+        payload["active"] = bool(data["active"])
+    if "affiliations" in data:
+        raw = data.get("affiliations")
         if isinstance(raw, dict):
             cleaned: dict[str, str | None] = {}
             for key, value in raw.items():
@@ -390,7 +392,7 @@ def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await _refresh_affiliation_catalog(hass)
 
     async def _handle_register_player(service_call: ServiceCall) -> None:
-        body = _player_payload(service_call)
+        body = _player_payload(service_call.data)
         if not body.get("name"):
             raise HomeAssistantError("name is required")
         await _mcs_request(
@@ -404,7 +406,7 @@ def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     async def _handle_update_player(service_call: ServiceCall) -> None:
         player_id = service_call.data["player_id"]
-        body = _player_payload(service_call)
+        body = _player_payload(service_call.data)
         if not body:
             raise HomeAssistantError(
                 "Supply name, email, team_id, active, or affiliations"
@@ -701,6 +703,50 @@ async def ws_write_band(hass: HomeAssistant, connection, msg) -> None:
     )
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_CREATE_AND_WRITE,
+        vol.Required("session_id"): cv.string,
+        # The scan the operator was looking at.
+        vol.Required("scan_id"): vol.All(int, vol.Range(min=1, max=0xFFFFFFFF)),
+        vol.Required("player"): _PLAYER_WRITE_SCHEMA,
+    }
+)
+@websocket_api.async_response
+async def ws_create_and_write(hass: HomeAssistant, connection, msg) -> None:
+    """Create a player and write them to the desk's band and PDN.
+
+    An error means no player was created, unless the server's answer was lost. Once
+    one is, the result names the player, and its ``error`` says why the write did not
+    start, or is empty.
+    """
+
+    async def _run(manager: StationManager) -> dict[str, str]:
+        manager.check_new_player(msg["session_id"], msg["scan_id"])
+        body = _player_payload(msg["player"])
+        if not body.get("name"):
+            raise HomeAssistantError("name is required")
+        player = await _mcs_request(
+            hass, "POST", "/players", json_body=body, action="register_player"
+        )
+        code = str(player.get("pdn_code") or "") if isinstance(player, dict) else ""
+        error = ""
+        try:
+            if not code:
+                raise StationError("The server did not return a player code")
+            # Again: without its PDN this would go on the band alone.
+            manager.check_new_player(msg["session_id"], msg["scan_id"])
+            await manager.async_write(msg["session_id"], msg["scan_id"], code)
+        except (StationError, HomeAssistantError) as err:
+            error = str(err)
+        coordinator = _coordinator(hass)
+        if coordinator is not None:
+            await coordinator.async_refresh()
+        return {"name": body["name"], "pdn_code": code, "error": error}
+
+    await _station_command(hass, connection, msg, _run)
+
+
 @callback
 def _register_ws(hass: HomeAssistant) -> None:
     store = hass.data.setdefault(DOMAIN, {})
@@ -715,6 +761,7 @@ def _register_ws(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_end_session)
     websocket_api.async_register_command(hass, ws_assign_station)
     websocket_api.async_register_command(hass, ws_write_band)
+    websocket_api.async_register_command(hass, ws_create_and_write)
     store["ws_registered"] = True
 
 

@@ -42,7 +42,7 @@ import {
   isFactionCategory,
   playerAssignmentForCategory,
 } from "../shared/affiliations";
-import "../shared/band-desk";
+import { assignBlocker, type DeskSession } from "../shared/band-desk";
 import { options, withLayout } from "../shared/layout";
 import { playerRole } from "../shared/players";
 
@@ -106,6 +106,8 @@ class RegistrationPanel extends window.McPanel.Base {
       _editId: { state: true },
       _editTeamId: { state: true },
       _editActive: { state: true },
+      _desk: { state: true },
+      _saving: { state: true },
     };
   }
 
@@ -125,6 +127,9 @@ class RegistrationPanel extends window.McPanel.Base {
   declare _editId: string;
   declare _editTeamId: string;
   declare _editActive: boolean;
+  /** This desk's session, as the band station shows it. */
+  declare _desk: DeskSession | null;
+  declare _saving: boolean;
 
   private _checkTimer: ReturnType<typeof setTimeout> | null = null;
   private _factionBlurTimer: ReturnType<typeof setTimeout> | null = null;
@@ -149,6 +154,8 @@ class RegistrationPanel extends window.McPanel.Base {
     this._editId = "";
     this._editTeamId = "";
     this._editActive = true;
+    this._desk = null;
+    this._saving = false;
   }
 
   static get styles() {
@@ -870,7 +877,18 @@ class RegistrationPanel extends window.McPanel.Base {
     }
   }
 
-  async _savePlayer() {
+  /** Create the player; `assign` also writes them to the desk's band and PDN. */
+  async _savePlayer(assign = false) {
+    if (this._saving) return;
+    this._saving = true;
+    try {
+      await this._createPlayer(assign ? this._desk : null);
+    } finally {
+      this._saving = false;
+    }
+  }
+
+  async _createPlayer(desk: DeskSession | null) {
     const payload = this._formPayload();
     if (!payload.name) {
       this._feedback("Enter a name", "warn");
@@ -892,12 +910,47 @@ class RegistrationPanel extends window.McPanel.Base {
       );
       return;
     }
+    const held = desk?.scan?.current_event ? desk.scan.player_code : "";
+    if (held) {
+      const holder = this._livePlayers().find((p) => p.pdn_code === held)?.name;
+      const who = holder ? `${holder} (${held})` : `player ${held}`;
+      if (!window.confirm(`This band is registered to ${who}. Replace it?`)) return;
+    }
     try {
       const affiliations = await this._resolveAffiliationsPayload({
         ...this._fAffByCat,
       });
       if (Object.keys(affiliations).length) {
         payload.affiliations = affiliations;
+      }
+      if (desk?.scan) {
+        const made = await this.hass!.callWS<{
+          name: string;
+          pdn_code: string;
+          error: string;
+        }>({
+          type: "registration/create_and_write",
+          session_id: desk.id,
+          scan_id: desk.scan.scan_id,
+          player: payload,
+        });
+        this._highlightName = made.name;
+        this._clearForm();
+        const who = `Registered ${made.name} — PDN ${made.pdn_code || "unknown"}`;
+        if (made.error) {
+          this._feedback(
+            `${who}, but the band and PDN were not written: ${made.error}. Write the code from Band station.`,
+            "warn"
+          );
+          const station = this.renderRoot.querySelector("mc-band-desk") as
+            | (Element & { offer(code: string): void })
+            | null;
+          station?.offer(made.pdn_code);
+        } else {
+          this._feedback(`${who}. Writing the band and PDN.`, "ok");
+        }
+        await this._loadRoster();
+        return;
       }
       await this.hass!.callService("registration", "register_player", payload);
       this._highlightName = payload.name;
@@ -928,6 +981,7 @@ class RegistrationPanel extends window.McPanel.Base {
     const html = window.McPanel.html;
     const cats = this._catalog.categories || [];
     const editing = Boolean(this._editId);
+    const blocker = assignBlocker(this._desk);
     return html`<section class="card side" aria-label="Player form">
       <div class="event">
         <div class="card-header">Active event</div>
@@ -1015,10 +1069,28 @@ class RegistrationPanel extends window.McPanel.Base {
               <button class="btn-ghost" @click=${() => this._cancelEdit()}>
                 Cancel
               </button>`
-          : html`<button class="btn-primary" @click=${() => this._savePlayer()}>
-              Create player
-            </button>`}
+          : html`<button
+                class="btn-primary"
+                ?disabled=${this._saving}
+                @click=${() => this._savePlayer()}
+              >
+                Create player
+              </button>
+              <button
+                class="btn-primary"
+                ?disabled=${this._saving || Boolean(blocker)}
+                @click=${() => this._savePlayer(true)}
+              >
+                Create player and assign to band and PDN
+              </button>`}
       </div>
+      ${editing
+        ? ""
+        : html`<p class="hint">
+            ${blocker
+              ? `To assign to a band and PDN: ${blocker}`
+              : "The band and PDN are ready."}
+          </p>`}
     </section>`;
   }
 
@@ -1146,6 +1218,9 @@ class RegistrationPanel extends window.McPanel.Base {
         <mc-band-desk
           .hass=${this.hass}
           .players=${this._livePlayers()}
+          @mc-desk=${(e: CustomEvent<DeskSession | null>) => {
+            this._desk = e.detail;
+          }}
         ></mc-band-desk>
         <div class="layout">
           ${this._formCard()}

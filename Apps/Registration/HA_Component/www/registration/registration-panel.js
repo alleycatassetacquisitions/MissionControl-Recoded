@@ -526,10 +526,27 @@
   };
   var PDN_FAILURES = {
     no_answer: "The station did not answer. Unplug the PDN and plug it in again.",
-    band_removed: "Not written: a band was placed meanwhile, or the station's firmware cannot write a PDN without one yet.",
+    band_removed: "Not written: a band was placed meanwhile, or the station needs newer firmware.",
     pdn_removed: "Not written: the PDN was unplugged. Plug it in again.",
     pdn_write_failed: "The PDN did not take the player. Check it is on its Pairing Code screen, then unplug it and plug it in again."
   };
+  function assignBlocker(session) {
+    if (!session) return "Start a session under Band station first.";
+    if (!session.station) return "Pick a station under Band station first.";
+    if (session.presence !== "online") return `LDN ${session.station} is not online.`;
+    if (session.write?.state === "pending") return "Wait for the current write.";
+    const scan = session.scan;
+    const band = Boolean(scan?.band_id);
+    const pdn = scan?.pdn_state === "no_player";
+    if (scan?.unreadable) return "Lift the band and place it again.";
+    if (scan?.pdn_state === "has_player") {
+      return `The PDN already has player ${scan.pdn_code}. Plug in one with no player.`;
+    }
+    if (!band && !pdn) return "Place a band and plug in a PDN.";
+    if (!band) return "Place a band on the reader.";
+    if (!pdn) return "Plug in a PDN on its Pairing Code screen.";
+    return "";
+  }
   var BandDesk = class extends window.McPanel.Base {
     constructor() {
       super();
@@ -622,7 +639,7 @@
       try {
         const unsub = await this.hass.connection.subscribeMessage(
           (msg) => {
-            if (turn === this._turn) this._state = msg;
+            if (turn === this._turn) this._show(msg);
           },
           {
             type: "registration/subscribe_stations",
@@ -638,6 +655,19 @@
         this._feedback("Stations: " + this._errText(err), "err");
         return false;
       }
+    }
+    _show(state) {
+      const before = this._state?.session?.write;
+      const write = state.session?.write;
+      this._state = state;
+      if (write && !write.auto && before?.state === "pending" && write.state !== "pending" && write.state !== "done") {
+        this.offer(write.player_code);
+      }
+      this.dispatchEvent(new CustomEvent("mc-desk", { detail: state.session }));
+    }
+    /** Put a code in the box, unless the operator is typing another. */
+    offer(code) {
+      if (!this._code) this._code = code;
     }
     async _open(sessionId) {
       this._sessionId = sessionId;
@@ -946,6 +976,8 @@
       this._editId = "";
       this._editTeamId = "";
       this._editActive = true;
+      this._desk = null;
+      this._saving = false;
     }
     static get properties() {
       return {
@@ -965,7 +997,9 @@
         _factionOpenId: { state: true },
         _editId: { state: true },
         _editTeamId: { state: true },
-        _editActive: { state: true }
+        _editActive: { state: true },
+        _desk: { state: true },
+        _saving: { state: true }
       };
     }
     static get styles() {
@@ -1591,7 +1625,17 @@
         this._feedback("Deactivate failed: " + this._formatErr(err), "err");
       }
     }
-    async _savePlayer() {
+    /** Create the player; `assign` also writes them to the desk's band and PDN. */
+    async _savePlayer(assign = false) {
+      if (this._saving) return;
+      this._saving = true;
+      try {
+        await this._createPlayer(assign ? this._desk : null);
+      } finally {
+        this._saving = false;
+      }
+    }
+    async _createPlayer(desk) {
       const payload = this._formPayload();
       if (!payload.name) {
         this._feedback("Enter a name", "warn");
@@ -1613,12 +1657,41 @@
         );
         return;
       }
+      const held = desk?.scan?.current_event ? desk.scan.player_code : "";
+      if (held) {
+        const holder = this._livePlayers().find((p) => p.pdn_code === held)?.name;
+        const who = holder ? `${holder} (${held})` : `player ${held}`;
+        if (!window.confirm(`This band is registered to ${who}. Replace it?`)) return;
+      }
       try {
         const affiliations = await this._resolveAffiliationsPayload({
           ...this._fAffByCat
         });
         if (Object.keys(affiliations).length) {
           payload.affiliations = affiliations;
+        }
+        if (desk?.scan) {
+          const made = await this.hass.callWS({
+            type: "registration/create_and_write",
+            session_id: desk.id,
+            scan_id: desk.scan.scan_id,
+            player: payload
+          });
+          this._highlightName = made.name;
+          this._clearForm();
+          const who = `Registered ${made.name} \u2014 PDN ${made.pdn_code || "unknown"}`;
+          if (made.error) {
+            this._feedback(
+              `${who}, but the band and PDN were not written: ${made.error}. Write the code from Band station.`,
+              "warn"
+            );
+            const station = this.renderRoot.querySelector("mc-band-desk");
+            station?.offer(made.pdn_code);
+          } else {
+            this._feedback(`${who}. Writing the band and PDN.`, "ok");
+          }
+          await this._loadRoster();
+          return;
         }
         await this.hass.callService("registration", "register_player", payload);
         this._highlightName = payload.name;
@@ -1646,6 +1719,7 @@
       const html = window.McPanel.html;
       const cats = this._catalog.categories || [];
       const editing = Boolean(this._editId);
+      const blocker = assignBlocker(this._desk);
       return html`<section class="card side" aria-label="Player form">
       <div class="event">
         <div class="card-header">Active event</div>
@@ -1719,10 +1793,24 @@
               </button>
               <button class="btn-ghost" @click=${() => this._cancelEdit()}>
                 Cancel
-              </button>` : html`<button class="btn-primary" @click=${() => this._savePlayer()}>
-              Create player
-            </button>`}
+              </button>` : html`<button
+                class="btn-primary"
+                ?disabled=${this._saving}
+                @click=${() => this._savePlayer()}
+              >
+                Create player
+              </button>
+              <button
+                class="btn-primary"
+                ?disabled=${this._saving || Boolean(blocker)}
+                @click=${() => this._savePlayer(true)}
+              >
+                Create player and assign to band and PDN
+              </button>`}
       </div>
+      ${editing ? "" : html`<p class="hint">
+            ${blocker ? `To assign to a band and PDN: ${blocker}` : "The band and PDN are ready."}
+          </p>`}
     </section>`;
     }
     _rosterRow(p) {
@@ -1834,6 +1922,9 @@
         <mc-band-desk
           .hass=${this.hass}
           .players=${this._livePlayers()}
+          @mc-desk=${(e) => {
+        this._desk = e.detail;
+      }}
         ></mc-band-desk>
         <div class="layout">
           ${this._formCard()}

@@ -395,10 +395,43 @@ class StationManager:
 
     # --- Writing ------------------------------------------------------------
 
+    def _station_of(self, session_id: str) -> str:
+        node = self._session(session_id)["station"]
+        if node is None:
+            raise StationError("Pick a station first")
+        return node
+
+    def check_new_player(self, session_id: str, scan_id: int) -> None:
+        """Raise unless a new player could go on this band and PDN right now.
+
+        Asked before the player is created, so a missing PDN does not leave a
+        player nobody holds.
+        """
+        node = self._station_of(session_id)
+        scan = self._current_scan(node, scan_id)
+        if not scan["band_id"]:
+            raise StationError("There is no band on the reader")
+        if scan["pdn_state"] == PDN_HAS_PLAYER:
+            raise StationError("PDN already registered")
+        if scan["pdn_state"] != PDN_NO_PLAYER:
+            raise StationError("There is no PDN ready")
+        if not self._event_tag():
+            raise StationError("There is no active event")
+        write = self._writes.get(node)
+        if write is not None and write["state"] == WRITE_PENDING:
+            raise StationError("Still writing the last code")
+
     def _writable(self, node: str, scan_id: int, player_code: str) -> dict[str, Any]:
         """The station's scan, if this write can go ahead now."""
         if not _PLAYER_CODE.fullmatch(player_code):
             raise StationError("A player code is four digits")
+        scan = self._current_scan(node, scan_id)
+        if scan["pdn_state"] == PDN_HAS_PLAYER and scan["pdn_code"] != player_code:
+            raise StationError("PDN already registered")
+        return scan
+
+    def _current_scan(self, node: str, scan_id: int) -> dict[str, Any]:
+        """The station's scan, if it is the one meant and can be written to."""
         if not self._ready:
             raise StationError("Stations are unavailable")
         if self._presence.get(node) != PRESENCE_ONLINE:
@@ -414,8 +447,6 @@ class StationManager:
             raise StationError("The band on the reader changed. Try again")
         if scan["band_unreadable"]:
             raise StationError("This band cannot be read. Lift it and place it again")
-        if scan["pdn_state"] == PDN_HAS_PLAYER and scan["pdn_code"] != player_code:
-            raise StationError("PDN already registered")
         return scan
 
     async def async_write(
@@ -426,9 +457,7 @@ class StationManager:
         It goes on the band, if there is one. A PDN without a player gets the whole
         player too, from the server.
         """
-        node = self._session(session_id)["station"]
-        if node is None:
-            raise StationError("Pick a station first")
+        node = self._station_of(session_id)
         await self._async_send(node, scan_id, player_code, session_id)
 
     @callback

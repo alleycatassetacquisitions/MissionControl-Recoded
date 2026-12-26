@@ -647,7 +647,9 @@ async def test_without_mqtt_registration_still_loads(hass, hass_storage):
     assert manager.describe(None)["ready"] is False
 
 
-async def test_websocket_pushes_scans_and_runs_commands(hass, desk, hass_ws_client):
+@pytest.fixture
+async def ws(hass, desk, hass_ws_client):
+    """Registration set up around the desk, and a way to call it."""
     entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
     entry.add_to_hass(hass)
     with (
@@ -669,6 +671,11 @@ async def test_websocket_pushes_scans_and_runs_commands(hass, desk, hass_ws_clie
         await client.send_json_auto_id({"type": f"registration/{kind}", **msg})
         return await client.receive_json()
 
+    yield SimpleNamespace(call=call, client=client, entry=entry)
+
+
+async def test_websocket_pushes_scans_and_runs_commands(hass, desk, ws):
+    call, client, entry = ws.call, ws.client, ws.entry
     desk.online("08")
     session = (await call("start_session"))["result"]["session_id"]
     assert (await call("assign_station", session_id=session, station="08"))["success"]
@@ -687,3 +694,98 @@ async def test_websocket_pushes_scans_and_runs_commands(hass, desk, hass_ws_clie
 
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert not (await call("start_session"))["success"]
+
+
+NEW = {"name": "Alice", "email": "a@example.com"}
+
+
+@pytest.fixture
+def server():
+    """Creates players for Registration; the test sets the answer."""
+    with patch(
+        "custom_components.registration._mcs_request",
+        new=AsyncMock(return_value={"id": "p1", "pdn_code": "0043"}),
+    ) as request:
+        yield request
+
+
+async def test_create_and_write_puts_the_new_code_on_band_and_pdn(desk, ws, server):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    answer = await ws.call("create_and_write", session_id=session, scan_id=9, player=NEW)
+    assert answer["result"] == {"name": "Alice", "pdn_code": "0043", "error": ""}
+    assert server.await_args.args[1:] == ("POST", "/players")
+    assert server.await_args.kwargs["json_body"] == NEW
+    payload = desk.publish.await_args.kwargs["payload"]
+    assert payload.startswith(bytes.fromhex("0809" "1204") + b"0043")
+    assert payload.endswith(PLAYER)
+    write = desk.view(session)["write"]
+    assert (write["write_band"], write["write_pdn"]) == (True, True)
+
+
+@pytest.mark.parametrize(
+    ("scan", "message"),
+    [
+        (band(8, pdn=NO_PLAYER), "band on the reader changed"),
+        (band(9, uid=b"", pdn=NO_PLAYER), "no band"),
+        (band(9), "no PDN"),
+        (band(9, pdn=HAS_PLAYER, pdn_code=b"0001"), "already registered"),
+        (band(9, unreadable=1, pdn=NO_PLAYER), "cannot be read"),
+    ],
+)
+async def test_no_player_is_created_unless_both_are_ready(
+    desk, ws, server, scan, message
+):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", scan)
+    answer = await ws.call("create_and_write", session_id=session, scan_id=9, player=NEW)
+    assert message in answer["error"]["message"]
+    server.assert_not_awaited()
+
+
+async def test_no_player_is_created_without_an_event(hass, desk, ws, server):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    hass.data["game_master"] = {}
+    answer = await ws.call("create_and_write", session_id=session, scan_id=9, player=NEW)
+    assert "no active event" in answer["error"]["message"]
+    server.assert_not_awaited()
+
+
+async def test_player_not_created_writes_nothing(desk, ws, server):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    server.side_effect = HomeAssistantError("name already in use")
+    answer = await ws.call("create_and_write", session_id=session, scan_id=9, player=NEW)
+    assert answer["error"]["message"] == "name already in use"
+    desk.publish.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("scan", "message"),
+    [
+        (band(9), "no PDN"),  # not a band-only write
+        (band(10, pdn=NO_PLAYER), "changed"),
+        (band(9, uid=b"", pdn=NO_PLAYER), "no band"),
+    ],
+)
+async def test_created_player_is_named_when_the_write_cannot_start(
+    desk, ws, server, scan, message
+):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+
+    async def create(*_args, **_kwargs):
+        desk.scan("08", scan)
+        return {"pdn_code": "0043"}
+
+    server.side_effect = create
+    answer = await ws.call("create_and_write", session_id=session, scan_id=9, player=NEW)
+    assert answer["result"]["pdn_code"] == "0043"
+    assert message in answer["result"]["error"]
+    desk.publish.assert_not_awaited()

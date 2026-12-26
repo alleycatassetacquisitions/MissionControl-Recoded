@@ -54,6 +54,7 @@ Register payload: `name` (max 32 characters for device displays) + optional `ema
 | `registration/start_session` / `end_session` | Start (optional `label`) or end a desk session |
 | `registration/assign_station` | Give a session a `station`, or null. `take: true` takes one another session has |
 | `registration/write_band` | Write `player_code` on the band with that `scan_id`, and on the PDN if one without a player is plugged in. The outcome arrives on the subscription |
+| `registration/create_and_write` | Create `player` (`name`, `email`, `affiliations`) and write them to the band and PDN of that `scan_id`. Returns `name`, `pdn_code`, and `error` when the write did not start |
 
 Affiliation catalog: `game_master/get_affiliation_catalog` (includes HA-only `default_affiliation_id` per category).
 
@@ -70,11 +71,12 @@ An operator starts a **desk session**, gives it a station (LDN), and sees the ba
 - A write names the scan the operator was looking at. If the band has changed since, nothing is written.
 - The PDN decides what a write does. With no player it gets the player after the band does. If it already has that code, only the band is written. If it has another player, the write is refused with "PDN already registered". With no PDN, or one still starting up, only the band is written.
 - **A band registered in this event writes the PDN by itself.** When a band holds a code with the active event's tag and a PDN with no player is plugged in, Registration sends that player to the PDN. No operator, panel or desk session is needed. Each pairing is tried once; plugging the PDN in again retries it. The station cannot do this alone, because it has no link to the server and does not store players.
-- **Write PDN only** is offered while a PDN with no player is plugged in and no band is on the reader. It sends the same message with `write_pdn` for the current `scan_id`. Firmware without that support answers `band_removed` and writes nothing.
+- **Write PDN only** is offered while a PDN with no player is plugged in and no band is on the reader. It sends the same message with `write_pdn` for the current `scan_id`. It needs pdn `dff23f96` or later on the station and the PDN; older station firmware answers `band_removed` and writes nothing.
 - When there was a band, `pdn_removed` and `pdn_write_failed` mean it **was** written.
 - For a PDN write, Registration first gets the player from Master Control Server (`GET /device/players/by-pin/{code}`) and sends the bytes to the station unchanged. If the player does not load, is over 1024 bytes, or the band or PDN changes meanwhile, nothing is written.
+- **Create player and assign to band and PDN** checks that both are ready, creates the player, then writes the new code to both. Nothing is created when something is missing. If the band or PDN changes meanwhile, the player exists but nothing is written, and the code is left in the Band station box.
 - With no answer 10 seconds after sending, the panel says so. A late answer still counts.
-- **Not built yet:** linking a band to a player on the server. Writing puts the code and the active event on the band, and the full player on the PDN.
+- **Not built yet:** linking a band to a player on the server ([ticket](../../Docs/Server%20Ticket%20-%20Link%20Bands%20to%20Players.md)). Writing puts the code and the active event on the band, and the full player on the PDN.
 - After a Home Assistant restart, a band already on the reader shows only once it is lifted and placed again, until the firmware publishes scans retained.
 
 ---
