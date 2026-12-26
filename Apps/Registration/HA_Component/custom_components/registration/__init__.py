@@ -710,19 +710,26 @@ async def ws_write_band(hass: HomeAssistant, connection, msg) -> None:
         # The scan the operator was looking at.
         vol.Required("scan_id"): vol.All(int, vol.Range(min=1, max=0xFFFFFFFF)),
         vol.Required("player"): _PLAYER_WRITE_SCHEMA,
+        # False: only the PDN, with no band on the reader.
+        vol.Optional("write_band", default=True): bool,
     }
 )
 @websocket_api.async_response
 async def ws_create_and_write(hass: HomeAssistant, connection, msg) -> None:
-    """Create a player and write them to the desk's band and PDN.
+    """Create a player and write them to the desk's PDN, and its band if asked.
 
     An error means no player was created, unless the server's answer was lost. Once
     one is, the result names the player, and its ``error`` says why the write did not
     start, or is empty.
     """
 
+    def check(manager: StationManager) -> None:
+        manager.check_new_player(
+            msg["session_id"], msg["scan_id"], write_band=msg["write_band"]
+        )
+
     async def _run(manager: StationManager) -> dict[str, str]:
-        manager.check_new_player(msg["session_id"], msg["scan_id"])
+        check(manager)
         body = _player_payload(msg["player"])
         if not body.get("name"):
             raise HomeAssistantError("name is required")
@@ -734,8 +741,8 @@ async def ws_create_and_write(hass: HomeAssistant, connection, msg) -> None:
         try:
             if not code:
                 raise StationError("The server did not return a player code")
-            # Again: without its PDN this would go on the band alone.
-            manager.check_new_player(msg["session_id"], msg["scan_id"])
+            # Again: a write goes to whatever is on the station by now.
+            check(manager)
             await manager.async_write(msg["session_id"], msg["scan_id"], code)
         except (StationError, HomeAssistantError) as err:
             error = str(err)

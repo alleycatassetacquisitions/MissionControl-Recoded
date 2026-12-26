@@ -401,16 +401,21 @@ class StationManager:
             raise StationError("Pick a station first")
         return node
 
-    def check_new_player(self, session_id: str, scan_id: int) -> None:
-        """Raise unless a new player could go on this band and PDN right now.
+    def check_new_player(
+        self, session_id: str, scan_id: int, *, write_band: bool
+    ) -> None:
+        """Raise unless a new player could go on this PDN, and band, right now.
 
         Asked before the player is created, so a missing PDN does not leave a
         player nobody holds.
         """
         node = self._station_of(session_id)
         scan = self._current_scan(node, scan_id)
-        if not scan["band_id"]:
+        if write_band and not scan["band_id"]:
             raise StationError("There is no band on the reader")
+        # The station writes any band that is there.
+        if not write_band and scan["band_id"]:
+            raise StationError("Lift the band off the reader first")
         if scan["pdn_state"] == PDN_HAS_PLAYER:
             raise StationError("PDN already registered")
         if scan["pdn_state"] != PDN_NO_PLAYER:

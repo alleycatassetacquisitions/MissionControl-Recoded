@@ -87,8 +87,14 @@ const PDN_FAILURES: Record<string, string> = {
     "The PDN did not take the player. Check it is on its Pairing Code screen, then unplug it and plug it in again.",
 };
 
-/** Why a new player cannot go on this desk's band and PDN now; empty when it can. */
-export function assignBlocker(session: DeskSession | null): string {
+/**
+ * Why a new player cannot go on this desk's PDN now, with its band or without one;
+ * empty when it can.
+ */
+export function assignBlocker(
+  session: DeskSession | null,
+  withBand: boolean
+): string {
   if (!session) return "Start a session under Band station first.";
   if (!session.station) return "Pick a station under Band station first.";
   if (session.presence !== "online") return `LDN ${session.station} is not online.`;
@@ -96,12 +102,14 @@ export function assignBlocker(session: DeskSession | null): string {
   const scan = session.scan;
   const band = Boolean(scan?.band_id);
   const pdn = scan?.pdn_state === "no_player";
+  // The station writes any band that is there.
+  if (!withBand && band) return "Lift the band off the reader.";
   if (scan?.unreadable) return "Lift the band and place it again.";
   if (scan?.pdn_state === "has_player") {
     return `The PDN already has player ${scan.pdn_code}. Plug in one with no player.`;
   }
-  if (!band && !pdn) return "Place a band and plug in a PDN.";
-  if (!band) return "Place a band on the reader.";
+  if (withBand && !band && !pdn) return "Place a band and plug in a PDN.";
+  if (withBand && !band) return "Place a band on the reader.";
   if (!pdn) return "Plug in a PDN on its Pairing Code screen.";
   return "";
 }

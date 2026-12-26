@@ -745,6 +745,45 @@ async def test_no_player_is_created_unless_both_are_ready(
     server.assert_not_awaited()
 
 
+async def test_create_and_write_for_a_pdn_only(desk, ws, server):
+    desk.online("08")
+    session = await desk.session("08")
+    ask = {"session_id": session, "scan_id": 9, "player": NEW, "write_band": False}
+    for scan, message in (
+        (band(9, pdn=NO_PLAYER), "Lift the band"),
+        (band(9, uid=b""), "no band"),
+        (band(9, uid=b"", pdn=HAS_PLAYER, pdn_code=b"0001"), "no band"),
+    ):
+        desk.scan("08", scan)
+        answer = await ws.call("create_and_write", **ask)
+        assert message in answer["error"]["message"]
+    server.assert_not_awaited()
+
+    desk.scan("08", band(9, uid=b"", pdn=NO_PLAYER))
+    answer = await ws.call("create_and_write", **ask)
+    assert answer["result"] == {"name": "Alice", "pdn_code": "0043", "error": ""}
+    assert desk.publish.await_args.kwargs["payload"].endswith(PLAYER)
+    write = desk.view(session)["write"]
+    assert (write["write_band"], write["write_pdn"]) == (False, True)
+
+
+async def test_band_placed_while_creating_for_a_pdn_is_not_written(desk, ws, server):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, uid=b"", pdn=NO_PLAYER))
+
+    async def create(*_args, **_kwargs):
+        desk.scan("08", band(10, pdn=NO_PLAYER))
+        return {"pdn_code": "0043"}
+
+    server.side_effect = create
+    answer = await ws.call(
+        "create_and_write", session_id=session, scan_id=9, player=NEW, write_band=False
+    )
+    assert "changed" in answer["result"]["error"]
+    desk.publish.assert_not_awaited()
+
+
 async def test_no_player_is_created_without_an_event(hass, desk, ws, server):
     desk.online("08")
     session = await desk.session("08")

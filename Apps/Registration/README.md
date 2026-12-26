@@ -54,7 +54,7 @@ Register payload: `name` (max 32 characters for device displays) + optional `ema
 | `registration/start_session` / `end_session` | Start (optional `label`) or end a desk session |
 | `registration/assign_station` | Give a session a `station`, or null. `take: true` takes one another session has |
 | `registration/write_band` | Write `player_code` on the band with that `scan_id`, and on the PDN if one without a player is plugged in. The outcome arrives on the subscription |
-| `registration/create_and_write` | Create `player` (`name`, `email`, `affiliations`) and write them to the band and PDN of that `scan_id`. Returns `name`, `pdn_code`, and `error` when the write did not start |
+| `registration/create_and_write` | Create `player` (`name`, `email`, `affiliations`) and write them to the band and PDN of that `scan_id`, or only the PDN with `write_band: false`. Returns `name`, `pdn_code`, and `error` when the write did not start |
 
 Affiliation catalog: `game_master/get_affiliation_catalog` (includes HA-only `default_affiliation_id` per category).
 
@@ -74,6 +74,7 @@ An operator starts a **desk session**, gives it a station (LDN), and sees the ba
 - **Write PDN only** is offered while a PDN with no player is plugged in and no band is on the reader. It sends the same message with `write_pdn` for the current `scan_id`. It needs pdn `dff23f96` or later on the station and the PDN; older station firmware answers `band_removed` and writes nothing.
 - When there was a band, `pdn_removed` and `pdn_write_failed` mean it **was** written.
 - For a PDN write, Registration first gets the player from Master Control Server (`GET /device/players/by-pin/{code}`) and sends the bytes to the station unchanged. If the player does not load, is over 1024 bytes, or the band or PDN changes meanwhile, nothing is written.
+- **Create player and assign to PDN** does the next steps for a PDN alone. The reader must be empty, because the station writes any band that is there.
 - **Create player and assign to band and PDN** checks that both are ready, creates the player, then writes the new code to both. Nothing is created when something is missing. If the band or PDN changes meanwhile, the player exists but nothing is written, and the code is left in the Band station box.
 - With no answer 10 seconds after sending, the panel says so. A late answer still counts.
 - **Not built yet:** linking a band to a player on the server ([ticket](../../Docs/Server%20Ticket%20-%20Link%20Bands%20to%20Players.md)). Writing puts the code and the active event on the band, and the full player on the PDN.

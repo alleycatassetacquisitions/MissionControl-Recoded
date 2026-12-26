@@ -530,7 +530,7 @@
     pdn_removed: "Not written: the PDN was unplugged. Plug it in again.",
     pdn_write_failed: "The PDN did not take the player. Check it is on its Pairing Code screen, then unplug it and plug it in again."
   };
-  function assignBlocker(session) {
+  function assignBlocker(session, withBand) {
     if (!session) return "Start a session under Band station first.";
     if (!session.station) return "Pick a station under Band station first.";
     if (session.presence !== "online") return `LDN ${session.station} is not online.`;
@@ -538,12 +538,13 @@
     const scan = session.scan;
     const band = Boolean(scan?.band_id);
     const pdn = scan?.pdn_state === "no_player";
+    if (!withBand && band) return "Lift the band off the reader.";
     if (scan?.unreadable) return "Lift the band and place it again.";
     if (scan?.pdn_state === "has_player") {
       return `The PDN already has player ${scan.pdn_code}. Plug in one with no player.`;
     }
-    if (!band && !pdn) return "Place a band and plug in a PDN.";
-    if (!band) return "Place a band on the reader.";
+    if (withBand && !band && !pdn) return "Place a band and plug in a PDN.";
+    if (withBand && !band) return "Place a band on the reader.";
     if (!pdn) return "Plug in a PDN on its Pairing Code screen.";
     return "";
   }
@@ -1625,17 +1626,17 @@
         this._feedback("Deactivate failed: " + this._formatErr(err), "err");
       }
     }
-    /** Create the player; `assign` also writes them to the desk's band and PDN. */
-    async _savePlayer(assign = false) {
+    /** Create the player; `assign` also writes them to what is on the desk. */
+    async _savePlayer(assign = "") {
       if (this._saving) return;
       this._saving = true;
       try {
-        await this._createPlayer(assign ? this._desk : null);
+        await this._createPlayer(assign ? this._desk : null, assign);
       } finally {
         this._saving = false;
       }
     }
-    async _createPlayer(desk) {
+    async _createPlayer(desk, target) {
       const payload = this._formPayload();
       if (!payload.name) {
         this._feedback("Enter a name", "warn");
@@ -1675,20 +1676,21 @@
             type: "registration/create_and_write",
             session_id: desk.id,
             scan_id: desk.scan.scan_id,
-            player: payload
+            player: payload,
+            write_band: target !== "PDN"
           });
           this._highlightName = made.name;
           this._clearForm();
           const who = `Registered ${made.name} \u2014 PDN ${made.pdn_code || "unknown"}`;
           if (made.error) {
             this._feedback(
-              `${who}, but the band and PDN were not written: ${made.error}. Write the code from Band station.`,
+              `${who}, but not written to the ${target}: ${made.error}. Write the code from Band station.`,
               "warn"
             );
             const station = this.renderRoot.querySelector("mc-band-desk");
             station?.offer(made.pdn_code);
           } else {
-            this._feedback(`${who}. Writing the band and PDN.`, "ok");
+            this._feedback(`${who}. Writing the ${target}.`, "ok");
           }
           await this._loadRoster();
           return;
@@ -1719,7 +1721,8 @@
       const html = window.McPanel.html;
       const cats = this._catalog.categories || [];
       const editing = Boolean(this._editId);
-      const blocker = assignBlocker(this._desk);
+      const blocker = assignBlocker(this._desk, true);
+      const pdnBlocker = assignBlocker(this._desk, false);
       return html`<section class="card side" aria-label="Player form">
       <div class="event">
         <div class="card-header">Active event</div>
@@ -1803,13 +1806,20 @@
               <button
                 class="btn-primary"
                 ?disabled=${this._saving || Boolean(blocker)}
-                @click=${() => this._savePlayer(true)}
+                @click=${() => this._savePlayer("band and PDN")}
               >
                 Create player and assign to band and PDN
+              </button>
+              <button
+                class="btn-primary"
+                ?disabled=${this._saving || Boolean(pdnBlocker)}
+                @click=${() => this._savePlayer("PDN")}
+              >
+                Create player and assign to PDN
               </button>`}
       </div>
       ${editing ? "" : html`<p class="hint">
-            ${blocker ? `To assign to a band and PDN: ${blocker}` : "The band and PDN are ready."}
+            ${blocker && blocker === pdnBlocker ? `To assign: ${blocker}` : !blocker ? "The band and PDN are ready. For the PDN only, lift the band." : pdnBlocker ? `For a band and PDN: ${blocker} For a PDN only: ${pdnBlocker}` : `The PDN is ready. For a band too: ${blocker}`}
           </p>`}
     </section>`;
     }

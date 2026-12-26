@@ -877,18 +877,18 @@ class RegistrationPanel extends window.McPanel.Base {
     }
   }
 
-  /** Create the player; `assign` also writes them to the desk's band and PDN. */
-  async _savePlayer(assign = false) {
+  /** Create the player; `assign` also writes them to what is on the desk. */
+  async _savePlayer(assign: "" | "PDN" | "band and PDN" = "") {
     if (this._saving) return;
     this._saving = true;
     try {
-      await this._createPlayer(assign ? this._desk : null);
+      await this._createPlayer(assign ? this._desk : null, assign);
     } finally {
       this._saving = false;
     }
   }
 
-  async _createPlayer(desk: DeskSession | null) {
+  async _createPlayer(desk: DeskSession | null, target: string) {
     const payload = this._formPayload();
     if (!payload.name) {
       this._feedback("Enter a name", "warn");
@@ -933,13 +933,14 @@ class RegistrationPanel extends window.McPanel.Base {
           session_id: desk.id,
           scan_id: desk.scan.scan_id,
           player: payload,
+          write_band: target !== "PDN",
         });
         this._highlightName = made.name;
         this._clearForm();
         const who = `Registered ${made.name} — PDN ${made.pdn_code || "unknown"}`;
         if (made.error) {
           this._feedback(
-            `${who}, but the band and PDN were not written: ${made.error}. Write the code from Band station.`,
+            `${who}, but not written to the ${target}: ${made.error}. Write the code from Band station.`,
             "warn"
           );
           const station = this.renderRoot.querySelector("mc-band-desk") as
@@ -947,7 +948,7 @@ class RegistrationPanel extends window.McPanel.Base {
             | null;
           station?.offer(made.pdn_code);
         } else {
-          this._feedback(`${who}. Writing the band and PDN.`, "ok");
+          this._feedback(`${who}. Writing the ${target}.`, "ok");
         }
         await this._loadRoster();
         return;
@@ -981,7 +982,8 @@ class RegistrationPanel extends window.McPanel.Base {
     const html = window.McPanel.html;
     const cats = this._catalog.categories || [];
     const editing = Boolean(this._editId);
-    const blocker = assignBlocker(this._desk);
+    const blocker = assignBlocker(this._desk, true);
+    const pdnBlocker = assignBlocker(this._desk, false);
     return html`<section class="card side" aria-label="Player form">
       <div class="event">
         <div class="card-header">Active event</div>
@@ -1079,17 +1081,28 @@ class RegistrationPanel extends window.McPanel.Base {
               <button
                 class="btn-primary"
                 ?disabled=${this._saving || Boolean(blocker)}
-                @click=${() => this._savePlayer(true)}
+                @click=${() => this._savePlayer("band and PDN")}
               >
                 Create player and assign to band and PDN
+              </button>
+              <button
+                class="btn-primary"
+                ?disabled=${this._saving || Boolean(pdnBlocker)}
+                @click=${() => this._savePlayer("PDN")}
+              >
+                Create player and assign to PDN
               </button>`}
       </div>
       ${editing
         ? ""
         : html`<p class="hint">
-            ${blocker
-              ? `To assign to a band and PDN: ${blocker}`
-              : "The band and PDN are ready."}
+            ${blocker && blocker === pdnBlocker
+              ? `To assign: ${blocker}`
+              : !blocker
+                ? "The band and PDN are ready. For the PDN only, lift the band."
+                : pdnBlocker
+                  ? `For a band and PDN: ${blocker} For a PDN only: ${pdnBlocker}`
+                  : `The PDN is ready. For a band too: ${blocker}`}
           </p>`}
     </section>`;
   }
