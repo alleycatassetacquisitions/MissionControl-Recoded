@@ -10,6 +10,10 @@ pytest==9.0.3
 pytest-homeassistant-custom-component==0.13.346
 pytest-cov==7.1.0
 
+# Not pinned by the package above; newer releases break its fixtures.
+# Match the version in HA's homeassistant/package_constraints.txt.
+habluetooth==6.26.5
+
 # Phase 4 — MCS server test client (FastAPI + httpx).
 # MCS dependencies are also installed in CI via:
 #   pip install "Apps/Master_Control_Server/Server_Component[test]"
