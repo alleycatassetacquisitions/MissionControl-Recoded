@@ -68,7 +68,7 @@ const FAILURES: Record<string, string> = {
   pdn_removed:
     "The band is written, but the PDN was unplugged. Plug it in and write again.",
   pdn_write_failed:
-    "The band is written, but the PDN did not take the code. Check it is on its Pairing Code screen and write again.",
+    "The band is written, but the PDN did not take the player. Check it is on its Pairing Code screen and write again.",
 };
 
 class BandDesk extends window.McPanel.Base {

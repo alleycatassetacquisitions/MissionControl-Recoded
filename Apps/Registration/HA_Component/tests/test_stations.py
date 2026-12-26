@@ -1,11 +1,13 @@
 """Registration stations: desk sessions, band scans and band writes over MQTT."""
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from aiohttp import ClientError
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -16,7 +18,6 @@ from pytest_homeassistant_custom_component.common import (
 from custom_components.registration.const import (
     DOMAIN,
     SESSION_STORE,
-    WRITE_PDN_TIMEOUT_S,
     WRITE_TIMEOUT_S,
 )
 from custom_components.registration.stations import StationError, StationManager
@@ -26,6 +27,8 @@ TAG = bytes.fromhex("0123abcd4567")
 UID = bytes.fromhex("04a1b2c3")
 MAC = bytes.fromhex("a0b1c2d3e4f5")
 NO_PLAYER, HAS_PLAYER = 1, 2
+# Not text and not valid protobuf: decoding it on the way would show.
+PLAYER = b"\x0a\x04\xff\x00\r\n0042\x80"
 
 
 def _field(number: int, value: int | bytes) -> bytes:
@@ -70,6 +73,15 @@ class Desk:
         self.manager = StationManager(hass)
         self.handlers = {}
         self.publish = AsyncMock()
+        self.request = AsyncMock()
+        self.server(200, PLAYER)
+
+    def server(self, status, body):
+        """What Master Control Server answers; a status of None is no answer."""
+        response = MagicMock(status=status)
+        response.read = AsyncMock(return_value=body)
+        response.json = AsyncMock(side_effect=lambda: json.loads(body))
+        self.request.return_value = response if status else None
 
     async def subscribe(self, _hass, kind, *segments, callback, qos, encoding):
         # HA would drop binary payloads if it tried to decode them as UTF-8.
@@ -112,6 +124,8 @@ async def desk(hass, hass_storage):
         patch(base + "async_ensure_mqtt", new=AsyncMock()),
         patch(base + "async_subscribe", new=desk.subscribe),
         patch(base + "async_publish", new=desk.publish),
+        patch(base + "async_request", new=desk.request),
+        patch(base + "get_mcs_token", return_value="token"),
     ):
         await desk.manager.async_load()
         await desk.manager.async_start()
@@ -169,6 +183,7 @@ async def test_write_goes_to_the_station_and_reports_done(desk):
         "qos": 1,
         "retain": False,
     }
+    desk.request.assert_not_awaited()
     assert desk.view(session)["write"]["state"] == "pending"
     with pytest.raises(StationError):
         await desk.manager.async_write(session, 65537, "0043")
@@ -219,8 +234,21 @@ async def test_pdn_without_a_player_is_written_too(desk):
     )
     await desk.manager.async_write(session, 9, "0042")
     assert desk.publish.await_args.kwargs["payload"] == (
-        bytes.fromhex("0809" "1204") + b"0042" + bytes.fromhex("1801")
+        bytes.fromhex("0809" "1204")
+        + b"0042"
+        + bytes.fromhex("1801" "22")
+        + bytes([len(PLAYER)])
+        + PLAYER
     )
+    assert desk.request.await_args.args[1:] == (
+        "master_control_server",
+        "GET",
+        "/device/players/by-pin/0042",
+    )
+    assert desk.request.await_args.kwargs["token"] == "token"
+    assert desk.request.await_args.kwargs["headers"] == {
+        "Accept": "application/protobuf"
+    }
     assert desk.view(session)["write"] == {
         "scan_id": 9,
         "player_code": "0042",
@@ -248,6 +276,7 @@ async def test_pdn_that_already_has_the_code_gets_a_band_only_write(desk):
         bytes.fromhex("0809" "1204") + b"0042"
     )
     assert desk.view(session)["write"]["write_pdn"] is False
+    desk.request.assert_not_awaited()
 
 
 @pytest.mark.parametrize(
@@ -310,22 +339,74 @@ async def test_no_answer_times_out_and_a_late_one_still_counts(hass, desk):
     assert desk.view(session)["write"]["state"] == "done"
 
 
-async def test_pdn_write_is_given_longer(hass, desk):
+@pytest.mark.parametrize(
+    ("status", "body", "message"),
+    [
+        (404, b'{"detail": "No player has the code 0042."}', "No player has the code"),
+        (502, b"<html>", "HTTP 502"),
+        (200, b"", "empty player"),
+        (200, b"x" * 1025, "too big"),
+        (None, b"", "did not answer"),
+    ],
+)
+async def test_without_the_player_nothing_is_written(desk, status, body, message):
     desk.online("08")
     session = await desk.session("08")
     desk.scan("08", band(9, pdn=NO_PLAYER))
+    desk.server(status, body)
+    with pytest.raises(StationError, match=message):
+        await desk.manager.async_write(session, 9, "0042")
+    desk.publish.assert_not_awaited()
+    assert desk.view(session)["write"] is None
+    # The station is free again, and the largest player still fits.
+    desk.server(200, b"x" * 1024)
     await desk.manager.async_write(session, 9, "0042")
+    assert desk.publish.await_args.kwargs["payload"].endswith(b"x" * 1024)
 
-    async def after(seconds):
-        async_fire_time_changed(hass, dt_util.utcnow() + timedelta(seconds=seconds))
-        await hass.async_block_till_done()
-        return desk.view(session)["write"]["state"]
 
-    # Past the band's limit and the station's 15 seconds for the PDN.
-    assert await after(WRITE_PDN_TIMEOUT_S - 5) == "pending"
-    assert await after(WRITE_PDN_TIMEOUT_S + 1) == "no_answer"
-    desk.result("08", outcome(9, b"0042", 1))
-    assert desk.view(session)["write"]["state"] == "done"
+async def test_connection_lost_while_the_player_loads(desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    desk.request.return_value.read.side_effect = ClientError
+    with pytest.raises(StationError, match="did not load"):
+        await desk.manager.async_write(session, 9, "0042")
+    desk.publish.assert_not_awaited()
+    assert desk.view(session)["write"] is None
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (lambda d: d.scan("08", band(10, pdn=NO_PLAYER)), "band on the reader changed"),
+        (lambda d: d.scan("08", band(9)), "PDN changed"),
+        (
+            lambda d: d.scan("08", band(9, pdn=HAS_PLAYER, pdn_code=b"0041")),
+            "PDN already registered",
+        ),
+        (lambda d: d.feed("status/08", b"offline"), "not online"),
+        (lambda d: d.manager.async_stop(), "unavailable"),
+    ],
+)
+async def test_change_while_the_player_loads_stops_the_write(desk, change, message):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    response = desk.request.return_value
+
+    async def request(*_args, **_kwargs):
+        # A second press waits for this one.
+        assert desk.view(session)["write"]["state"] == "pending"
+        with pytest.raises(StationError, match="Still writing"):
+            await desk.manager.async_write(session, 9, "0042")
+        change(desk)
+        return response
+
+    desk.request.side_effect = request
+    with pytest.raises(StationError, match=message):
+        await desk.manager.async_write(session, 9, "0042")
+    desk.publish.assert_not_awaited()
+    assert desk.view(session)["write"] is None
 
 
 async def test_writes_that_cannot_work_are_refused(desk):

@@ -39,10 +39,11 @@ WS_WRITE_BAND = f"{DOMAIN}/write_band"
 SESSION_LABEL_MAX = 32
 SESSION_STORE = f"{DOMAIN}.sessions"
 SESSION_STORE_VERSION = 1
-# A station tries a band for about a second; the rest is network.
+# A station takes about a second for a band and up to 3 for a PDN; the rest is
+# network.
 WRITE_TIMEOUT_S = 10
-# With a PDN the station answers once, after giving the PDN up to 15 seconds.
-WRITE_PDN_TIMEOUT_S = 25
+# The station's limit for the player it puts on a PDN.
+PDN_PLAYER_MAX_BYTES = 1024
 
 # Game Master is optional, so its strings are repeated here.
 GAME_MASTER_DOMAIN = "game_master"

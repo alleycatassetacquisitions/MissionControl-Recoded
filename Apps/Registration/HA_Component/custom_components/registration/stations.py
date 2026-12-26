@@ -22,6 +22,8 @@ import uuid
 from collections.abc import Callable
 from typing import Any
 
+from aiohttp import ClientError
+
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import async_call_later
@@ -31,6 +33,7 @@ from custom_components.shared_libraries.fabric import (
     PRESENCE_ONLINE,
     parse_presence_payload,
 )
+from custom_components.shared_libraries.http import async_request, get_mcs_token
 from custom_components.shared_libraries.mc_codec import (
     WIRE_MAGIC,
     decode_message,
@@ -47,13 +50,15 @@ from .const import (
     GAME_MASTER_ACTIVE_CHANGED,
     GAME_MASTER_ACTIVE_EVENT_ID,
     GAME_MASTER_DOMAIN,
+    KEY_MCS,
     MQTT_KIND_LDN,
+    PDN_PLAYER_MAX_BYTES,
     SESSION_STORE,
     SESSION_STORE_VERSION,
     STATIONS_KEY,
-    WRITE_PDN_TIMEOUT_S,
     WRITE_TIMEOUT_S,
 )
+from .coordinator import MCS_TIMEOUT
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -95,6 +100,40 @@ def _decode(payload: Any, message: str) -> dict[str, Any] | None:
         return None
     # Plain protobuf has no signature. Every real message names its scan.
     return body if body["scan_id"] else None
+
+
+async def _async_fetch_player(hass: HomeAssistant, player_code: str) -> bytes:
+    """The player for a PDN, exactly as the server encodes it."""
+    response = await async_request(
+        hass,
+        KEY_MCS,
+        "GET",
+        f"/device/players/by-pin/{player_code}",
+        token=get_mcs_token(hass),
+        headers={"Accept": "application/protobuf"},
+        timeout=MCS_TIMEOUT,
+    )
+    if response is None:
+        raise StationError("Nothing written: Master Control Server did not answer")
+    try:
+        if response.status != 200:
+            try:
+                detail = (await response.json())["detail"]
+            except Exception:  # noqa: BLE001 - any body can come with an error
+                detail = None
+            if not isinstance(detail, str):
+                detail = f"the server answered HTTP {response.status}"
+            raise StationError(f"Nothing written: {detail}")
+        body = await response.read()
+    except (ClientError, TimeoutError) as err:
+        raise StationError("Nothing written: the player did not load") from err
+    finally:
+        response.release()
+    if not body:
+        raise StationError("Nothing written: the server sent an empty player")
+    if len(body) > PDN_PLAYER_MAX_BYTES:
+        raise StationError("Nothing written: this player is too big for a PDN")
+    return body
 
 
 class StationManager:
@@ -347,18 +386,17 @@ class StationManager:
 
     # --- Writing ------------------------------------------------------------
 
-    async def async_write(
+    def _writable(
         self, session_id: str, scan_id: int, player_code: str
-    ) -> None:
-        """Ask the session's station to write a player code on the band.
-
-        A PDN without a player gets the code too.
-        """
+    ) -> tuple[str, dict[str, Any]]:
+        """The session's station and its scan, if this write can go ahead now."""
         node = self._session(session_id)["station"]
         if node is None:
             raise StationError("Pick a station first")
         if not _PLAYER_CODE.fullmatch(player_code):
             raise StationError("A player code is four digits")
+        if not self._ready:
+            raise StationError("Stations are unavailable")
         if self._presence.get(node) != PRESENCE_ONLINE:
             raise StationError(f"LDN {node} is not online")
         scan = self._scans.get(node)
@@ -369,11 +407,21 @@ class StationManager:
             raise StationError("The band on the reader changed. Try again")
         if scan["band_unreadable"]:
             raise StationError("This band cannot be read. Lift it and place it again")
+        if scan["pdn_state"] == PDN_HAS_PLAYER and scan["pdn_code"] != player_code:
+            raise StationError("PDN already registered")
+        return node, scan
+
+    async def async_write(
+        self, session_id: str, scan_id: int, player_code: str
+    ) -> None:
+        """Ask the session's station to write a player code on the band.
+
+        A PDN without a player gets the whole player too, from the server.
+        """
+        node, scan = self._writable(session_id, scan_id, player_code)
         last = self._writes.get(node)
         if last is not None and last["state"] == WRITE_PENDING:
             raise StationError("Still writing the last code")
-        if scan["pdn_state"] == PDN_HAS_PLAYER and scan["pdn_code"] != player_code:
-            raise StationError("PDN already registered")
         write_pdn = scan["pdn_state"] == PDN_NO_PLAYER
 
         write = {
@@ -384,24 +432,30 @@ class StationManager:
             "event_tag": self._event_tag(),
             "state": WRITE_PENDING,
         }
+        # Pending from here, so a second write waits while the player is fetched.
         self._writes[node] = write
-        # Before publishing: the answer can arrive while the publish is awaited.
-        self._timers[node] = async_call_later(
-            self.hass,
-            WRITE_PDN_TIMEOUT_S if write_pdn else WRITE_TIMEOUT_S,
-            self._timeout(node, write),
-        )
         self._notify()
-        payload = encode_message(
-            "RegistrationApply",
-            {
+        try:
+            apply = {
                 "scan_id": scan_id,
                 "player_code": player_code,
                 "write_pdn": write_pdn,
-            },
-            wire="protobuf",
-        )[len(WIRE_MAGIC) :]
-        try:
+            }
+            if write_pdn:
+                apply["player"] = (
+                    await _async_fetch_player(self.hass, player_code)
+                ).hex()
+                # The band, the PDN or the desk can have changed meanwhile.
+                now = self._writable(session_id, scan_id, player_code)
+                if self._writes.get(node) is not write or now[0] != node:
+                    raise StationError("The station changed. Try again")
+                if any(now[1][k] != scan[k] for k in ("pdn_state", "pdn_mac")):
+                    raise StationError("The PDN changed. Try again")
+            payload = encode_message("RegistrationApply", apply, wire="protobuf")
+            # Before publishing: the answer can arrive while the publish is awaited.
+            self._timers[node] = async_call_later(
+                self.hass, WRITE_TIMEOUT_S, self._timeout(node, write)
+            )
             await async_publish(
                 self.hass,
                 MQTT_KIND_LDN,
@@ -409,15 +463,17 @@ class StationManager:
                 "device",
                 node,
                 "registration",
-                payload=payload,
+                payload=payload[len(WIRE_MAGIC) :],
                 qos=1,
                 # Never retained: it is for the band on the reader right now.
                 retain=False,
             )
-        except HomeAssistantError:
-            self._cancel_timer(node)
-            self._writes.pop(node, None)
-            self._notify()
+        except BaseException:
+            # Also when cancelled: a write left pending would block the station.
+            if self._writes.get(node) is write:
+                self._cancel_timer(node)
+                del self._writes[node]
+                self._notify()
             raise
 
     def _timeout(self, node: str, write: dict[str, Any]) -> Callable[[Any], None]:

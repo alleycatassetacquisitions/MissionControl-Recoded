@@ -68,10 +68,11 @@ An operator starts a **desk session**, gives it a station (LDN), and sees the ba
 - Sessions exist only in Mission Control. Topics carry the station's node ID, and each desk is sent only its own station's bands.
 - A session has at most one station and a station at most one session. Sessions and their stations survive a Home Assistant restart. Only an operator ends one.
 - A write names the scan the operator was looking at. If the band has changed since, nothing is written.
-- The PDN decides what a write does. With no player it gets the code after the band does. If it already has that code, only the band is written. If it has another player, the write is refused with "PDN already registered". With no PDN, or one still starting up, only the band is written.
+- The PDN decides what a write does. With no player it gets the player after the band does. If it already has that code, only the band is written. If it has another player, the write is refused with "PDN already registered". With no PDN, or one still starting up, only the band is written.
 - A PDN is never written without a band. `pdn_removed` and `pdn_write_failed` mean the band **was** written.
-- With no answer in 10 seconds, or 25 with a PDN, the panel says so. A late answer still counts.
-- **Not built yet:** linking a band to a player on the server. Writing puts the code and the active event on the band, and the code on the PDN. The PDN then looks its player up itself, and the station does not report how that went.
+- For a PDN write, Registration first gets the player from Master Control Server (`GET /device/players/by-pin/{code}`) and sends the bytes to the station unchanged. If the player does not load, is over 1024 bytes, or the band or PDN changes meanwhile, nothing is written.
+- With no answer 10 seconds after sending, the panel says so. A late answer still counts.
+- **Not built yet:** linking a band to a player on the server. Writing puts the code and the active event on the band, and the full player on the PDN.
 - After a Home Assistant restart, a band already on the reader shows only once it is lifted and placed again, until the firmware publishes scans retained.
 
 ---

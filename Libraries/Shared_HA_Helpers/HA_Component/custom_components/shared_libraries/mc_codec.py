@@ -122,6 +122,7 @@ _SCHEMAS: dict[str, dict[int, tuple[str, str]]] = {
         1: ("scan_id", "uint32"),
         2: ("player_code", "string"),
         3: ("write_pdn", "bool"),
+        4: ("player", "bytes"),
     },
     "RegistrationResult": {
         1: ("scan_id", "uint32"),

@@ -480,7 +480,7 @@
     no_event: "Not written: the station has no active event. Set one in Game Master.",
     bad_request: "Not written: the station refused the code.",
     pdn_removed: "The band is written, but the PDN was unplugged. Plug it in and write again.",
-    pdn_write_failed: "The band is written, but the PDN did not take the code. Check it is on its Pairing Code screen and write again."
+    pdn_write_failed: "The band is written, but the PDN did not take the player. Check it is on its Pairing Code screen and write again."
   };
   var BandDesk = class extends window.McPanel.Base {
     constructor() {
