@@ -9,6 +9,7 @@
  * Websocket (all in Registration):
  *  - registration/subscribe_stations → stations, sessions and this desk's band
  *  - registration/start_session | end_session | assign_station | write_band | clear_band
+ *  - registration/create_and_write is the Registration panel's, beside this desk
  */
 
 import { comboStyles } from "./combo";
@@ -627,38 +628,21 @@ class BandDesk extends window.McPanel.Base {
     </form>`;
   }
 
+  /**
+   * One layout for every state, so a scan changes what it shows, not the page:
+   * the write form keeps its place, focus and typing.
+   */
   _bandView(session: DeskSession) {
     const html = window.McPanel.html;
     const prompt = this._prompt(session);
-    if (prompt) {
-      const pdn = session.presence === "online" ? session.scan : null;
-      if (pdn && !pdn.band_id && pdn.pdn_state === "no_player") {
-        return html`<div class="band">
-          <div>
-            <p class="now">The PDN is ready</p>
-            <p class="hint">
-              Place a band on the reader, or write the PDN without one.
-            </p>
-          </div>
-          ${this._codeForm(session, "Write PDN only")}
-        </div>`;
-      }
-      return html`<p class="now">${prompt}</p>
-        ${pdn ? html`<p class="hint">PDN: ${this._pdnText(pdn)}</p>` : ""}
-        ${this._writeStatus(session)}`;
-    }
-    const scan = session.scan!;
-    const onBand = scan.player_code;
-    const name = scan.current_event ? this._playerName(onBand) : "";
-    const button =
-      scan.pdn_state === "no_player"
-        ? "Write band and PDN"
-        : onBand
-          ? "Replace code"
-          : "Write band";
-    return html`<div class="band">
-      <div>
-        <p class="now">
+    const pdn = session.presence === "online" ? session.scan : null;
+    let info;
+    let form = null;
+    if (!prompt) {
+      const scan = session.scan!;
+      const onBand = scan.player_code;
+      const name = scan.current_event ? this._playerName(onBand) : "";
+      info = html`<p class="now">
           ${onBand ? `Player code ${onBand}` : "This band has no player code"}
         </p>
         <dl style="margin-top:12px">
@@ -683,9 +667,27 @@ class BandDesk extends window.McPanel.Base {
             >
               Clear band
             </button>`
-          : ""}
-      </div>
-      ${this._codeForm(session, button)}
+          : ""}`;
+      form = this._codeForm(
+        session,
+        scan.pdn_state === "no_player"
+          ? "Write band and PDN"
+          : onBand
+            ? "Replace code"
+            : "Write band"
+      );
+    } else if (pdn && !pdn.band_id && pdn.pdn_state === "no_player") {
+      info = html`<p class="now">The PDN is ready</p>
+        <p class="hint">Place a band on the reader, or write the PDN without one.</p>`;
+      form = this._codeForm(session, "Write PDN only");
+    } else {
+      info = html`<p class="now">${prompt}</p>
+        ${pdn ? html`<p class="hint">PDN: ${this._pdnText(pdn)}</p>` : ""}
+        ${this._writeStatus(session)}`;
+    }
+    return html`<div class="band">
+      <div>${info}</div>
+      ${form ?? ""}
     </div>`;
   }
 

@@ -107,7 +107,7 @@ class RegistrationPanel extends window.McPanel.Base {
       _editId: { state: true },
       _editTeamId: { state: true },
       _editActive: { state: true },
-      _desk: { state: true },
+      _blockers: { state: true },
       _saving: { state: true },
     };
   }
@@ -128,8 +128,13 @@ class RegistrationPanel extends window.McPanel.Base {
   declare _editId: string;
   declare _editTeamId: string;
   declare _editActive: boolean;
-  /** This desk's session, as the band station shows it. */
-  declare _desk: DeskSession | null;
+  /**
+   * This desk's session, as the band station shows it. Not reactive: it changes
+   * with every scan, and only `_blockers` shows on this panel.
+   */
+  private _desk: DeskSession | null = null;
+  /** Why a new player cannot be written now: with a band, and to a PDN alone. */
+  declare _blockers: [string, string];
   declare _saving: boolean;
 
   private _checkTimer: ReturnType<typeof setTimeout> | null = null;
@@ -155,7 +160,7 @@ class RegistrationPanel extends window.McPanel.Base {
     this._editId = "";
     this._editTeamId = "";
     this._editActive = true;
-    this._desk = null;
+    this._blockers = [assignBlocker(null, true), assignBlocker(null, false)];
     this._saving = false;
   }
 
@@ -950,8 +955,7 @@ class RegistrationPanel extends window.McPanel.Base {
     const html = window.McPanel.html;
     const cats = this._catalog.categories || [];
     const editing = Boolean(this._editId);
-    const blocker = assignBlocker(this._desk, true);
-    const pdnBlocker = assignBlocker(this._desk, false);
+    const [blocker, pdnBlocker] = this._blockers;
     return html`<section class="card side" aria-label="Player form">
       <div class="event">
         <div class="card-header">Active event</div>
@@ -1116,6 +1120,17 @@ class RegistrationPanel extends window.McPanel.Base {
     </tr>`;
   }
 
+  /** Keep the band station's session; redraw only when a blocker changes. */
+  _onDesk(desk: DeskSession | null) {
+    this._desk = desk;
+    const blockers: [string, string] = [
+      assignBlocker(desk, true),
+      assignBlocker(desk, false),
+    ];
+    // Redraw the panel only when what it shows changes, not on every scan.
+    if (blockers.some((b, i) => b !== this._blockers[i])) this._blockers = blockers;
+  }
+
   /** Active players in the active event (every event when none is set). */
   _livePlayers() {
     const eventId = this._activeEventId ? String(this._activeEventId) : "";
@@ -1199,9 +1214,7 @@ class RegistrationPanel extends window.McPanel.Base {
         <mc-band-desk
           .hass=${this.hass}
           .players=${this._livePlayers()}
-          @mc-desk=${(e: CustomEvent<DeskSession | null>) => {
-            this._desk = e.detail;
-          }}
+          @mc-desk=${(e: CustomEvent<DeskSession | null>) => this._onDesk(e.detail)}
         ></mc-band-desk>
         <div class="layout">
           ${this._formCard()}

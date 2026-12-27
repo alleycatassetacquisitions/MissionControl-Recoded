@@ -999,33 +999,21 @@
       ${this._writeStatus(session)}
     </form>`;
     }
+    /**
+     * One layout for every state, so a scan changes what it shows, not the page:
+     * the write form keeps its place, focus and typing.
+     */
     _bandView(session) {
       const html = window.McPanel.html;
       const prompt = this._prompt(session);
-      if (prompt) {
-        const pdn = session.presence === "online" ? session.scan : null;
-        if (pdn && !pdn.band_id && pdn.pdn_state === "no_player") {
-          return html`<div class="band">
-          <div>
-            <p class="now">The PDN is ready</p>
-            <p class="hint">
-              Place a band on the reader, or write the PDN without one.
-            </p>
-          </div>
-          ${this._codeForm(session, "Write PDN only")}
-        </div>`;
-        }
-        return html`<p class="now">${prompt}</p>
-        ${pdn ? html`<p class="hint">PDN: ${this._pdnText(pdn)}</p>` : ""}
-        ${this._writeStatus(session)}`;
-      }
-      const scan = session.scan;
-      const onBand = scan.player_code;
-      const name = scan.current_event ? this._playerName(onBand) : "";
-      const button = scan.pdn_state === "no_player" ? "Write band and PDN" : onBand ? "Replace code" : "Write band";
-      return html`<div class="band">
-      <div>
-        <p class="now">
+      const pdn = session.presence === "online" ? session.scan : null;
+      let info;
+      let form = null;
+      if (!prompt) {
+        const scan = session.scan;
+        const onBand = scan.player_code;
+        const name = scan.current_event ? this._playerName(onBand) : "";
+        info = html`<p class="now">
           ${onBand ? `Player code ${onBand}` : "This band has no player code"}
         </p>
         <dl style="margin-top:12px">
@@ -1048,9 +1036,23 @@
               @click=${() => this._clear(session)}
             >
               Clear band
-            </button>` : ""}
-      </div>
-      ${this._codeForm(session, button)}
+            </button>` : ""}`;
+        form = this._codeForm(
+          session,
+          scan.pdn_state === "no_player" ? "Write band and PDN" : onBand ? "Replace code" : "Write band"
+        );
+      } else if (pdn && !pdn.band_id && pdn.pdn_state === "no_player") {
+        info = html`<p class="now">The PDN is ready</p>
+        <p class="hint">Place a band on the reader, or write the PDN without one.</p>`;
+        form = this._codeForm(session, "Write PDN only");
+      } else {
+        info = html`<p class="now">${prompt}</p>
+        ${pdn ? html`<p class="hint">PDN: ${this._pdnText(pdn)}</p>` : ""}
+        ${this._writeStatus(session)}`;
+      }
+      return html`<div class="band">
+      <div>${info}</div>
+      ${form ?? ""}
     </div>`;
     }
     render() {
@@ -1136,6 +1138,11 @@
   var RegistrationPanel = class extends window.McPanel.Base {
     constructor() {
       super();
+      /**
+       * This desk's session, as the band station shows it. Not reactive: it changes
+       * with every scan, and only `_blockers` shows on this panel.
+       */
+      this._desk = null;
       this._checkTimer = null;
       this._factionBlurTimer = null;
       this._editPrevAff = {};
@@ -1156,7 +1163,7 @@
       this._editId = "";
       this._editTeamId = "";
       this._editActive = true;
-      this._desk = null;
+      this._blockers = [assignBlocker(null, true), assignBlocker(null, false)];
       this._saving = false;
     }
     static get properties() {
@@ -1178,7 +1185,7 @@
         _editId: { state: true },
         _editTeamId: { state: true },
         _editActive: { state: true },
-        _desk: { state: true },
+        _blockers: { state: true },
         _saving: { state: true }
       };
     }
@@ -1867,8 +1874,7 @@
       const html = window.McPanel.html;
       const cats = this._catalog.categories || [];
       const editing = Boolean(this._editId);
-      const blocker = assignBlocker(this._desk, true);
-      const pdnBlocker = assignBlocker(this._desk, false);
+      const [blocker, pdnBlocker] = this._blockers;
       return html`<section class="card side" aria-label="Player form">
       <div class="event">
         <div class="card-header">Active event</div>
@@ -2007,6 +2013,15 @@
       </td>
     </tr>`;
     }
+    /** Keep the band station's session; redraw only when a blocker changes. */
+    _onDesk(desk) {
+      this._desk = desk;
+      const blockers = [
+        assignBlocker(desk, true),
+        assignBlocker(desk, false)
+      ];
+      if (blockers.some((b, i) => b !== this._blockers[i])) this._blockers = blockers;
+    }
     /** Active players in the active event (every event when none is set). */
     _livePlayers() {
       const eventId = this._activeEventId ? String(this._activeEventId) : "";
@@ -2078,9 +2093,7 @@
         <mc-band-desk
           .hass=${this.hass}
           .players=${this._livePlayers()}
-          @mc-desk=${(e) => {
-        this._desk = e.detail;
-      }}
+          @mc-desk=${(e) => this._onDesk(e.detail)}
         ></mc-band-desk>
         <div class="layout">
           ${this._formCard()}
