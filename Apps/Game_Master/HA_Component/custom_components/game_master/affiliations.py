@@ -11,6 +11,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
+from custom_components.shared_libraries.active_event import async_resolve_active_event_id
 from custom_components.shared_libraries.http import async_request, get_mcs_token
 
 from .const import (
@@ -123,7 +124,7 @@ async def set_default_affiliation(
 
     Pass empty affiliation_id to clear. Returns the enriched catalog.
     """
-    eid = (event_id or "").strip() or await resolve_active_event_id(hass)
+    eid = (event_id or "").strip() or await async_resolve_active_event_id(hass)
     if not eid:
         raise ValueError("No active event — set one in Game Master first.")
     cat_id = str(category_id or "").strip()
@@ -146,29 +147,11 @@ async def set_default_affiliation(
     return enrich_catalog_with_defaults(catalog, defaults_memory(hass))
 
 
-async def resolve_active_event_id(hass: HomeAssistant) -> str:
-    token = get_mcs_token(hass)
-    if not token:
-        return ""
-    response = await async_request(
-        hass, KEY_MCS, "GET", "/events/active", token=token
-    )
-    if response is None or response.status >= 400:
-        return ""
-    try:
-        data = await response.json()
-    except Exception:  # noqa: BLE001
-        return ""
-    if isinstance(data, dict):
-        return str(data.get("active_event_id") or "")
-    return ""
-
-
 async def refresh_catalog(
     hass: HomeAssistant, *, event_id: str | None = None
 ) -> dict[str, Any]:
     """Fetch categories + choices for the active event; store event-keyed cache."""
-    eid = (event_id or "").strip() or await resolve_active_event_id(hass)
+    eid = (event_id or "").strip() or await async_resolve_active_event_id(hass)
     cache = catalog_store(hass)
     if not eid:
         clear_catalog(hass)

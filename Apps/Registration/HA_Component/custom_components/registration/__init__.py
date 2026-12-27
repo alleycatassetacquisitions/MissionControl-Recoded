@@ -28,6 +28,7 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -35,6 +36,10 @@ import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 
 from custom_components.core_configurator.helpers import get_extra, get_url
+from custom_components.shared_libraries.active_event import (
+    async_fetch_active_event,
+    async_resolve_active_event_id,
+)
 from custom_components.shared_libraries.http import async_request, get_mcs_token
 
 from .const import (
@@ -49,6 +54,7 @@ from .const import (
     KEY_PROXMOX,
     PLAYER_NAME_MAX_LEN,
     SESSION_LABEL_MAX,
+    SIGNAL_STATIONS_CHANGED,
     STATIONS_KEY,
     WS_ASSIGN_STATION,
     WS_CLEAR_BAND,
@@ -485,22 +491,8 @@ async def ws_get_active_event(hass: HomeAssistant, connection, msg) -> None:
         "event": None,
         "source": "mcs_memory",
     }
-    token = get_mcs_token(hass)
-    if not token:
-        connection.send_result(msg["id"], empty)
-        return
-    response = await async_request(
-        hass, KEY_MCS, "GET", "/events/active", token=token
-    )
-    if response is None or response.status >= 400:
-        connection.send_result(msg["id"], empty)
-        return
-    try:
-        data = await response.json()
-    except Exception:  # noqa: BLE001
-        connection.send_result(msg["id"], empty)
-        return
-    if not isinstance(data, dict):
+    data = await async_fetch_active_event(hass)
+    if data is None:
         connection.send_result(msg["id"], empty)
         return
     # Enrich from Game Master's event cache (GM owns event names after Phase 1c).
@@ -543,33 +535,7 @@ async def ws_get_teams(hass: HomeAssistant, connection, msg) -> None:
     """List teams for an event (defaults to active event)."""
     event_id = (msg.get("event_id") or "").strip()
     if not event_id:
-        # Prefer MCS active, then Game Master's persisted active id.
-        active_resp = None
-        token = get_mcs_token(hass)
-        if token:
-            active_resp = await async_request(
-                hass, KEY_MCS, "GET", "/events/active", token=token
-            )
-        if active_resp is not None and active_resp.status < 400:
-            try:
-                active_data = await active_resp.json()
-                if isinstance(active_data, dict):
-                    event_id = str(active_data.get("active_event_id") or "")
-            except Exception:  # noqa: BLE001
-                event_id = ""
-        if not event_id:
-            # Fall back to Game Master's persisted active event id.
-            try:
-                from custom_components.game_master.const import (
-                    ACTIVE_EVENT_ID_KEY as GM_ACTIVE_ID,
-                    DOMAIN as GM_DOMAIN,
-                )
-
-                event_id = str(
-                    hass.data.get(GM_DOMAIN, {}).get(GM_ACTIVE_ID) or ""
-                )
-            except ImportError:
-                pass
+        event_id = await async_resolve_active_event_id(hass)
     if not event_id:
         connection.send_result(msg["id"], {"teams": [], "event_id": None})
         return
@@ -600,21 +566,27 @@ async def ws_get_teams(hass: HomeAssistant, connection, msg) -> None:
 )
 @callback
 def ws_subscribe_stations(hass: HomeAssistant, connection, msg) -> None:
-    """Send stations, sessions and this desk's band now and on every change."""
-    manager = get_station_manager(hass)
-    if manager is None:
+    """Send stations, sessions and this desk's band now and on every change.
+
+    It follows whichever manager is running, so it outlasts a reload.
+    """
+    if get_station_manager(hass) is None:
         connection.send_error(msg["id"], "not_ready", "Registration is not loaded")
         return
 
     @callback
     def _push() -> None:
-        connection.send_message(
-            websocket_api.event_message(
-                msg["id"], manager.describe(msg.get("session_id"))
-            )
+        manager = get_station_manager(hass)
+        state = (
+            manager.describe(msg.get("session_id"))
+            if manager is not None
+            else {"ready": False, "stations": [], "sessions": [], "session": None}
         )
+        connection.send_message(websocket_api.event_message(msg["id"], state))
 
-    connection.subscriptions[msg["id"]] = manager.async_listen(_push)
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_STATIONS_CHANGED, _push
+    )
     connection.send_result(msg["id"])
     _push()
 

@@ -86,7 +86,7 @@ An LDN is a registration station. It runs the RDN firmware in the same tree, but
 - **Commands** are on `mc/ldn/cmd/device/{id}/#` and `mc/ldn/cmd/all/#`. A command to `mc/rdn/cmd/all` does not reach an LDN.
 - **Broadcast Groups and removal** work as for RDNs. LDN firmware does not act on groups yet.
 
-Registration owns what a station scans and writes. All are QoS 1, plain protobuf with no `MC\x01` prefix. Schema copy: [`rdn_registration.proto`](../Apps/Registration/docs/rdn_registration.proto).
+Registration owns what a station scans and writes. Presence stays with Data Node Nexus: Registration follows its fabric tracker and does not subscribe to `mc/ldn/status` itself. All are QoS 1, plain protobuf with no `MC\x01` prefix. Schema copy: [`rdn_registration.proto`](../Apps/Registration/docs/rdn_registration.proto).
 
 | What | Topic | Direction | Payload |
 | --- | --- | --- | --- |

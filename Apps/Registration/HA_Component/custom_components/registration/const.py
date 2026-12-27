@@ -41,16 +41,13 @@ WS_CREATE_AND_WRITE = f"{DOMAIN}/create_and_write"
 SESSION_LABEL_MAX = 32
 SESSION_STORE = f"{DOMAIN}.sessions"
 SESSION_STORE_VERSION = 1
+# Dispatcher signal: stations, sessions or a desk's band changed.
+SIGNAL_STATIONS_CHANGED = f"{DOMAIN}_stations_changed"
 # A station takes about a second for a band and up to 3 for a PDN; the rest is
 # network.
 WRITE_TIMEOUT_S = 10
 # The station's limit for the player it puts on a PDN.
 PDN_PLAYER_MAX_BYTES = 1024
-
-# Game Master is optional, so its strings are repeated here.
-GAME_MASTER_DOMAIN = "game_master"
-GAME_MASTER_ACTIVE_EVENT_ID = "active_event_id"
-GAME_MASTER_ACTIVE_CHANGED = "game_master_active_event_changed"
 
 # hass.data keys (under DOMAIN)
 STATIONS_KEY = "stations"

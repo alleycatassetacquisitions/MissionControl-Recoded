@@ -15,9 +15,9 @@ Home Assistant face of **Master Control Server** for **player roster** managemen
 | Core Configurator | MCS URL (`master_control_server`), MCS Bearer (`extra.token`), `central_primary` / `central_secondary`, GBN URL (`gbn`) for peer snapshot |
 | Shared HA Helpers | `async_request`, `mc-panel.js` |
 | Master Control Server | Roster + players + teams |
-| Game Master | Active-event cache (read-only); affiliation catalog ownership |
+| Game Master | Active-event cache (read-only); affiliation catalog ownership. Stations read the active event through `shared_libraries.active_event` |
 | HA `mqtt` integration | Registration stations (LDNs). The roster works without it |
-| Data Node Nexus | Optional: station labels. It also sends each station the active event, without which a station refuses to write |
+| Data Node Nexus | Needed for stations: its fabric tracker says which LDNs exist and are online, and it holds their labels. It also sends each station the active event, without which a station refuses to write. The roster works without it |
 
 Registration never stores the MCS token in its own config entry.
 
@@ -47,10 +47,9 @@ Register payload: `name` (max 32 characters for device displays) + optional `ema
 | Type | Purpose |
 |---|---|
 | `registration/get_roster` | Coordinator-cached players (incl. `affiliations[]`) |
-| `registration/get_active_event` | Active event from MCS — read-only; name enriched from Game Master's event cache |
-| `registration/get_teams` | Teams for active (or given) event |
-
-| `registration/subscribe_stations` | Stations, desk sessions, and the band and PDN at the given `session_id`, sent now and on every change |
+| `registration/get_active_event` | Active event from MCS (`async_fetch_active_event` in Shared HA Helpers) — read-only; name enriched from Game Master's event cache |
+| `registration/get_teams` | Teams for active (or given) event. The active event is MCS's, else Game Master's (`async_resolve_active_event_id`) |
+| `registration/subscribe_stations` | Stations, desk sessions, and the band and PDN at the given `session_id`, sent now and on every change. It outlasts a reload of Registration: the desk is sent `ready: false`, then the new state |
 | `registration/start_session` / `end_session` | Start (optional `label`) or end a desk session |
 | `registration/assign_station` | Give a session a `station`, or null. `take: true` takes one another session has |
 | `registration/write_band` | Write `player_code` on the band with that `scan_id`, and on the PDN if one without a player is plugged in. The outcome arrives on the subscription |
@@ -68,10 +67,11 @@ Event list: `game_master/get_events` (not Registration).
 An operator starts a **desk session**, gives it a station (LDN), and sees the band on its reader and the PDN on its cable as they change. They can write a four-digit player code to them. `stations.py` holds all of this. Messages: [`docs/rdn_registration.proto`](docs/rdn_registration.proto).
 
 - Sessions exist only in Mission Control. Topics carry the station's node ID, and each desk is sent only its own station's bands.
+- Which stations exist and whether they are online comes from Data Node Nexus's fabric tracker (`async_listen_presence` in Shared HA Helpers). Registration does not subscribe to `mc/ldn/status` itself. Removing an LDN from the fabric in Data Node Nexus frees its session and clears its retained scan.
 - A session has at most one station and a station at most one session. Sessions and their stations survive a Home Assistant restart. Only an operator ends one.
 - A write names the scan the operator was looking at. If the band has changed since, nothing is written.
 - The PDN decides what a write does. With no player it gets the player after the band does. If it already has that code, only the band is written. If it has another player, the write is refused with "PDN already registered". With no PDN, or one still starting up, only the band is written.
-- **A band registered in this event writes the PDN by itself.** When a band holds a code with the active event's tag and a PDN with no player is plugged in, Registration sends that player to the PDN. No operator, panel or desk session is needed. Each pairing is tried once; plugging the PDN in again retries it. The station cannot do this alone, because it has no link to the server and does not store players.
+- **A band registered in this event writes the PDN by itself.** When a band holds a code with the active event's tag and a PDN with no player is plugged in, Registration sends that player to the PDN. No operator, panel or desk session is needed. Each pairing is tried once; plugging the PDN in again retries it. Setting the active event in Game Master also tries every station that has a band and an empty PDN on it. The station cannot do this alone, because it has no link to the server and does not store players.
 - **Write PDN only** is offered while a PDN with no player is plugged in and no band is on the reader. It sends the same message with `write_pdn` for the current `scan_id`. It needs pdn `dff23f96` or later on the station and the PDN; older station firmware answers `band_removed` and writes nothing.
 - When there was a band, `pdn_removed` and `pdn_write_failed` mean it **was** written.
 - For a PDN write, Registration first gets the player from Master Control Server (`GET /device/players/by-pin/{code}`) and sends the bytes to the station unchanged. If the player does not load, is over 1024 bytes, or the band or PDN changes meanwhile, nothing is written.
@@ -79,7 +79,7 @@ An operator starts a **desk session**, gives it a station (LDN), and sees the ba
 - **Create player and assign to band and PDN** checks that both are ready, creates the player, then writes the new code to both. Nothing is created when something is missing. If the band or PDN changes meanwhile, the player exists but nothing is written, and the code is left in the Band station box.
 - **Clear band** is offered for a band with a player code while no PDN is plugged in. It sends `clear_band`, which makes the band blank. The player stays on the roster. The station needs firmware with that field; older firmware answers `bad_request` and leaves the band as it was.
 - The player to write is picked by name or code from the active players of this event. Four digits typed in full also work when the roster does not have them.
-- With no answer 10 seconds after sending, the panel says so. A late answer still counts.
+- With no answer 10 seconds after sending, the panel says so. A late answer still counts, but not while the same code is being written again: the answer then belongs to the earlier write.
 - **Not built yet:** linking a band to a player on the server ([ticket](../../Docs/Server%20Ticket%20-%20Link%20Bands%20to%20Players.md)). Writing puts the code and the active event on the band, and the full player on the PDN.
 - After a Home Assistant restart, a band already on the reader shows only once it is lifted and placed again, until the firmware publishes scans retained.
 
@@ -161,7 +161,9 @@ When you rename an identity string, update this section and `const.py` in the sa
 | WS (active event — read only) | `registration/get_active_event` | `WS_GET_ACTIVE_EVENT` in `const.py` |
 | WS (teams) | `registration/get_teams` | `WS_GET_TEAMS` in `const.py` |
 | MQTT fabric kind (LDN) | `ldn` | `MQTT_KIND_LDN` in `const.py` |
-| WS (stations) | `registration/subscribe_stations`, `start_session`, `end_session`, `assign_station`, `write_band`, `clear_band` | `WS_*` in `const.py` |
+| WS (stations) | `registration/subscribe_stations`, `start_session`, `end_session`, `assign_station`, `write_band`, `clear_band`, `create_and_write` | `WS_*` in `const.py` |
+| Dispatcher signal (stations) | `registration_stations_changed` | `SIGNAL_STATIONS_CHANGED` in `const.py` |
+| Active event changed (HA event) | `game_master_active_event_changed` | `GAME_MASTER_ACTIVE_CHANGED` in `shared_libraries/active_event.py` |
 | Session storage key | `registration.sessions` | `SESSION_STORE` in `const.py` |
 | Player name max len | `32` | `PLAYER_NAME_MAX_LEN` in `const.py` |
 | Panel url_path | `registration` | bare literal in `HomeAssist/configuration.yaml` |

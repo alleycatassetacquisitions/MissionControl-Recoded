@@ -62,7 +62,7 @@ RDNs onboard like FDNs: the first presence message on `mc/rdn/status/{id}` creat
 - `last_report_at` is null for a retained report replayed after an HA restart, because its age is unknown.
 - Page, LED and haptic still target FDNs only.
 
-**LDNs** (registration stations) onboard the same way from `mc/ldn/status/{id}`, as `LDN {id}` and `sensor.data_node_nexus_ldn_{id}_presence`. They are listed under `ldns`.
+**LDNs** (registration stations) onboard the same way from `mc/ldn/status/{id}`, as `LDN {id}` and `sensor.data_node_nexus_ldn_{id}_presence`. They are listed under `ldns`. Registration follows this presence for its desks (`async_listen_presence`) instead of tracking LDNs itself, so its stations need Data Node Nexus.
 
 ---
 
@@ -181,7 +181,7 @@ When you rename an identity string, update this section and `const.py` in the sa
 | NeoCorp values | `freelancer`, `helix`, `endline`, `reboot` | `NEOCORPS` tuple in `const.py` |
 | WS namespace | `data_node_nexus/get_devices` | `WS_GET_DEVICES` in `const.py` |
 | WS set RDN / LDN settings | `data_node_nexus/set_rdn_config` | `WS_SET_RDN_CONFIG` in `const.py`; `kind` is `rdn` (default) or `ldn` |
-| Active event changed (HA event) | `game_master_active_event_changed` | `EVENT_ACTIVE_CHANGED` in Game Master, `GAME_MASTER_ACTIVE_CHANGED` here |
+| Active event changed (HA event) | `game_master_active_event_changed` | `EVENT_ACTIVE_CHANGED` in Game Master, `GAME_MASTER_ACTIVE_CHANGED` in `shared_libraries/active_event.py` |
 | Panel url_path | `data-node-nexus` | bare literal in `HomeAssist/configuration.yaml` |
 | MQTT topic root | `mc/dnn/cmd/device/…`, `mc/dnn/status/…` | `mc_topic` + `resolve_cmd_segments` in `Shared_HA_Helpers` |
 | Device cmd grammar | `mc/{kind}/cmd/device/{id}/…` | shared with AlleycatTV / BGC — FDN firmware must match |

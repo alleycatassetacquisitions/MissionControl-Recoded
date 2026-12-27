@@ -10,7 +10,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.data_node_nexus.const import (
     DOMAIN,
-    GAME_MASTER_ACTIVE_CHANGED,
     RDN_CONFIG_STORE,
     WS_GET_DEVICES,
     WS_SET_RDN_CONFIG,
@@ -19,6 +18,7 @@ from custom_components.data_node_nexus.rdn_config import (
     RdnConfigManager,
     get_rdn_config_manager,
 )
+from custom_components.shared_libraries.active_event import GAME_MASTER_ACTIVE_CHANGED
 from custom_components.shared_libraries.fabric import get_presence_tracker
 from custom_components.shared_libraries.mc_codec import (
     WIRE_MAGIC,

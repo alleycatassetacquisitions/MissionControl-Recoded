@@ -12,7 +12,6 @@ import asyncio
 import ipaddress
 import logging
 import re
-import uuid
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -25,6 +24,10 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from custom_components.core_configurator.helpers import get_url
+from custom_components.shared_libraries.active_event import (
+    GAME_MASTER_ACTIVE_CHANGED,
+    active_event_hex,
+)
 from custom_components.shared_libraries.fabric import PRESENCE_ONLINE
 from custom_components.shared_libraries.mc_codec import WIRE_MAGIC, encode_message
 from custom_components.shared_libraries.mqtt import async_publish
@@ -32,9 +35,6 @@ from custom_components.shared_libraries.mqtt import async_publish
 from .const import (
     CORE_CONFIGURATOR_UPDATED,
     DOMAIN,
-    GAME_MASTER_ACTIVE_CHANGED,
-    GAME_MASTER_ACTIVE_EVENT_ID,
-    GAME_MASTER_DOMAIN,
     KEY_NET_TIME,
     LDN_CONFIG_STORE,
     MQTT_KIND_LDN,
@@ -210,7 +210,7 @@ class RdnConfigManager:
         return {
             "settings": self._fleet,
             "time_server": self._time_server(),
-            "event_id": self._event_id(),
+            "event_id": active_event_hex(self.hass),
         }
 
     # --- Automatic values ---------------------------------------------------
@@ -223,16 +223,6 @@ class RdnConfigManager:
         except ValueError:
             return None
 
-    def _event_id(self) -> str | None:
-        """The active event as 32 hex digits."""
-        event_id = self.hass.data.get(GAME_MASTER_DOMAIN, {}).get(
-            GAME_MASTER_ACTIVE_EVENT_ID
-        )
-        try:
-            return uuid.UUID(str(event_id)).hex if event_id else None
-        except ValueError:
-            return None
-
     # --- Publishing ---------------------------------------------------------
 
     def _fields_for(self, device_id: str) -> dict[str, Any]:
@@ -240,7 +230,7 @@ class RdnConfigManager:
         fields = {**self._fleet, **(node.get("settings") or {})}
         for key, value in (
             ("time_server", self._time_server()),
-            ("event_id", self._event_id()),
+            ("event_id", active_event_hex(self.hass)),
         ):
             if value is not None:
                 fields[key] = value

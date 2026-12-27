@@ -1,6 +1,7 @@
 """Registration stations: desk sessions, band scans and band writes over MQTT."""
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import timedelta
 from types import SimpleNamespace
@@ -21,6 +22,8 @@ from custom_components.registration.const import (
     WRITE_TIMEOUT_S,
 )
 from custom_components.registration.stations import StationError, StationManager
+from custom_components.shared_libraries.active_event import GAME_MASTER_ACTIVE_CHANGED
+from custom_components.shared_libraries.fabric import parse_presence_payload
 
 EVENT = "0123abcd-4567-89ab-cdef-0123456789ab"
 TAG = bytes.fromhex("0123abcd4567")
@@ -67,11 +70,14 @@ def outcome(scan_id, code, value) -> bytes:
 
 
 class Desk:
-    """A StationManager with a fake broker."""
+    """A StationManager with a fake broker, and fake Data Node Nexus presence."""
 
     def __init__(self, hass) -> None:
         self.manager = StationManager(hass)
         self.handlers = {}
+        # What Data Node Nexus's LDN tracker holds, and who follows it.
+        self.devices = {}
+        self.presence_listeners = []
         self.publish = AsyncMock()
         self.request = AsyncMock()
         self.server(200, PLAYER)
@@ -89,9 +95,33 @@ class Desk:
         self.handlers[segments[-1]] = callback
         return MagicMock()
 
+    def tracker(self, _hass, kind):
+        assert kind == "ldn"
+        return SimpleNamespace(devices=dict(self.devices))
+
+    def listen_presence(self, _hass, kind, listener):
+        assert kind == "ldn"
+        self.presence_listeners.append(listener)
+        return lambda: self.presence_listeners.remove(listener)
+
+    def announce(self, node, presence):
+        for listener in list(self.presence_listeners):
+            listener(node, presence)
+
+    def forget(self, node):
+        """Data Node Nexus removes the station from the fabric."""
+        self.devices.pop(node, None)
+        self.announce(node, None)
+
     def feed(self, suffix, payload):
-        name = suffix.split("/")[-1] if suffix.startswith("reg") else "+"
-        self.handlers[name](
+        if suffix.startswith("status/"):
+            # As the fabric tracker reports it: an empty payload is offline.
+            node = suffix.split("/")[1]
+            presence = parse_presence_payload(payload)
+            self.devices[node] = SimpleNamespace(presence=presence)
+            self.announce(node, presence)
+            return
+        self.handlers[suffix.split("/")[-1]](
             SimpleNamespace(topic=f"mc/ldn/{suffix}", payload=payload, retain=False)
         )
 
@@ -126,6 +156,8 @@ async def desk(hass, hass_storage):
         patch(base + "async_publish", new=desk.publish),
         patch(base + "async_request", new=desk.request),
         patch(base + "get_mcs_token", return_value="token"),
+        patch(base + "get_presence_tracker", new=desk.tracker),
+        patch(base + "async_listen_presence", new=desk.listen_presence),
     ):
         await desk.manager.async_load()
         await desk.manager.async_start()
@@ -441,6 +473,19 @@ async def test_registered_band_gives_the_pdn_its_player(hass, desk):
     assert desk.view(session)["write"]["state"] == "done"
 
 
+async def test_setting_the_event_gives_a_waiting_pdn_its_player(hass, desk):
+    """The band and PDN were already there when Game Master set the event."""
+    desk.online("08")
+    hass.data["game_master"] = {}
+    desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
+    await hass.async_block_till_done()
+    desk.publish.assert_not_awaited()
+    hass.data["game_master"] = {"active_event_id": EVENT}
+    hass.bus.async_fire(GAME_MASTER_ACTIVE_CHANGED)
+    await hass.async_block_till_done()
+    desk.publish.assert_awaited_once()
+
+
 async def test_band_first_then_pdn_also_works(hass, desk):
     desk.scan("08", band(9, **REGISTERED))
     desk.scan("08", band(9, pdn=NO_PLAYER, **REGISTERED))
@@ -551,6 +596,36 @@ async def test_no_answer_times_out_and_a_late_one_still_counts(hass, desk):
     assert desk.view(session)["write"]["state"] == "no_answer"
     desk.result("08", outcome(9, b"0042", 1))
     assert desk.view(session)["write"]["state"] == "done"
+
+
+async def test_late_answer_is_not_taken_for_a_retry_still_loading(hass, desk):
+    desk.online("08")
+    session = await desk.session("08")
+    desk.scan("08", band(9, pdn=NO_PLAYER))
+    await desk.manager.async_write(session, 9, "0042")
+    async_fire_time_changed(
+        hass, dt_util.utcnow() + timedelta(seconds=WRITE_TIMEOUT_S + 1)
+    )
+    await hass.async_block_till_done()
+    assert desk.view(session)["write"]["state"] == "no_answer"
+
+    # The retry waits for the player while the first write's answer comes in.
+    loading = asyncio.Event()
+    read = desk.request.return_value.read
+
+    async def slow_read():
+        await loading.wait()
+        return await read()
+
+    desk.request.return_value.read = slow_read
+    retry = hass.async_create_task(desk.manager.async_write(session, 9, "0042"))
+    await asyncio.sleep(0)
+    desk.result("08", outcome(9, b"0042", 1))
+    assert desk.view(session)["write"]["state"] == "pending"
+    loading.set()
+    await retry
+    desk.result("08", outcome(9, b"0042", 5))
+    assert desk.view(session)["write"]["state"] == "pdn_write_failed"
 
 
 @pytest.mark.parametrize(
@@ -689,10 +764,11 @@ async def test_sessions_survive_a_restart(hass, desk, hass_storage):
     after = StationManager(hass)
     await after.async_load()
     view = after.describe(session)["session"]
+    # Presence is Data Node Nexus's, so a new manager knows it at once.
     assert (view["label"], view["station"], view["presence"]) == (
         "Desk 1",
         "08",
-        "unknown",
+        "online",
     )
     await desk.manager.async_end_session(session)
     assert hass_storage[SESSION_STORE]["data"]["sessions"] == {}
@@ -702,7 +778,11 @@ async def test_removed_station_is_released(hass, desk):
     desk.online("08")
     session = await desk.session("08")
     desk.scan("08", band(1))
-    desk.feed("status/08", b"")
+    desk.feed("status/08", b"")  # Last Will: offline, still held
+    await hass.async_block_till_done()
+    assert desk.view(session)["presence"] == "offline"
+    desk.publish.assert_not_awaited()
+    desk.forget("08")
     await hass.async_block_till_done()
     assert desk.view(session)["station"] is None
     assert desk.manager.describe(session)["stations"] == []
@@ -770,6 +850,8 @@ async def test_websocket_pushes_scans_and_runs_commands(hass, desk, ws):
     assert failed["error"]["message"] == "The band on the reader changed. Try again"
 
     assert await hass.config_entries.async_unload(entry.entry_id)
+    # The desk is told, and stays subscribed for the next manager.
+    assert (await client.receive_json())["event"]["ready"] is False
     assert not (await call("start_session"))["success"]
 
 

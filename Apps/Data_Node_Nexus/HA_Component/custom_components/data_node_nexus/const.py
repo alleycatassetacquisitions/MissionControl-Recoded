@@ -39,12 +39,9 @@ LDN_CONFIG_STORE = f"{DOMAIN}.ldn_config"
 RDN_CONFIG_STORE_VERSION = 1
 
 # Where the automatic config values come from. Core Configurator is a
-# dependency; Game Master is optional, so its strings are repeated here.
+# dependency; the active event comes from shared_libraries.active_event.
 KEY_NET_TIME = "net_time"
 CORE_CONFIGURATOR_UPDATED = "core_configurator_updated"
-GAME_MASTER_DOMAIN = "game_master"
-GAME_MASTER_ACTIVE_EVENT_ID = "active_event_id"
-GAME_MASTER_ACTIVE_CHANGED = "game_master_active_event_changed"
 
 # Role stamps for page payloads (derived display aliases — Central SoT is team_name).
 ROLES = ("hunter", "bounty", "unassigned")

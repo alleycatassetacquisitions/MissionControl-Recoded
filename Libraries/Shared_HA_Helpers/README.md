@@ -17,7 +17,8 @@ Modules other integrations import directly:
 | `http.py` | `async_request` + `get_mcs_token` — bearer-auth HTTP via HA's managed session + Core Configurator URL/token |
 | `proxy.py` | `async_proxy_lan` / `proxy_request_parts` — authenticated HA→LAN companion forward (GBN / AlleycatTV) |
 | `mqtt.py` | `mc_topic`, `resolve_cmd_segments`, `async_subscribe` / `async_publish` / `async_subscribe_presence` |
-| `fabric.py` | Presence tracking: `mc/{kind}/status/#` → device_registry + `online`/`offline`/`unknown` sensor; `async_forget_device` clears tracker + retained status |
+| `fabric.py` | Presence tracking: `mc/{kind}/status/#` → device_registry + `online`/`offline`/`unknown` sensor; `async_forget_device` clears tracker + retained status; `async_listen_presence` lets other apps follow a kind's presence |
+| `active_event.py` | The one active-event lookup. `async_resolve_active_event_id` asks MCS (`GET /events/active`) and falls back to Game Master's stored id; `async_fetch_active_event` returns MCS's whole answer. From Game Master's `hass.data` alone: `active_event_id`, `active_event_hex` (32 hex, for `RdnConfig`) and `active_band_tag` (12 hex, as a band holds it). Also the Game Master key and event names, which Game Master itself imports |
 | `mc_codec.py` | MQTT payload encode/decode — `.proto` field numbers SoR; default wire UTF-8 JSON; dual-read `MC\x01` + proto3 |
 | `protobuf.py` | `async_request_pb` + `PbResponse`: plain protobuf over HTTP (bare proto3 bodies, `application/protobuf` both ways) through the same session as `async_request` |
 | `mcs_pb2.py` | Generated MCS contract (`alleycat.mcs.v1`, source `Apps/Master_Control_Server/docs/mcs.proto`). Do not edit; regenerate with MCS `scripts/gen_proto.py` |
@@ -162,6 +163,17 @@ On unload call `async_stop_presence_tracking(hass, "dnn")`.
 
 Pass `telemetry_parser=` to also read reports on `mc/{kind}/status/{device_id}/pb` (RDNs and LDNs do). `list_devices()` then includes `telemetry` and `last_report_at`; `telemetry_attributes=` picks the slow-changing fields to show on the entity. `on_presence=` is called with `(device_id, presence)` on every status message, and with `None` when the device is forgotten.
 
+Only one app tracks a kind. Another app that needs the same presence follows it instead of subscribing to the status topic again:
+
+```python
+from custom_components.shared_libraries.fabric import async_listen_presence
+
+unsub = async_listen_presence(hass, "ldn", on_presence)  # same arguments as on_presence=
+online = get_presence_tracker(hass, "ldn").devices        # current state, if tracked
+```
+
+The listener keeps working when the tracking app reloads. When tracking stops, it is told `unknown` for every device. A listener that raises is logged and does not stop the others.
+
 ### 5. Panel kit (frontend)
 
 Load `mc-panel.js` via `extra_module_url` before your feature panel:
@@ -237,7 +249,8 @@ Libraries/Shared_HA_Helpers/HA_Component/
 │   ├── protobuf.py        async_request_pb, PbResponse (plain protobuf over HTTP)
 │   ├── mcs_pb2.py(i)      generated from Apps/Master_Control_Server/docs/mcs.proto
 │   ├── mqtt.py            mc_topic, async_subscribe, async_publish, async_subscribe_presence
-│   └── fabric.py          status/# → device_registry + presence sensors
+│   ├── fabric.py          status/# → device_registry + presence sensors, async_listen_presence
+│   └── active_event.py    the active event: MCS then Game Master, and as RdnConfig and bands carry it
 ├── www/shared_libraries/
 │   └── mc-panel.js        Lit McPanelBase + CSS tokens (built from panel_kit/)
 ├── panel_kit/             TypeScript sources — `npm run build` writes www/ outputs
@@ -246,7 +259,8 @@ Libraries/Shared_HA_Helpers/HA_Component/
     ├── test_http.py        fail-closed, URL assembly, bearer auth, errors
     ├── test_protobuf.py    protobuf headers, decode / error detail, fail-closed
     ├── test_mqtt.py        mc_topic pure unit + subscribe/publish/presence
-    └── test_fabric.py      presence parse + device/entity creation
+    ├── test_fabric.py      presence parse + device/entity creation + listeners
+    └── test_active_event.py  MCS-then-Game-Master lookup, hex and band tag
 ```
 
 Panel kit build:

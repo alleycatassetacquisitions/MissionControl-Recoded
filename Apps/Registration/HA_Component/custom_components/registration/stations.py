@@ -5,20 +5,19 @@ about sessions: its topics carry its node id, and this module decides which desk
 sees which station. So a station is swapped, and a desk only sees its own bands,
 without the station taking part.
 
-  mc/ldn/status/{id}                    presence
   mc/ldn/registration/{id}/scan         BandScan, the band and PDN there now
   mc/ldn/registration/{id}/result       RegistrationResult, how a write went
   mc/ldn/cmd/device/{id}/registration   RegistrationApply, write this player or clear the band
 
 Payloads are plain protobuf (no fabric prefix), as defined by
-docs/rdn_registration.proto.
+docs/rdn_registration.proto. Presence (mc/ldn/status/{id}) is Data Node Nexus's:
+its fabric tracker says which stations exist and which are online.
 """
 from __future__ import annotations
 
 import logging
 import re
 import secrets
-import uuid
 from collections.abc import Callable
 from typing import Any
 
@@ -26,12 +25,19 @@ from aiohttp import ClientError
 
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.storage import Store
 
+from custom_components.shared_libraries.active_event import (
+    GAME_MASTER_ACTIVE_CHANGED,
+    active_band_tag,
+)
 from custom_components.shared_libraries.fabric import (
     PRESENCE_ONLINE,
-    parse_presence_payload,
+    PRESENCE_UNKNOWN,
+    async_listen_presence,
+    get_presence_tracker,
 )
 from custom_components.shared_libraries.http import async_request, get_mcs_token
 from custom_components.shared_libraries.mc_codec import (
@@ -47,14 +53,12 @@ from custom_components.shared_libraries.mqtt import (
 
 from .const import (
     DOMAIN,
-    GAME_MASTER_ACTIVE_CHANGED,
-    GAME_MASTER_ACTIVE_EVENT_ID,
-    GAME_MASTER_DOMAIN,
     KEY_MCS,
     MQTT_KIND_LDN,
     PDN_PLAYER_MAX_BYTES,
     SESSION_STORE,
     SESSION_STORE_VERSION,
+    SIGNAL_STATIONS_CHANGED,
     STATIONS_KEY,
     WRITE_TIMEOUT_S,
 )
@@ -65,9 +69,6 @@ _LOGGER = logging.getLogger(__name__)
 # Node ids are 2 to 99, written as two digits.
 _NODE_ID = re.compile(r"0[2-9]|[1-9][0-9]")
 _PLAYER_CODE = re.compile(r"[0-9]{4}")
-
-# A band holds the first 6 bytes of its event's UUID.
-_EVENT_TAG_HEX = 12
 
 # Write states beside the station's own outcomes.
 WRITE_PENDING = "pending"
@@ -150,7 +151,6 @@ class StationManager:
         # session id -> {"label", "station"}; station is a node id or None
         self._sessions: dict[str, dict[str, Any]] = {}
         # Everything below is keyed by node id and rebuilt from MQTT.
-        self._presence: dict[str, str] = {}
         self._scans: dict[str, dict[str, Any]] = {}
         # The last write, see _async_send
         self._writes: dict[str, dict[str, Any]] = {}
@@ -158,7 +158,6 @@ class StationManager:
         # The (scan_id, pdn_mac) last tried without an operator, so it is tried once.
         self._auto_tried: dict[str, tuple[int, str]] = {}
         self._ready = False
-        self._listeners: set[Callable[[], None]] = set()
         self._unsubs: list[Callable[[], None]] = []
 
     # --- Lifecycle ----------------------------------------------------------
@@ -175,7 +174,6 @@ class StationManager:
         try:
             await async_ensure_mqtt(self.hass)
             for segments, handler in (
-                (("status", "+"), self._handle_status),
                 (("registration", "+", "scan"), self._handle_scan),
                 (("registration", "+", "result"), self._handle_result),
             ):
@@ -195,10 +193,16 @@ class StationManager:
 
         @callback
         def _event_changed(_event: Event) -> None:
+            # A band already on a station can belong to the new event.
+            for node in list(self._scans):
+                self._auto_write(node)
             self._notify()
 
         self._unsubs.append(
             self.hass.bus.async_listen(GAME_MASTER_ACTIVE_CHANGED, _event_changed)
+        )
+        self._unsubs.append(
+            async_listen_presence(self.hass, MQTT_KIND_LDN, self._presence_changed)
         )
         self._ready = True
         self._notify()
@@ -211,17 +215,29 @@ class StationManager:
         for cancel in self._timers.values():
             cancel()
         self._timers.clear()
-
-    @callback
-    def async_listen(self, listener: Callable[[], None]) -> Callable[[], None]:
-        """Call ``listener`` after every change; returns the unsubscribe."""
-        self._listeners.add(listener)
-        return lambda: self._listeners.discard(listener)
+        self._notify()
 
     @callback
     def _notify(self) -> None:
-        for listener in list(self._listeners):
-            listener()
+        """Tell every desk. Desks follow the signal, not this manager, so a
+        reload moves them to the next one."""
+        async_dispatcher_send(self.hass, SIGNAL_STATIONS_CHANGED)
+
+    def _stations(self) -> dict[str, str]:
+        """Node id -> presence, for every LDN Data Node Nexus knows."""
+        tracker = get_presence_tracker(self.hass, MQTT_KIND_LDN)
+        if tracker is None:
+            return {}
+        return {
+            node: device.presence
+            for node, device in tracker.devices.items()
+            if _NODE_ID.fullmatch(node)
+        }
+
+    def _presence_of(self, node: str) -> str:
+        tracker = get_presence_tracker(self.hass, MQTT_KIND_LDN)
+        device = tracker.devices.get(node) if tracker is not None else None
+        return device.presence if device is not None else PRESENCE_UNKNOWN
 
     # --- From the stations --------------------------------------------------
 
@@ -232,18 +248,15 @@ class StationManager:
         return node if _NODE_ID.fullmatch(node) else None
 
     @callback
-    def _handle_status(self, msg: Any) -> None:
-        node = self._node_of(msg, 3)
-        if node is None:
+    def _presence_changed(self, node: str, presence: str | None) -> None:
+        if not _NODE_ID.fullmatch(node):
             return
-        if not msg.payload:
-            # Removed from the fabric: its retained presence was cleared.
-            if self._presence.pop(node, None) is not None:
-                self.hass.async_create_task(
-                    self._async_forget(node), "registration forget station"
-                )
+        if presence is None:
+            # Data Node Nexus removed it from the fabric.
+            self.hass.async_create_task(
+                self._async_forget(node), "registration forget station"
+            )
             return
-        self._presence[node] = parse_presence_payload(msg.payload)
         self._auto_write(node)
         self._notify()
 
@@ -314,6 +327,8 @@ class StationManager:
         if (
             write is None
             or write["state"] not in (WRITE_PENDING, WRITE_NO_ANSWER)
+            # Not sent yet: the answer is to an earlier write of the same code.
+            or not write["sent"]
             or result["scan_id"] != write["scan_id"]
             or result["player_code"] != write["player_code"]
         ):
@@ -380,7 +395,7 @@ class StationManager:
         """Give a session a station, or none. ``take`` moves one already in use."""
         session = self._session(session_id)
         if station is not None:
-            if station not in self._presence:
+            if station not in self._stations():
                 raise StationError(f"LDN {station} is not known")
             holder = self._holder(station)
             if holder not in (None, session_id):
@@ -421,7 +436,7 @@ class StationManager:
             raise StationError("PDN already registered")
         if scan["pdn_state"] != PDN_NO_PLAYER:
             raise StationError("There is no PDN ready")
-        if not self._event_tag():
+        if not active_band_tag(self.hass):
             raise StationError("There is no active event")
         write = self._writes.get(node)
         if write is not None and write["state"] == WRITE_PENDING:
@@ -452,7 +467,7 @@ class StationManager:
         """The station's scan, if it is the one meant and can be written to."""
         if not self._ready:
             raise StationError("Stations are unavailable")
-        if self._presence.get(node) != PRESENCE_ONLINE:
+        if self._presence_of(node) != PRESENCE_ONLINE:
             raise StationError(f"LDN {node} is not online")
         scan = self._scans.get(node)
         # Without a band, a PDN with no player can still be written.
@@ -500,14 +515,14 @@ class StationManager:
         write = self._writes.get(node)
         if (
             not self._ready
-            or self._presence.get(node) != PRESENCE_ONLINE
+            or self._presence_of(node) != PRESENCE_ONLINE
             or self._auto_tried.get(node) == key
             or (write is not None and write["state"] == WRITE_PENDING)
             or not scan["band_id"]
             or scan["band_unreadable"]
             or not _PLAYER_CODE.fullmatch(scan["band_code"])
             or not scan["band_event_tag"]
-            or scan["band_event_tag"] != self._event_tag()
+            or scan["band_event_tag"] != active_band_tag(self.hass)
         ):
             return
         self._auto_tried[node] = key
@@ -561,8 +576,10 @@ class StationManager:
             "write_band": bool(scan["band_id"]),
             "write_pdn": scan["pdn_state"] == PDN_NO_PLAYER,
             "clear": clear,
-            "event_tag": "" if clear else self._event_tag(),
+            "event_tag": "" if clear else active_band_tag(self.hass),
             "state": WRITE_PENDING,
+            # Published to the station; only then can an answer be for this write.
+            "sent": False,
             "error": "",
         }
 
@@ -609,9 +626,11 @@ class StationManager:
                     raise StationError("The PDN changed. Try again")
             payload = encode_message("RegistrationApply", apply, wire="protobuf")
             # Before publishing: the answer can arrive while the publish is awaited.
+            self._cancel_timer(node)
             self._timers[node] = async_call_later(
                 self.hass, WRITE_TIMEOUT_S, self._timeout(node, write)
             )
+            write["sent"] = True
             await async_publish(
                 self.hass,
                 MQTT_KIND_LDN,
@@ -646,16 +665,6 @@ class StationManager:
 
     # --- For the panel ------------------------------------------------------
 
-    def _event_tag(self) -> str:
-        """The active event as bands hold it, in hex. Empty: no event."""
-        event_id = self.hass.data.get(GAME_MASTER_DOMAIN, {}).get(
-            GAME_MASTER_ACTIVE_EVENT_ID
-        )
-        try:
-            return uuid.UUID(str(event_id)).hex[:_EVENT_TAG_HEX] if event_id else ""
-        except ValueError:
-            return ""
-
     def _station_label(self, node: str) -> str:
         """The name staff gave the station in Data Node Nexus, if it is loaded."""
         try:
@@ -676,7 +685,7 @@ class StationManager:
             "scan_id": scan["scan_id"],
             "band_id": scan["band_id"].upper(),
             "player_code": scan["band_code"],
-            "current_event": bool(tag) and tag == self._event_tag(),
+            "current_event": bool(tag) and tag == active_band_tag(self.hass),
             "unreadable": scan["band_unreadable"],
             "pdn_state": scan["pdn_state"],
             "pdn_mac": scan["pdn_mac"].upper(),
@@ -694,7 +703,7 @@ class StationManager:
                     "presence": presence,
                     "session_id": self._holder(node),
                 }
-                for node, presence in sorted(self._presence.items())
+                for node, presence in sorted(self._stations().items())
             ],
             "sessions": [
                 {"id": sid, **session} for sid, session in self._sessions.items()
@@ -708,7 +717,7 @@ class StationManager:
             result["session"] = {
                 "id": session_id,
                 **session,
-                "presence": self._presence.get(node, "unknown") if node else None,
+                "presence": self._presence_of(node) if node else None,
                 "scan": self._describe_scan(node) if node else None,
                 "write": (
                     {

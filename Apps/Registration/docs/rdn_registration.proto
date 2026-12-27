@@ -9,9 +9,8 @@ syntax = "proto3";
 package alleycat.rdn;
 
 // What a registration station and Mission Control say to each other.
-// The flow is in openspec/changes/registration-station/design.md.
+// The flow is in Apps/Registration/README.md (Bands).
 //
-// Owned by this repository, not synced from alleycat-rs. Consumers take a copy.
 // Field numbers are permanent: add new fields with new numbers, and reserve the
 // number and name of any field that is removed.
 //
@@ -51,8 +50,8 @@ message BandScan {
 }
 
 // Mission Control to station, on mc/ldn/cmd/device/{node}/registration: write this
-// player. Send it only once the server has linked the band to the player. With no band on
-// the reader it can still be for the PDN alone: write_pdn, answering a scan with no band_id.
+// player. With no band on the reader it can be for the PDN alone: write_pdn set, in answer
+// to a scan with no band_id.
 message RegistrationApply {
   // The scan being answered. The station writes nothing when it is not the
   // placement on the reader now.
@@ -61,7 +60,7 @@ message RegistrationApply {
   // Four digits.
   string player_code = 2;
 
-  // True to put the player on the PDN as well. False in BAND ONLY.
+  // True to put the player on the PDN as well. False: the band only.
   bool write_pdn = 3;
 
   // The player, for the PDN: the DevicePlayerResponse body the server gives for

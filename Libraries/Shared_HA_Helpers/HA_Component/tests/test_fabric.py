@@ -12,6 +12,7 @@ from custom_components.shared_libraries.fabric import (
     PRESENCE_OFFLINE,
     PRESENCE_ONLINE,
     PRESENCE_UNKNOWN,
+    async_listen_presence,
     async_start_presence_tracking,
     async_stop_presence_tracking,
     device_id_from_status_topic,
@@ -240,3 +241,56 @@ async def test_forget_device_clears_registry_and_ignores_offline_echo(
     callback(SimpleNamespace(topic="mc/dnn/status/old-pi", payload=b"online"))
     assert len(tracker.list_devices()) == 1
     assert tracker.list_devices()[0]["device_id"] == "old-pi"
+
+
+async def test_other_apps_follow_presence_across_a_new_tracker(
+    hass, mock_mqtt_subscribe, config_entry
+):
+    heard = []
+    stop = async_listen_presence(hass, "ldn", lambda *args: heard.append(args))
+    for _ in range(2):  # the owner reloads: a new tracker, same listener
+        tracker = await async_start_presence_tracking(
+            hass, "ldn", config_entry_id=config_entry.entry_id, domain=DOMAIN
+        )
+        callback = mock_mqtt_subscribe.await_args.kwargs["callback"]
+        callback(SimpleNamespace(topic="mc/ldn/status/08", payload=b"online"))
+        async_stop_presence_tracking(hass, "ldn")
+    assert heard == [("08", PRESENCE_ONLINE), ("08", PRESENCE_UNKNOWN)] * 2
+
+    with patch(
+        "custom_components.shared_libraries.mqtt.async_publish",
+        new_callable=AsyncMock,
+    ):
+        await tracker.async_forget_device("08")
+    assert heard[-1] == ("08", None)
+
+    stop()
+    callback(SimpleNamespace(topic="mc/ldn/status/08", payload=b"online"))
+    assert len(heard) == 5
+
+
+async def test_followers_hear_when_tracking_stops_and_survive_each_other(
+    hass, mock_mqtt_subscribe, config_entry
+):
+    heard = []
+
+    def broken(*_args):
+        raise RuntimeError("follower bug")
+
+    async_listen_presence(hass, "ldn", broken)
+    async_listen_presence(hass, "ldn", lambda *args: heard.append(args))
+    owner = []
+    await async_start_presence_tracking(
+        hass,
+        "ldn",
+        config_entry_id=config_entry.entry_id,
+        domain=DOMAIN,
+        on_presence=lambda *args: owner.append(args),
+    )
+    callback = mock_mqtt_subscribe.await_args.kwargs["callback"]
+    callback(SimpleNamespace(topic="mc/ldn/status/08", payload=b"online"))
+    assert owner == heard == [("08", PRESENCE_ONLINE)]
+
+    async_stop_presence_tracking(hass, "ldn")
+    assert heard[-1] == ("08", PRESENCE_UNKNOWN)
+    assert len(owner) == 1  # the owner stopped it, and knows
