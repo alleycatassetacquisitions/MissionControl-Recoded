@@ -47,6 +47,7 @@ Register payload: `name` (max 32 characters for device displays) + optional `ema
 | Type | Purpose |
 |---|---|
 | `registration/get_roster` | Coordinator-cached players (incl. `affiliations[]`) |
+| `registration/subscribe_roster` | The same, sent now and after every refresh from MCS (every 60 s, and after each player change), so the panel shows changes made anywhere |
 | `registration/get_active_event` | Active event from MCS (`async_fetch_active_event` in Shared HA Helpers) — read-only; name enriched from Game Master's event cache |
 | `registration/get_teams` | Teams for active (or given) event. The active event is MCS's, else Game Master's (`async_resolve_active_event_id`) |
 | `registration/subscribe_stations` | Stations, desk sessions, and the band and PDN at the given `session_id`, sent now and on every change. It outlasts a reload of Registration: the desk is sent `ready: false`, then the new state |
@@ -75,8 +76,8 @@ An operator starts a **desk session**, gives it a station (LDN), and sees the ba
 - **Write PDN only** is offered while a PDN with no player is plugged in and no band is on the reader. It sends the same message with `write_pdn` for the current `scan_id`. It needs pdn `dff23f96` or later on the station and the PDN; older station firmware answers `band_removed` and writes nothing.
 - When there was a band, `pdn_removed` and `pdn_write_failed` mean it **was** written.
 - For a PDN write, Registration first gets the player from Master Control Server (`GET /device/players/by-pin/{code}`) and sends the bytes to the station unchanged. If the player does not load, is over 1024 bytes, or the band or PDN changes meanwhile, nothing is written.
-- **Create player and assign to PDN** does the next steps for a PDN alone. The reader must be empty, because the station writes any band that is there.
-- **Create player and assign to band and PDN** checks that both are ready, creates the player, then writes the new code to both. Nothing is created when something is missing. If the band or PDN changes meanwhile, the player exists but nothing is written, and the code is left in the Band station box.
+- **+ PDN only** (under **Create player**) does the next steps for a PDN alone. The reader must be empty, because the station writes any band that is there.
+- **+ Band & PDN** (under **Create player**) checks that both are ready, creates the player, then writes the new code to both. Nothing is created when something is missing. If the band or PDN changes meanwhile, the player exists but nothing is written, and the code is left in the Band station box.
 - **Clear band** is offered for a band with a player code while no PDN is plugged in. It sends `clear_band`, which makes the band blank. The player stays on the roster. The station needs firmware with that field; older firmware answers `bad_request` and leaves the band as it was.
 - The player to write is picked by name or code from the active players of this event. Four digits typed in full also work when the roster does not have them.
 - With no answer 10 seconds after sending, the panel says so. A late answer still counts, but not while the same code is being written again: the answer then belongs to the earlier write.
@@ -94,6 +95,8 @@ Sidebar panel (`www/registration/registration-panel.js`):
 - Create mode prefills category defaults from Game Master when set
 - Roster: Player (name + email), **PDN**, **Team**, Affiliations, **Status**, Created, Poster; **Edit** + **Deactivate**
 - **Band station** — the desk session, its station, the band on the reader, the PDN beside it, and writing a code. The browser remembers its session across a reload
+- Follows the roster (`registration/subscribe_roster`): a player created or changed anywhere, including their team, shows within a minute, and the Players live and Bounties vs Hunters counts with it
+- Bounties vs Hunters: each side's colour drifts slowly, bounties through blue and green, hunters through red and orange. It holds still when the system asks for reduced motion
 - Loads again whenever the page is seen again or Home Assistant reconnects, and retries every 5 seconds until it works (`shared/stay-synced.ts`). Home Assistant closes the connection of a page hidden for 5 minutes
 - Reads via websocket; player writes via HA services; band commands via websocket
 
@@ -157,7 +160,8 @@ When you rename an identity string, update this section and `const.py` in the sa
 | CC key (Net Time) | `net_time` | `KEY_NET_TIME` in `const.py` — peer snapshot only |
 | CC key (Proxmox) | `proxmox` | `KEY_PROXMOX` in `const.py` — host-clock URL derivation |
 | Extra field (MCS token) | `token` | `EXTRA_MCS_TOKEN` in `const.py` |
-| WS (roster) | `registration/get_roster` | `WS_GET_ROSTER` in `const.py` |
+| WS (roster) | `registration/get_roster`, `subscribe_roster` | `WS_GET_ROSTER`, `WS_SUBSCRIBE_ROSTER` in `const.py` |
+| Dispatcher signal (roster) | `registration_roster_changed` | `SIGNAL_ROSTER_CHANGED` in `const.py` |
 | WS (active event — read only) | `registration/get_active_event` | `WS_GET_ACTIVE_EVENT` in `const.py` |
 | WS (teams) | `registration/get_teams` | `WS_GET_TEAMS` in `const.py` |
 | MQTT fabric kind (LDN) | `ldn` | `MQTT_KIND_LDN` in `const.py` |

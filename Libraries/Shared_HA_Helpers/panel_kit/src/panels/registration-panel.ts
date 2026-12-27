@@ -141,6 +141,9 @@ class RegistrationPanel extends window.McPanel.Base {
   private _factionBlurTimer: ReturnType<typeof setTimeout> | null = null;
   private _editPrevAff: Record<string, string> = {};
   private _sync = new StaySynced(() => this._loadAll());
+  private _rosterUnsub: (() => void) | null = null;
+  /** Moves on each roster subscribe, so an answer to an older one is dropped. */
+  private _rosterTurn = 0;
 
   constructor() {
     super();
@@ -201,6 +204,20 @@ class RegistrationPanel extends window.McPanel.Base {
           color: var(--mc-color-err);
         }
         ${comboStyles()}
+        /* Create player across the top, the two assign buttons side by side. */
+        .create {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+          width: 100%;
+        }
+        .create-main {
+          grid-column: 1 / -1;
+        }
+        .create button {
+          width: 100%;
+          white-space: nowrap;
+        }
         .stats {
           display: grid;
           grid-template-columns: 340px minmax(0, 1fr);
@@ -232,13 +249,40 @@ class RegistrationPanel extends window.McPanel.Base {
           margin-right: 6px;
           border-radius: 2px;
         }
+        /* Each side drifts through its own colours: bounties blue and green,
+           hunters red and orange. */
         .swatch.bounty,
         .seg.bounty {
-          background: var(--mc-magenta);
+          background: linear-gradient(90deg, #1e90ff, #00d68f, #1e90ff);
         }
         .swatch.hunter,
         .seg.hunter {
-          background: var(--mc-accent);
+          background: linear-gradient(90deg, #ff3b30, #ff9500, #ff3b30);
+        }
+        .swatch.bounty,
+        .seg.bounty,
+        .swatch.hunter,
+        .seg.hunter {
+          background-size: 200% 100%;
+          animation: side-shift 6s linear infinite;
+        }
+        .seg.hunter,
+        .swatch.hunter {
+          animation-direction: reverse;
+        }
+        @keyframes side-shift {
+          from {
+            background-position: 0% 0;
+          }
+          to {
+            background-position: 200% 0;
+          }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .swatch,
+          .seg {
+            animation: none;
+          }
         }
         .meter {
           position: relative;
@@ -335,6 +379,8 @@ class RegistrationPanel extends window.McPanel.Base {
 
   override disconnectedCallback(): void {
     this._sync.stop();
+    this._rosterTurn += 1;
+    this._dropRoster();
     if (this._checkTimer) {
       clearTimeout(this._checkTimer);
       this._checkTimer = null;
@@ -502,7 +548,7 @@ class RegistrationPanel extends window.McPanel.Base {
   /** True when the roster loaded. What does not load keeps what it had. */
   async _loadAll(): Promise<boolean> {
     const [loaded] = await Promise.all([
-      this._loadRoster(),
+      this._followRoster(),
       this._loadActiveEvent(),
       this._loadPosters(),
     ]);
@@ -578,14 +624,51 @@ class RegistrationPanel extends window.McPanel.Base {
     }
   }
 
+  /**
+   * Follow the roster Home Assistant refreshes from MCS, so players created or
+   * changed anywhere else show here too. Run again on every return to the page.
+   */
+  async _followRoster(): Promise<boolean> {
+    const turn = ++this._rosterTurn;
+    this._dropRoster();
+    try {
+      const unsub = await this.hass!.connection.subscribeMessage(
+        (msg) => {
+          if (turn === this._rosterTurn) this._showRoster(msg as { players?: RegPlayer[] });
+        },
+        { type: "registration/subscribe_roster" }
+      );
+      if (turn === this._rosterTurn) this._rosterUnsub = unsub;
+      else unsub();
+      return true;
+    } catch (err) {
+      // An older try: the newer one answers for both.
+      if (turn !== this._rosterTurn) return true;
+      this._feedback(ROSTER_ERROR + this._formatErr(err), "err");
+      return false;
+    }
+  }
+
+  /** Leave the roster subscription. The connection it was on may be gone already. */
+  _dropRoster() {
+    const unsub = this._rosterUnsub;
+    this._rosterUnsub = null;
+    void (async () => unsub?.())().catch(() => {});
+  }
+
+  _showRoster(result: { players?: RegPlayer[] } | null) {
+    this._roster = result?.players ?? [];
+    if (this._fName.trim()) this._checkName(this._fName);
+    if (this._feedbackMsg.startsWith(ROSTER_ERROR)) this._clearFeedback();
+  }
+
   async _loadRoster(): Promise<boolean> {
     try {
-      const result = await this.hass!.callWS<{ players?: RegPlayer[] }>({
-        type: "registration/get_roster",
-      });
-      this._roster = result?.players ?? [];
-      if (this._fName.trim()) this._checkName(this._fName);
-      if (this._feedbackMsg.startsWith(ROSTER_ERROR)) this._clearFeedback();
+      this._showRoster(
+        await this.hass!.callWS<{ players?: RegPlayer[] }>({
+          type: "registration/get_roster",
+        })
+      );
       return true;
     } catch (err) {
       this._feedback(ROSTER_ERROR + this._formatErr(err), "err");
@@ -1043,27 +1126,31 @@ class RegistrationPanel extends window.McPanel.Base {
               <button class="btn-ghost" @click=${() => this._cancelEdit()}>
                 Cancel
               </button>`
-          : html`<button
-                class="btn-primary"
+          : html`<div class="create">
+              <button
+                class="btn-primary create-main"
                 ?disabled=${this._saving}
                 @click=${() => this._savePlayer()}
               >
                 Create player
               </button>
               <button
-                class="btn-primary"
+                class="btn-secondary"
+                title="Create the player and write them to the band and PDN on the band station"
                 ?disabled=${this._saving || Boolean(blocker)}
                 @click=${() => this._savePlayer("band and PDN")}
               >
-                Create player and assign to band and PDN
+                + Band &amp; PDN
               </button>
               <button
-                class="btn-primary"
+                class="btn-secondary"
+                title="Create the player and write them to the PDN alone"
                 ?disabled=${this._saving || Boolean(pdnBlocker)}
                 @click=${() => this._savePlayer("PDN")}
               >
-                Create player and assign to PDN
-              </button>`}
+                + PDN only
+              </button>
+            </div>`}
       </div>
       ${editing
         ? ""

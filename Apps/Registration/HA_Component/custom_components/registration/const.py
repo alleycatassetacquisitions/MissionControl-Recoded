@@ -24,6 +24,9 @@ KEY_PROXMOX = "proxmox"
 UPDATE_INTERVAL = timedelta(seconds=60)
 
 WS_GET_ROSTER = f"{DOMAIN}/get_roster"
+WS_SUBSCRIBE_ROSTER = f"{DOMAIN}/subscribe_roster"
+# Dispatcher signal: the coordinator refreshed the roster from MCS.
+SIGNAL_ROSTER_CHANGED = f"{DOMAIN}_roster_changed"
 WS_GET_ACTIVE_EVENT = f"{DOMAIN}/get_active_event"
 WS_GET_TEAMS = f"{DOMAIN}/get_teams"
 WS_GET_AFFILIATION_CATALOG = f"{DOMAIN}/get_affiliation_catalog"

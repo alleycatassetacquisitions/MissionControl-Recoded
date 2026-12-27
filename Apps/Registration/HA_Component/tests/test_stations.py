@@ -855,6 +855,18 @@ async def test_websocket_pushes_scans_and_runs_commands(hass, desk, ws):
     assert not (await call("start_session"))["success"]
 
 
+async def test_roster_is_pushed_after_every_refresh(hass, ws):
+    """A player changed anywhere reaches the panel without a reload."""
+    assert (await ws.call("subscribe_roster"))["success"]
+    assert (await ws.client.receive_json())["event"]["players"] == []
+    coordinator = hass.data[DOMAIN][ws.entry.entry_id]
+    coordinator.async_set_updated_data(
+        {"players": [{"name": "Nova", "team_name": "Bounty"}], "count": 1}
+    )
+    pushed = (await ws.client.receive_json())["event"]
+    assert pushed == {"players": [{"name": "Nova", "team_name": "Bounty"}], "count": 1}
+
+
 NEW = {"name": "Alice", "email": "a@example.com"}
 
 

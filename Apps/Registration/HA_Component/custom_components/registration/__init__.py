@@ -28,7 +28,10 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -54,6 +57,7 @@ from .const import (
     KEY_PROXMOX,
     PLAYER_NAME_MAX_LEN,
     SESSION_LABEL_MAX,
+    SIGNAL_ROSTER_CHANGED,
     SIGNAL_STATIONS_CHANGED,
     STATIONS_KEY,
     WS_ASSIGN_STATION,
@@ -65,6 +69,7 @@ from .const import (
     WS_GET_ROSTER,
     WS_GET_TEAMS,
     WS_START_SESSION,
+    WS_SUBSCRIBE_ROSTER,
     WS_SUBSCRIBE_STATIONS,
     WS_WRITE_BAND,
 )
@@ -383,6 +388,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.bus.async_listen("core_configurator_updated", _on_cc_updated)
     )
 
+    # Panels follow the roster; the signal outlasts a reload of the coordinator.
+    entry.async_on_unload(
+        coordinator.async_add_listener(
+            lambda: async_dispatcher_send(hass, SIGNAL_ROSTER_CHANGED)
+        )
+    )
+
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     await coordinator.async_refresh()
     return True
@@ -459,22 +471,40 @@ def _coordinator(hass: HomeAssistant) -> McsDataUpdateCoordinator | None:
     return None
 
 
+def _roster(hass: HomeAssistant) -> dict[str, Any]:
+    """The coordinator-cached roster, as the panel takes it."""
+    coordinator = _coordinator(hass)
+    data = (coordinator.data if coordinator is not None else None) or {}
+    return {
+        "players": list(data.get("players") or []),
+        "count": int(data.get("count") or 0),
+    }
+
+
 @websocket_api.websocket_command({vol.Required("type"): WS_GET_ROSTER})
 @websocket_api.async_response
 async def ws_get_roster(hass: HomeAssistant, connection, msg) -> None:
     """Return the coordinator-cached roster for the Registration panel."""
-    coordinator = _coordinator(hass)
-    if coordinator is None:
-        connection.send_result(msg["id"], {"players": [], "count": 0})
-        return
-    data = coordinator.data or {}
-    connection.send_result(
-        msg["id"],
-        {
-            "players": list(data.get("players") or []),
-            "count": int(data.get("count") or 0),
-        },
+    connection.send_result(msg["id"], _roster(hass))
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_SUBSCRIBE_ROSTER})
+@callback
+def ws_subscribe_roster(hass: HomeAssistant, connection, msg) -> None:
+    """Send the roster now and after every refresh from MCS.
+
+    Without it a panel only sees changes made from that panel.
+    """
+
+    @callback
+    def _push() -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], _roster(hass)))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_ROSTER_CHANGED, _push
     )
+    connection.send_result(msg["id"])
+    _push()
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_GET_ACTIVE_EVENT})
@@ -752,6 +782,7 @@ def _register_ws(hass: HomeAssistant) -> None:
     if store.get("ws_registered"):
         return
     websocket_api.async_register_command(hass, ws_get_roster)
+    websocket_api.async_register_command(hass, ws_subscribe_roster)
     websocket_api.async_register_command(hass, ws_get_active_event)
     websocket_api.async_register_command(hass, ws_get_teams)
     websocket_api.async_register_command(hass, ws_get_affiliation_catalog)
