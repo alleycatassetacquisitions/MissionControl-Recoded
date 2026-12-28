@@ -99,6 +99,13 @@ const panels = [
       "Apps/Game_Master/HA_Component/www/game_master/game-master-panel.js"
     ),
   },
+  {
+    in: "src/panels/neon-grid-panel.ts",
+    out: path.resolve(
+      repo,
+      "Apps/Neon_Grid/HA_Component/www/neon_grid/neon-grid-panel.js"
+    ),
+  },
 ];
 
 for (const p of panels) {

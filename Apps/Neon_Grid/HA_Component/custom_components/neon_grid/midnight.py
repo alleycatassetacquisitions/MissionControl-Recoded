@@ -2,12 +2,11 @@
 from __future__ import annotations
 
 import colorsys
-import time
+from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Callable
 
-from curtain import COLS, ROWS, Picture
-from growth import burst, picture, twinkle
+from .govee import COLS, ROWS, Picture
+from .pictures import burst, picture, twinkle
 
 COUNT_FROM = 10
 FINALE_S = 300
@@ -47,26 +46,27 @@ def number(n: int) -> Picture:
     return out
 
 
-def next_new_year(now: float) -> float:
-    return datetime(datetime.fromtimestamp(now).year + 1, 1, 1).timestamp()
+def next_new_year(now: datetime) -> float:
+    """Needs an aware `now`: the HA host itself often runs in UTC."""
+    return datetime(now.year + 1, 1, 1, tzinfo=now.tzinfo).timestamp()
 
 
-def play(show: Callable[..., None], midnight: float, finale_s: float = FINALE_S,
-         clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> None:
+async def play(show: Callable[..., Awaitable[None]], midnight: float, finale_s: float,
+               clock: Callable[[], float], sleep: Callable[[float], Awaitable[None]]) -> None:
     """Run the whole show, timed against `midnight`. A late start skips the numbers it missed."""
-    def wait_until(at: float) -> None:
-        sleep(max(0.0, at - clock()))
+    async def wait_until(at: float) -> None:
+        await sleep(max(0.0, at - clock()))
 
     for n in range(COUNT_FROM, 0, -1):
         if clock() < midnight - n + 1:
-            wait_until(midnight - n)
-            show(number(n))
-    wait_until(midnight)
+            await wait_until(midnight - n)
+            await show(number(n))
+    await wait_until(midnight)
     for frame in [[WHITE] * (COLS * ROWS), *burst(picture(1, 1))]:
-        show(frame)
-        sleep(FLASH_S)
+        await show(frame)
+        await sleep(FLASH_S)
     step = 0
     while clock() < midnight + finale_s:
-        show(*twinkle(1, 1, step, share=FINALE_SHARE))
+        await show(*twinkle(1, 1, step, share=FINALE_SHARE))
         step += 1
-        wait_until(min(clock() + FINALE_REDRAW_S, midnight + finale_s))
+        await wait_until(min(clock() + FINALE_REDRAW_S, midnight + finale_s))

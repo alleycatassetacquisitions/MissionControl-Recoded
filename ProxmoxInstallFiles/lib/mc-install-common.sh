@@ -368,6 +368,7 @@ components = {
             "Apps/Bug_Buster/HA_Component",
             "Apps/Game_Master/HA_Component",
             "Apps/Net_Time/HA_Component",
+            "Apps/Neon_Grid/HA_Component",
             "Libraries/Shared_HA_Helpers/HA_Component",
             "HomeAssist",
         ]),

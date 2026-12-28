@@ -59,6 +59,7 @@ Panels talk to **Home Assistant** (services / websocket). They do not `fetch` LA
 | **Broadcast Group Controller** | [`Apps/Broadcast_Group_Controller/`](Apps/Broadcast_Group_Controller/) | Physical placement (HA Areas) and Broadcast Group membership for fabric devices. |
 | **Bug Buster** | [`Apps/Bug_Buster/`](Apps/Bug_Buster/) | Ops console: Proxmox guest console, MQTT spy, companion health, Central device logs via MCS. Does not own players, groups, or posters. |
 | **Net Time** | [`Apps/Net_Time/`](Apps/Net_Time/) | LAN NTP authority (chrony) + management API + host clock agent; Core Configurator Attempt Online Sync / timezone / Offline Sync. |
+| **Neon Grid** | [`Apps/Neon_Grid/`](Apps/Neon_Grid/) | LED lighting: WLED strips and the curtain light. Modes for the operator; cues other apps trigger (new poster, scoring live). |
 | **Meru** | [`Apps/Meru/`](Apps/Meru/) | Local LLM / story agent surface. **Scaffold / not shipped** — empty HA tree + README only. |
 
 Code domains and forbidden aliases: [`Docs/Design Terms.md`](Docs/Design%20Terms.md).

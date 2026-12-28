@@ -5,7 +5,7 @@ import colorsys
 import math
 import random
 
-from curtain import COLS, ROWS, Picture
+from .govee import COLS, RGB, ROWS, Picture
 
 SEED_BULBS = 6
 HUES = 12  # few distinct colours keep the upload small
@@ -63,13 +63,13 @@ def twinkle(posters: int, full_at: int, step: int = 0, frames: int = 3,
     return out
 
 
-def burst(base: Picture, frames: int = 3) -> list[Picture]:
-    """White rings travelling from the middle to both ends, over the current picture."""
+def burst(base: Picture, colour: RGB = (255, 255, 255), frames: int = 3) -> list[Picture]:
+    """Rings travelling from the middle to both ends, over the current picture."""
     out = []
     for f in range(frames):
         ring = f * MIDDLE / (frames - 1)
         out.append([
-            (255, 255, 255) if abs(abs(i // COLS - MIDDLE) - ring) < 1.2 else px
+            colour if abs(abs(i // COLS - MIDDLE) - ring) < 1.2 else px
             for i, px in enumerate(base)
         ])
     return out

@@ -128,3 +128,12 @@ jobs:
             --tb=short \
             --cov=custom_components/bug_buster \
             --cov-report=term-missing
+
+      - name: Run Neon Grid tests
+        working-directory: Apps/Neon_Grid/HA_Component
+        run: |
+          pytest tests/ \
+            -v \
+            --tb=short \
+            --cov=custom_components/neon_grid \
+            --cov-report=term-missing

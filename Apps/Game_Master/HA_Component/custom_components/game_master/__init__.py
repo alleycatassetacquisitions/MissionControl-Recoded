@@ -38,6 +38,7 @@ from .const import (
     ACTIVE_EVENT_ID_KEY,
     DOMAIN,
     EVENT_CACHE_KEY,
+    EVENT_SCORING_CHANGED,
     KEY_MCS,
     WS_GET_AFFILIATION_CATALOG,
     WS_GET_EVENT_DETAILS,
@@ -570,13 +571,18 @@ async def ws_get_event_details(hass: HomeAssistant, connection, msg) -> None:
 @websocket_api.async_response
 async def ws_set_scoring(hass: HomeAssistant, connection, msg) -> None:
     """Proxy MCS PUT scoring (active event or explicit event_id)."""
-    await _put_enabled(
+    if await _put_enabled(
         hass,
         connection,
         msg,
         path_for_event=lambda eid: f"/events/{eid}/scoring",
         convenience_path="/scoring",
-    )
+    ):
+        event_id = msg.get("event_id") or hass.data[DOMAIN].get(ACTIVE_EVENT_ID_KEY)
+        hass.bus.async_fire(
+            EVENT_SCORING_CHANGED,
+            {"enabled": bool(msg["enabled"]), "event_id": str(event_id or "")},
+        )
 
 
 @websocket_api.websocket_command(
@@ -615,13 +621,14 @@ async def _put_enabled(
     *,
     path_for_event,
     convenience_path: str,
-) -> None:
+) -> bool:
+    """Forward the switch to MCS and answer the panel. True when MCS accepted it."""
     token = get_mcs_token(hass)
     if not token:
         connection.send_error(
             msg["id"], "mcs_token", "MCS token not set in Core Configurator"
         )
-        return
+        return False
     event_id = (msg.get("event_id") or "").strip()
     path = path_for_event(event_id) if event_id else convenience_path
     response = await async_request(
@@ -634,7 +641,7 @@ async def _put_enabled(
     )
     if response is None:
         connection.send_error(msg["id"], "mcs_unreachable", "MCS unreachable")
-        return
+        return False
     if response.status >= 400:
         detail = await _response_detail(response)
         connection.send_error(
@@ -642,12 +649,13 @@ async def _put_enabled(
             "mcs_error",
             detail or f"MCS returned HTTP {response.status}",
         )
-        return
+        return False
     try:
         data = await response.json()
     except Exception:  # noqa: BLE001
         data = {"enabled": bool(msg["enabled"])}
     connection.send_result(msg["id"], data if isinstance(data, dict) else {})
+    return True
 
 
 @callback

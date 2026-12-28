@@ -15,6 +15,7 @@
 #   custom_components/gbn/                ← Apps/Galactic_Bounty_Network/HA_Component/custom_components/gbn/
 #   custom_components/bug_buster/         ← Apps/Bug_Buster/HA_Component/custom_components/bug_buster/
 #   custom_components/net_time/           ← Apps/Net_Time/HA_Component/custom_components/net_time/
+#   custom_components/neon_grid/          ← Apps/Neon_Grid/HA_Component/custom_components/neon_grid/
 #   www/core_configurator/               ← Apps/Core_Configurator/HA_Component/www/core_configurator/
 #   www/shared_libraries/                ← Libraries/Shared_HA_Helpers/HA_Component/www/shared_libraries/
 #   www/registration/                    ← Apps/Registration/HA_Component/www/registration/
@@ -23,6 +24,7 @@
 #   www/broadcast_group_controller/      ← Apps/Broadcast_Group_Controller/HA_Component/www/broadcast_group_controller/
 #   www/gbn/                             ← Apps/Galactic_Bounty_Network/HA_Component/www/gbn/
 #   www/bug_buster/                      ← Apps/Bug_Buster/HA_Component/www/bug_buster/
+#   www/neon_grid/                       ← Apps/Neon_Grid/HA_Component/www/neon_grid/
 #
 # ─────────────────────────────────────────────────────────────────────────────
 # Core Configurator
@@ -85,6 +87,9 @@ game_master: {}
 
 # Loads Net Time (Confirm online / Sync Now via Core Configurator card).
 net_time: {}
+
+# Loads Neon Grid (LED strips + curtain light). Add WLED controllers with HA's own WLED integration.
+neon_grid: {}
 
 # Merge into the live /config/configuration.yaml as ONE frontend: block.
 # If frontend / extra_module_url already exists, prepend the shell URLs into that
@@ -169,3 +174,10 @@ panel_custom:
     sidebar_icon: mdi:crown
     url_path: game-master
     module_url: /local/game_master/game-master-panel.js
+
+  # ─── Neon Grid ─────────────────────────────────────────────────────────────
+  - name: neon-grid-panel
+    sidebar_title: Neon Grid
+    sidebar_icon: mdi:led-strip-variant
+    url_path: neon-grid
+    module_url: /local/neon_grid/neon-grid-panel.js

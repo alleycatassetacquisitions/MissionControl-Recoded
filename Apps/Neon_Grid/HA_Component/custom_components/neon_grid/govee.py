@@ -2,6 +2,8 @@
 
 Packet format from https://github.com/davemadan/govee-curtain-pixels
 (MIT License, Copyright (c) 2026 Dave Madan). Unofficial: Govee firmware updates could break it.
+
+Everything here blocks. Call it from the executor.
 """
 from __future__ import annotations
 
@@ -16,7 +18,6 @@ COLS, ROWS = 20, 26
 SKU = "H70B1"
 SCAN_ADDR = ("239.255.255.250", 4001)
 REPLY_PORT, CMD_PORT = 4002, 4003
-LOCK_PORT = 48270
 SEND_GAP_S = 0.2  # at 0.05 the curtain silently dropped 56-packet uploads; 104 packets got through at 0.15
 
 RGB = tuple[int, int, int]
@@ -69,17 +70,6 @@ def packets(*frames: Picture) -> list[bytes]:
     return out
 
 
-def claim() -> socket.socket:
-    """Hold the returned socket while driving the curtain, so two scripts can't draw at once."""
-    lock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        lock.bind(("127.0.0.1", LOCK_PORT))
-    except OSError:
-        lock.close()
-        raise SystemExit("Another curtain script is already running on this computer. Stop it first.") from None
-    return lock
-
-
 class Curtain:
     def __init__(self, ip: str) -> None:
         self.ip = ip
@@ -88,25 +78,34 @@ class Curtain:
     def _send(self, cmd: str, data: dict) -> None:
         self._sock.sendto(json.dumps({"msg": {"cmd": cmd, "data": data}}).encode(), (self.ip, CMD_PORT))
 
-    def turn_on(self) -> None:
-        self._send("turn", {"value": 1})
+    def close(self) -> None:
+        self._sock.close()
+
+    def turn(self, on: bool) -> None:
+        self._send("turn", {"value": int(on)})
 
     def set_brightness(self, percent: int) -> None:
         self._send("brightness", {"value": percent})
 
-    def brightness(self, timeout: float = 2.0) -> int | None:
+    def answers(self, tries: int = 3, timeout: float = 2.0) -> bool | None:
+        """Whether the curtain replies. None when the reply port is taken, so nobody can tell."""
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.bind(("", REPLY_PORT))
-            sock.settimeout(timeout)
-            # Ask from the reply port so a firewall sees the answer as solicited.
-            sock.sendto(b'{"msg":{"cmd":"devStatus","data":{}}}', (self.ip, CMD_PORT))
             try:
-                while True:
-                    data, addr = sock.recvfrom(4096)
-                    if addr[0] == self.ip:
-                        return json.loads(data)["msg"]["data"]["brightness"]
-            except (TimeoutError, ValueError, KeyError):
+                sock.bind(("", REPLY_PORT))
+            except OSError:
                 return None
+            for _ in range(tries):
+                try:
+                    # Ask from the reply port so a firewall sees the answer as solicited.
+                    sock.sendto(b'{"msg":{"cmd":"devStatus","data":{}}}', (self.ip, CMD_PORT))
+                    end = time.monotonic() + timeout
+                    while (left := end - time.monotonic()) > 0:
+                        sock.settimeout(left)
+                        if sock.recvfrom(4096)[1][0] == self.ip:
+                            return True
+                except OSError:  # includes the timeout
+                    continue
+        return False
 
     def show(self, *frames: Picture) -> None:
         pk = [base64.b64encode(p).decode() for p in packets(*frames)]
@@ -116,7 +115,10 @@ class Curtain:
 
 
 def discover(local_ip: str, timeout: float = 5.0) -> str | None:
-    """IP of the first H70B1 that answers a scan. Needs LAN Control on in the Govee app."""
+    """IP of the first H70B1 that answers a scan. Needs LAN Control on in the Govee app.
+
+    Raises OSError when another program (such as HA's Govee integration) holds the reply port.
+    """
     request = json.dumps({"msg": {"cmd": "scan", "data": {"account_topic": "reserve"}}}).encode()
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(local_ip))

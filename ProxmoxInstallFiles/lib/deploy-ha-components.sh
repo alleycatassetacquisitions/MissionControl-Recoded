@@ -75,6 +75,10 @@ deploy_pair \
   "$SRC/Apps/Net_Time/HA_Component/custom_components/net_time" \
   "$SRC/Apps/Net_Time/HA_Component/www/net_time"
 
+deploy_pair \
+  "$SRC/Apps/Neon_Grid/HA_Component/custom_components/neon_grid" \
+  "$SRC/Apps/Neon_Grid/HA_Component/www/neon_grid"
+
 if [[ -d "$SRC/HomeAssist/themes" ]]; then
   # Only theme files an earlier release shipped can be removed; other themes stay.
   mc_ha_rsync_tree "$HA_IP" "$SRC/HomeAssist/themes" "themes" "$(prev_of "$SRC/HomeAssist/themes")"

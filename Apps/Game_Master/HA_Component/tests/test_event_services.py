@@ -270,3 +270,24 @@ async def test_active_event_change_is_announced(hass, hass_storage):
     await load_event_store(hass)
     await hass.async_block_till_done()
     assert seen == ["evt-1", "evt-1"]
+
+
+async def test_scoring_switch_is_announced_only_when_mcs_accepts(hass, loaded_entry, hass_ws_client):
+    from pytest_homeassistant_custom_component.common import async_capture_events
+
+    from custom_components.game_master.const import EVENT_SCORING_CHANGED
+
+    fired = async_capture_events(hass, EVENT_SCORING_CHANGED)
+    replies = [_mock_response({"enabled": True}), _mock_response({"detail": "no"}, status=500), None]
+    with (
+        patch("custom_components.game_master.get_mcs_token", return_value=TOKEN),
+        patch("custom_components.game_master.async_request", new=AsyncMock(side_effect=replies)),
+    ):
+        ws = await hass_ws_client(hass)
+        for n in range(len(replies)):
+            await ws.send_json(
+                {"id": n + 1, "type": "game_master/set_scoring", "enabled": True, "event_id": "e1"}
+            )
+            assert (await ws.receive_json())["success"] is (n == 0)
+    await hass.async_block_till_done()
+    assert [e.data for e in fired] == [{"enabled": True, "event_id": "e1"}]
