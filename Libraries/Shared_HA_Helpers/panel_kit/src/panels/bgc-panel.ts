@@ -30,9 +30,10 @@ const KINDS: Array<[string, string]> = [
   ["tv", "AlleycatTV screens"],
   ["dnn", "FDNs"],
   ["rdn", "RDNs"],
+  ["ldn", "LDNs"],
 ];
 const deviceName = (kind: string, id: string) =>
-  kind === "dnn" ? `FDN ${id}` : kind === "rdn" ? `RDN ${id}` : id;
+  kind === "tv" ? id : `${kind === "dnn" ? "FDN" : kind.toUpperCase()} ${id}`;
 
 class BroadcastGroupControllerPanel extends window.McPanel.Base {
   static get properties() {
@@ -391,9 +392,9 @@ class BroadcastGroupControllerPanel extends window.McPanel.Base {
 
   _overview() {
     const html = window.McPanel.html;
-    // RDN firmware ignores groups, so an RDN without one needs nothing.
+    // RDN and LDN firmware ignores groups, so one without a group needs nothing.
     const unassigned = this._devices.filter(
-      (d) => d.kind !== "rdn" && !d.broadcast_group_id
+      (d) => !["rdn", "ldn"].includes(d.kind) && !d.broadcast_group_id
     );
     const offline = this._devices.filter((d) => d.presence !== "online");
     const list = (title: string, rows: BgcDevice[], note: string, none: string) =>

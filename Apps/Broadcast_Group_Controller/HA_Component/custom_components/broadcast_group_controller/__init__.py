@@ -27,7 +27,6 @@ from .const import (
     DEFAULT_FORCE_ACK_TIMEOUT,
     DOMAIN,
     KIND_DOMAIN,
-    KIND_RDN,
     KIND_TV,
     SERVICE_CLEAR_BROADCAST_GROUP,
     SERVICE_FORCE_REPUBLISH_MEMBERSHIP,
@@ -37,6 +36,7 @@ from .const import (
     STORAGE_KEY,
     STORAGE_VERSION,
     SUPPORTED_KINDS,
+    TREE_KINDS,
     WS_FORCE_REPUBLISH_MEMBERSHIP,
     WS_GET_MEMBERSHIP,
     WS_LIST_AREAS,
@@ -260,7 +260,7 @@ async def async_remove_fabric_device(
                     qos=1,
                     retain=True,
                 )
-                if kind == KIND_RDN:
+                if kind in TREE_KINDS:
                     await async_publish(
                         hass,
                         kind,

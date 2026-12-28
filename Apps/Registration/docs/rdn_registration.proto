@@ -1,0 +1,95 @@
+// COPY — the SoR is lib/alleycat-server/proto/rdn-registration.proto in the pdn
+// firmware repo. Change it there first, then update this copy and the BandScan,
+// RegistrationApply and RegistrationResult schemas in shared_libraries/mc_codec.py
+// together. Copied from pdn dff23f96 (branch ldn-to-pdn), plus clear_band, which is
+// proposed here and not in the firmware yet.
+
+syntax = "proto3";
+
+package alleycat.rdn;
+
+// What a registration station and Mission Control say to each other.
+// The flow is in Apps/Registration/README.md (Bands).
+//
+// Field numbers are permanent: add new fields with new numbers, and reserve the
+// number and name of any field that is removed.
+//
+// None of these is retained, and all go at QoS 1, so any may arrive twice.
+
+// The player on the PDN in the station's jack.
+enum PdnState {
+  PDN_STATE_ABSENT = 0;      // no PDN on the cable
+  PDN_STATE_NO_PLAYER = 1;
+  PDN_STATE_HAS_PLAYER = 2;
+}
+
+// Station to Mission Control, on mc/ldn/registration/{node}/scan: what is on the
+// station now. Sent whenever that changes, and again after a reconnect.
+message BandScan {
+  // Names this placement; never 0. The reply echoes it.
+  uint32 scan_id = 1;
+
+  // The tag's own UID, 4, 7 or 10 bytes. Empty: no band on the reader.
+  bytes band_id = 2;
+
+  // The four-digit player code on the band. Empty: the band holds none.
+  string band_code = 3;
+
+  // The event tag beside the code: the first 6 bytes of that event's UUID.
+  bytes band_event_tag = 4;
+
+  PdnState pdn_state = 5;
+  bytes pdn_mac = 6;
+
+  // The PDN's player code, when it has a player.
+  string pdn_code = 7;
+
+  // True when a band is there but would not read. Its empty code means nothing:
+  // ask for it to be placed again, and do not treat it as a blank band.
+  bool band_unreadable = 8;
+}
+
+// Mission Control to station, on mc/ldn/cmd/device/{node}/registration: write this
+// player. With no band on the reader it can be for the PDN alone: write_pdn set, in answer
+// to a scan with no band_id.
+message RegistrationApply {
+  // The scan being answered. The station writes nothing when it is not the
+  // placement on the reader now.
+  uint32 scan_id = 1;
+
+  // Four digits.
+  string player_code = 2;
+
+  // True to put the player on the PDN as well. False: the band only.
+  bool write_pdn = 3;
+
+  // The player, for the PDN: the DevicePlayerResponse body the server gives for
+  // GET /device/players/by-pin/{player_code}, byte for byte. Required with write_pdn.
+  bytes player = 4;
+
+  // True to make the band blank. player_code, write_pdn and player are then unset, and
+  // no event is needed. Firmware without this field answers OUTCOME_BAD_REQUEST and
+  // leaves the band alone, because the code is not four digits.
+  bool clear_band = 5;
+}
+
+// Station to Mission Control, on mc/ldn/registration/{node}/result: how an
+// apply went. Every apply that decodes gets one, unless a different apply for the
+// same scan replaces it first.
+message RegistrationResult {
+  enum Outcome {
+    OUTCOME_UNKNOWN = 0;
+    OUTCOME_DONE = 1;               // written and read back
+    OUTCOME_BAND_REMOVED = 2;       // that placement is over, or no band and no write_pdn
+    OUTCOME_BAND_WRITE_FAILED = 3;
+    OUTCOME_PDN_REMOVED = 4;        // no PDN there; a band, if band_id names one, is written
+    OUTCOME_PDN_WRITE_FAILED = 5;   // not confirmed; a band, if band_id names one, is written
+    OUTCOME_NO_EVENT = 6;           // the station has no event set; nothing written
+    OUTCOME_BAD_REQUEST = 7;        // not four digits, or write_pdn with no player; nothing written
+  }
+
+  uint32 scan_id = 1;
+  Outcome outcome = 2;
+  bytes band_id = 3;
+  string player_code = 4;
+}

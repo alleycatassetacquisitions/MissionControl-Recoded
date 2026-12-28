@@ -1,10 +1,11 @@
-"""Data Node Nexus — FDN paging / LED / haptic and RDN status over the MQTT fabric.
+"""Data Node Nexus — FDN paging / LED / haptic, RDN and LDN status over MQTT.
 
 Design contracts:
   - Home Assistant is the only MQTT command publisher (via shared_libraries.mqtt).
   - Fabric owns presence (shared_libraries.fabric); DNN owns page/LED/haptic payloads.
-  - RDNs report presence + RdnStatus on ``mc/rdn/status/#`` and take their
-    settings from a retained RdnConfig (rdn_config.py). They get no commands here.
+  - RDNs and LDNs report presence + RdnStatus on ``mc/{kind}/status/#`` and take
+    their settings from a retained RdnConfig (rdn_config.py). They get no commands
+    here. Registration owns what an LDN scans and writes.
   - Roster for page targets comes from Registration (``registration/get_roster``).
   - Panels call HA services/websocket only — no LAN fetch.
 """
@@ -24,8 +25,10 @@ from homeassistant.helpers.typing import ConfigType
 from .const import (
     DOMAIN,
     MQTT_KIND,
+    MQTT_KIND_LDN,
     MQTT_KIND_RDN,
     RDN_ENTITY_ATTRIBUTES,
+    TREE_KINDS,
     WS_GET_DEVICES,
     WS_SET_RDN_CONFIG,
 )
@@ -148,8 +151,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     except HomeAssistantError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
-    rdn_config = RdnConfigManager(hass)
-    await rdn_config.async_load()
+    node_config = {kind: RdnConfigManager(hass, kind) for kind in TREE_KINDS}
+    for manager in node_config.values():
+        await manager.async_load()
 
     try:
         await async_start_presence_tracking(
@@ -160,22 +164,24 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             name_prefix="FDN",
             model="FDN",
         )
-        await async_start_presence_tracking(
-            hass,
-            MQTT_KIND_RDN,
-            config_entry_id=entry.entry_id,
-            domain=DOMAIN,
-            name_prefix="RDN",
-            model="RDN",
-            telemetry_parser=parse_rdn_status,
-            telemetry_attributes=RDN_ENTITY_ATTRIBUTES,
-            on_presence=rdn_config.handle_presence,
-        )
+        for kind, manager in node_config.items():
+            await async_start_presence_tracking(
+                hass,
+                kind,
+                config_entry_id=entry.entry_id,
+                domain=DOMAIN,
+                name_prefix=kind.upper(),
+                model=kind.upper(),
+                telemetry_parser=parse_rdn_status,
+                telemetry_attributes=RDN_ENTITY_ATTRIBUTES,
+                on_presence=manager.handle_presence,
+            )
     except HomeAssistantError as err:
         raise ConfigEntryNotReady(str(err)) from err
 
-    hass.data[DOMAIN]["rdn_config"] = rdn_config
-    rdn_config.async_start()
+    hass.data[DOMAIN]["node_config"] = node_config
+    for manager in node_config.values():
+        manager.async_start()
 
     _register_services(hass)
     _register_ws(hass)
@@ -275,27 +281,35 @@ def _register_services(hass: HomeAssistant) -> None:
 async def ws_get_devices(hass: HomeAssistant, connection, msg) -> None:
     """Return fabric-tracked devices for the DNN panel.
 
-    RDNs are listed apart from ``devices`` because those are page/LED/haptic
-    targets on ``mc/dnn/cmd/…``, which RDNs do not subscribe to.
+    RDNs and LDNs are listed apart from ``devices`` because those are page/LED/
+    haptic targets on ``mc/dnn/cmd/…``, which the others do not subscribe to.
     """
 
     def _tracked(kind: str) -> list[dict]:
         tracker = get_presence_tracker(hass, kind)
         return tracker.list_devices() if tracker is not None else []
 
-    result = {"devices": _tracked(MQTT_KIND), "rdns": _tracked(MQTT_KIND_RDN)}
-    manager = get_rdn_config_manager(hass)
-    if manager is not None:
-        for rdn in result["rdns"]:
-            rdn["config"] = manager.describe_node(rdn["device_id"])
-        result["rdn_config"] = manager.describe_fleet()
+    result = {
+        "devices": _tracked(MQTT_KIND),
+        "rdns": _tracked(MQTT_KIND_RDN),
+        "ldns": _tracked(MQTT_KIND_LDN),
+    }
+    for key, kind in (("rdns", MQTT_KIND_RDN), ("ldns", MQTT_KIND_LDN)):
+        manager = get_rdn_config_manager(hass, kind)
+        if manager is None:
+            continue
+        for node in result[key]:
+            node["config"] = manager.describe_node(node["device_id"])
+        if kind == MQTT_KIND_RDN:
+            result["rdn_config"] = manager.describe_fleet()
     connection.send_result(msg["id"], result)
 
 
 @websocket_api.websocket_command(
     {
         vol.Required("type"): WS_SET_RDN_CONFIG,
-        # Without a device_id the settings apply to every RDN.
+        vol.Optional("kind", default=MQTT_KIND_RDN): vol.In(TREE_KINDS),
+        # Without a device_id the settings apply to every node of the kind.
         vol.Optional("device_id"): cv.string,
         vol.Optional("label"): vol.All(cv.string, vol.Length(max=LABEL_MAX)),
         vol.Optional("settings", default=dict): SETTINGS_SCHEMA,
@@ -304,8 +318,8 @@ async def ws_get_devices(hass: HomeAssistant, connection, msg) -> None:
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_set_rdn_config(hass: HomeAssistant, connection, msg) -> None:
-    """Change RDN settings and publish them. A null setting is cleared."""
-    manager = get_rdn_config_manager(hass)
+    """Change RDN or LDN settings and publish them. A null setting is cleared."""
+    manager = get_rdn_config_manager(hass, msg["kind"])
     if manager is None:
         connection.send_error(msg["id"], "not_ready", "Data Node Nexus is not loaded")
         return
@@ -331,9 +345,9 @@ def _register_ws(hass: HomeAssistant) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_stop_presence_tracking(hass, MQTT_KIND)
-    async_stop_presence_tracking(hass, MQTT_KIND_RDN)
-    rdn_config = hass.data.get(DOMAIN, {}).pop("rdn_config", None)
-    if rdn_config is not None:
-        rdn_config.async_stop()
+    for kind in TREE_KINDS:
+        async_stop_presence_tracking(hass, kind)
+    for manager in hass.data.get(DOMAIN, {}).pop("node_config", {}).values():
+        manager.async_stop()
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True

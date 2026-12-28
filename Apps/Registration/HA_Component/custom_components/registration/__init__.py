@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlparse
 
@@ -27,6 +28,10 @@ from homeassistant.components import websocket_api
 from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import (
+    async_dispatcher_connect,
+    async_dispatcher_send,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
@@ -34,6 +39,10 @@ import voluptuous as vol
 from homeassistant.helpers import config_validation as cv
 
 from custom_components.core_configurator.helpers import get_extra, get_url
+from custom_components.shared_libraries.active_event import (
+    async_fetch_active_event,
+    async_resolve_active_event_id,
+)
 from custom_components.shared_libraries.http import async_request, get_mcs_token
 
 from .const import (
@@ -47,12 +56,25 @@ from .const import (
     KEY_NET_TIME,
     KEY_PROXMOX,
     PLAYER_NAME_MAX_LEN,
+    SESSION_LABEL_MAX,
+    SIGNAL_ROSTER_CHANGED,
+    SIGNAL_STATIONS_CHANGED,
+    STATIONS_KEY,
+    WS_ASSIGN_STATION,
+    WS_CLEAR_BAND,
+    WS_CREATE_AND_WRITE,
+    WS_END_SESSION,
     WS_GET_ACTIVE_EVENT,
     WS_GET_AFFILIATION_CATALOG,
     WS_GET_ROSTER,
     WS_GET_TEAMS,
+    WS_START_SESSION,
+    WS_SUBSCRIBE_ROSTER,
+    WS_SUBSCRIBE_STATIONS,
+    WS_WRITE_BAND,
 )
 from .coordinator import McsDataUpdateCoordinator
+from .stations import StationError, StationManager, get_station_manager
 
 # Core Configurator keys that belong in the MCS peer snapshot.
 _PEER_PUSH_KEYS = frozenset(
@@ -196,21 +218,21 @@ async def _push_central_config(hass: HomeAssistant) -> None:
         )
 
 
-def _player_payload(service_call: ServiceCall) -> dict[str, Any]:
+def _player_payload(data: Mapping[str, Any]) -> dict[str, Any]:
     """Build MCS player create/update JSON body."""
     payload: dict[str, Any] = {}
-    if "name" in service_call.data and service_call.data.get("name") is not None:
-        name = str(service_call.data.get("name") or "").strip()
+    if "name" in data and data.get("name") is not None:
+        name = str(data.get("name") or "").strip()
         if name:
             if len(name) > PLAYER_NAME_MAX_LEN:
                 raise HomeAssistantError(
                     f"name must be at most {PLAYER_NAME_MAX_LEN} characters"
                 )
             payload["name"] = name
-    if service_call.data.get("clear_email"):
+    if data.get("clear_email"):
         payload["clear_email"] = True
-    elif "email" in service_call.data:
-        email = service_call.data.get("email")
+    elif "email" in data:
+        email = data.get("email")
         if email is None:
             payload["clear_email"] = True
         else:
@@ -219,18 +241,18 @@ def _player_payload(service_call: ServiceCall) -> dict[str, Any]:
                 payload["email"] = email_s
             else:
                 payload["clear_email"] = True
-    if service_call.data.get("clear_team"):
+    if data.get("clear_team"):
         payload["clear_team"] = True
-    elif "team_id" in service_call.data:
-        team_id = service_call.data.get("team_id")
+    elif "team_id" in data:
+        team_id = data.get("team_id")
         if team_id is None or str(team_id).strip() == "":
             payload["clear_team"] = True
         else:
             payload["team_id"] = str(team_id).strip()
-    if "active" in service_call.data and service_call.data.get("active") is not None:
-        payload["active"] = bool(service_call.data["active"])
-    if "affiliations" in service_call.data:
-        raw = service_call.data.get("affiliations")
+    if "active" in data and data.get("active") is not None:
+        payload["active"] = bool(data["active"])
+    if "affiliations" in data:
+        raw = data.get("affiliations")
         if isinstance(raw, dict):
             cleaned: dict[str, str | None] = {}
             for key, value in raw.items():
@@ -341,6 +363,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     coordinator = McsDataUpdateCoordinator(hass)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
 
+    stations = StationManager(hass)
+    await stations.async_load()
+    hass.data[DOMAIN][STATIONS_KEY] = stations
+    # In the background: the roster must not wait for the MQTT broker.
+    entry.async_create_background_task(
+        hass, stations.async_start(), "registration stations"
+    )
+
     _register_services(hass, entry)
     _register_ws(hass)
 
@@ -356,6 +386,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     entry.async_on_unload(
         hass.bus.async_listen("core_configurator_updated", _on_cc_updated)
+    )
+
+    # Panels follow the roster; the signal outlasts a reload of the coordinator.
+    entry.async_on_unload(
+        coordinator.async_add_listener(
+            lambda: async_dispatcher_send(hass, SIGNAL_ROSTER_CHANGED)
+        )
     )
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -374,7 +411,7 @@ def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await _refresh_affiliation_catalog(hass)
 
     async def _handle_register_player(service_call: ServiceCall) -> None:
-        body = _player_payload(service_call)
+        body = _player_payload(service_call.data)
         if not body.get("name"):
             raise HomeAssistantError("name is required")
         await _mcs_request(
@@ -388,7 +425,7 @@ def _register_services(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     async def _handle_update_player(service_call: ServiceCall) -> None:
         player_id = service_call.data["player_id"]
-        body = _player_payload(service_call)
+        body = _player_payload(service_call.data)
         if not body:
             raise HomeAssistantError(
                 "Supply name, email, team_id, active, or affiliations"
@@ -434,22 +471,40 @@ def _coordinator(hass: HomeAssistant) -> McsDataUpdateCoordinator | None:
     return None
 
 
+def _roster(hass: HomeAssistant) -> dict[str, Any]:
+    """The coordinator-cached roster, as the panel takes it."""
+    coordinator = _coordinator(hass)
+    data = (coordinator.data if coordinator is not None else None) or {}
+    return {
+        "players": list(data.get("players") or []),
+        "count": int(data.get("count") or 0),
+    }
+
+
 @websocket_api.websocket_command({vol.Required("type"): WS_GET_ROSTER})
 @websocket_api.async_response
 async def ws_get_roster(hass: HomeAssistant, connection, msg) -> None:
     """Return the coordinator-cached roster for the Registration panel."""
-    coordinator = _coordinator(hass)
-    if coordinator is None:
-        connection.send_result(msg["id"], {"players": [], "count": 0})
-        return
-    data = coordinator.data or {}
-    connection.send_result(
-        msg["id"],
-        {
-            "players": list(data.get("players") or []),
-            "count": int(data.get("count") or 0),
-        },
+    connection.send_result(msg["id"], _roster(hass))
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_SUBSCRIBE_ROSTER})
+@callback
+def ws_subscribe_roster(hass: HomeAssistant, connection, msg) -> None:
+    """Send the roster now and after every refresh from MCS.
+
+    Without it a panel only sees changes made from that panel.
+    """
+
+    @callback
+    def _push() -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], _roster(hass)))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_ROSTER_CHANGED, _push
     )
+    connection.send_result(msg["id"])
+    _push()
 
 
 @websocket_api.websocket_command({vol.Required("type"): WS_GET_ACTIVE_EVENT})
@@ -466,22 +521,8 @@ async def ws_get_active_event(hass: HomeAssistant, connection, msg) -> None:
         "event": None,
         "source": "mcs_memory",
     }
-    token = get_mcs_token(hass)
-    if not token:
-        connection.send_result(msg["id"], empty)
-        return
-    response = await async_request(
-        hass, KEY_MCS, "GET", "/events/active", token=token
-    )
-    if response is None or response.status >= 400:
-        connection.send_result(msg["id"], empty)
-        return
-    try:
-        data = await response.json()
-    except Exception:  # noqa: BLE001
-        connection.send_result(msg["id"], empty)
-        return
-    if not isinstance(data, dict):
+    data = await async_fetch_active_event(hass)
+    if data is None:
         connection.send_result(msg["id"], empty)
         return
     # Enrich from Game Master's event cache (GM owns event names after Phase 1c).
@@ -524,33 +565,7 @@ async def ws_get_teams(hass: HomeAssistant, connection, msg) -> None:
     """List teams for an event (defaults to active event)."""
     event_id = (msg.get("event_id") or "").strip()
     if not event_id:
-        # Prefer MCS active, then Game Master's persisted active id.
-        active_resp = None
-        token = get_mcs_token(hass)
-        if token:
-            active_resp = await async_request(
-                hass, KEY_MCS, "GET", "/events/active", token=token
-            )
-        if active_resp is not None and active_resp.status < 400:
-            try:
-                active_data = await active_resp.json()
-                if isinstance(active_data, dict):
-                    event_id = str(active_data.get("active_event_id") or "")
-            except Exception:  # noqa: BLE001
-                event_id = ""
-        if not event_id:
-            # Fall back to Game Master's persisted active event id.
-            try:
-                from custom_components.game_master.const import (
-                    ACTIVE_EVENT_ID_KEY as GM_ACTIVE_ID,
-                    DOMAIN as GM_DOMAIN,
-                )
-
-                event_id = str(
-                    hass.data.get(GM_DOMAIN, {}).get(GM_ACTIVE_ID) or ""
-                )
-            except ImportError:
-                pass
+        event_id = await async_resolve_active_event_id(hass)
     if not event_id:
         connection.send_result(msg["id"], {"teams": [], "event_id": None})
         return
@@ -573,15 +588,211 @@ async def ws_get_teams(hass: HomeAssistant, connection, msg) -> None:
     connection.send_result(msg["id"], {"teams": teams, "event_id": event_id})
 
 
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_SUBSCRIBE_STATIONS,
+        vol.Optional("session_id"): vol.Any(cv.string, None),
+    }
+)
+@callback
+def ws_subscribe_stations(hass: HomeAssistant, connection, msg) -> None:
+    """Send stations, sessions and this desk's band now and on every change.
+
+    It follows whichever manager is running, so it outlasts a reload.
+    """
+    if get_station_manager(hass) is None:
+        connection.send_error(msg["id"], "not_ready", "Registration is not loaded")
+        return
+
+    @callback
+    def _push() -> None:
+        manager = get_station_manager(hass)
+        state = (
+            manager.describe(msg.get("session_id"))
+            if manager is not None
+            else {"ready": False, "stations": [], "sessions": [], "session": None}
+        )
+        connection.send_message(websocket_api.event_message(msg["id"], state))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_STATIONS_CHANGED, _push
+    )
+    connection.send_result(msg["id"])
+    _push()
+
+
+async def _station_command(hass: HomeAssistant, connection, msg, run) -> None:
+    """Run one station command and report what went wrong to the operator."""
+    manager = get_station_manager(hass)
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Registration is not loaded")
+        return
+    try:
+        result = await run(manager)
+    except StationError as err:
+        connection.send_error(msg["id"], "not_possible", str(err))
+    except HomeAssistantError as err:
+        connection.send_error(msg["id"], "not_sent", str(err))
+    else:
+        connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_START_SESSION,
+        vol.Optional("label", default=""): vol.All(
+            cv.string, vol.Length(max=SESSION_LABEL_MAX)
+        ),
+    }
+)
+@websocket_api.async_response
+async def ws_start_session(hass: HomeAssistant, connection, msg) -> None:
+    """Start a desk session."""
+
+    async def _run(manager: StationManager) -> dict[str, str]:
+        return {"session_id": await manager.async_start_session(msg["label"])}
+
+    await _station_command(hass, connection, msg, _run)
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): WS_END_SESSION, vol.Required("session_id"): cv.string}
+)
+@websocket_api.async_response
+async def ws_end_session(hass: HomeAssistant, connection, msg) -> None:
+    """End a desk session and free its station."""
+    await _station_command(
+        hass, connection, msg, lambda m: m.async_end_session(msg["session_id"])
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_ASSIGN_STATION,
+        vol.Required("session_id"): cv.string,
+        vol.Required("station"): vol.Any(cv.string, None),
+        # Take the station from the session that has it.
+        vol.Optional("take", default=False): cv.boolean,
+    }
+)
+@websocket_api.async_response
+async def ws_assign_station(hass: HomeAssistant, connection, msg) -> None:
+    """Give a desk session a station, or none."""
+    await _station_command(
+        hass,
+        connection,
+        msg,
+        lambda m: m.async_assign(msg["session_id"], msg["station"], take=msg["take"]),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_WRITE_BAND,
+        vol.Required("session_id"): cv.string,
+        # The scan the operator was looking at.
+        vol.Required("scan_id"): vol.All(int, vol.Range(min=1, max=0xFFFFFFFF)),
+        vol.Required("player_code"): cv.string,
+    }
+)
+@websocket_api.async_response
+async def ws_write_band(hass: HomeAssistant, connection, msg) -> None:
+    """Write a player code on the band. The outcome follows on the subscription."""
+    await _station_command(
+        hass,
+        connection,
+        msg,
+        lambda m: m.async_write(msg["session_id"], msg["scan_id"], msg["player_code"]),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_CLEAR_BAND,
+        vol.Required("session_id"): cv.string,
+        # The scan the operator was looking at.
+        vol.Required("scan_id"): vol.All(int, vol.Range(min=1, max=0xFFFFFFFF)),
+    }
+)
+@websocket_api.async_response
+async def ws_clear_band(hass: HomeAssistant, connection, msg) -> None:
+    """Make the band blank. The outcome follows on the subscription."""
+    await _station_command(
+        hass,
+        connection,
+        msg,
+        lambda m: m.async_clear(msg["session_id"], msg["scan_id"]),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): WS_CREATE_AND_WRITE,
+        vol.Required("session_id"): cv.string,
+        # The scan the operator was looking at.
+        vol.Required("scan_id"): vol.All(int, vol.Range(min=1, max=0xFFFFFFFF)),
+        vol.Required("player"): _PLAYER_WRITE_SCHEMA,
+        # False: only the PDN, with no band on the reader.
+        vol.Optional("write_band", default=True): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_create_and_write(hass: HomeAssistant, connection, msg) -> None:
+    """Create a player and write them to the desk's PDN, and its band if asked.
+
+    An error means no player was created, unless the server's answer was lost. Once
+    one is, the result names the player, and its ``error`` says why the write did not
+    start, or is empty.
+    """
+
+    def check(manager: StationManager) -> None:
+        manager.check_new_player(
+            msg["session_id"], msg["scan_id"], write_band=msg["write_band"]
+        )
+
+    async def _run(manager: StationManager) -> dict[str, str]:
+        check(manager)
+        body = _player_payload(msg["player"])
+        if not body.get("name"):
+            raise HomeAssistantError("name is required")
+        player = await _mcs_request(
+            hass, "POST", "/players", json_body=body, action="register_player"
+        )
+        code = str(player.get("pdn_code") or "") if isinstance(player, dict) else ""
+        error = ""
+        try:
+            if not code:
+                raise StationError("The server did not return a player code")
+            # Again: a write goes to whatever is on the station by now.
+            check(manager)
+            await manager.async_write(msg["session_id"], msg["scan_id"], code)
+        except (StationError, HomeAssistantError) as err:
+            error = str(err)
+        coordinator = _coordinator(hass)
+        if coordinator is not None:
+            await coordinator.async_refresh()
+        return {"name": body["name"], "pdn_code": code, "error": error}
+
+    await _station_command(hass, connection, msg, _run)
+
+
 @callback
 def _register_ws(hass: HomeAssistant) -> None:
     store = hass.data.setdefault(DOMAIN, {})
     if store.get("ws_registered"):
         return
     websocket_api.async_register_command(hass, ws_get_roster)
+    websocket_api.async_register_command(hass, ws_subscribe_roster)
     websocket_api.async_register_command(hass, ws_get_active_event)
     websocket_api.async_register_command(hass, ws_get_teams)
     websocket_api.async_register_command(hass, ws_get_affiliation_catalog)
+    websocket_api.async_register_command(hass, ws_subscribe_stations)
+    websocket_api.async_register_command(hass, ws_start_session)
+    websocket_api.async_register_command(hass, ws_end_session)
+    websocket_api.async_register_command(hass, ws_assign_station)
+    websocket_api.async_register_command(hass, ws_write_band)
+    websocket_api.async_register_command(hass, ws_clear_band)
+    websocket_api.async_register_command(hass, ws_create_and_write)
     store["ws_registered"] = True
 
 
@@ -589,4 +800,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        stations = hass.data[DOMAIN].pop(STATIONS_KEY, None)
+        if stations is not None:
+            stations.async_stop()
     return unload_ok

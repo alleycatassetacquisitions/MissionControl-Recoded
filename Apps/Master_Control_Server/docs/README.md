@@ -60,6 +60,7 @@ Mission Control is moving to plain protobuf over HTTP, the same convention the f
 |---|---|---|
 | `GET /players` | `Roster` | — |
 | `GET /players/{id}` | `Player` | — |
+| `GET /device/players/by-pin/{pin}` | Central's `DevicePlayerResponse`, always protobuf | — |
 | `GET /events` | `EventList` | — |
 | `GET /events/active` | `ActiveEventState` | — |
 | `GET /events/{id}` | `Event` | — |
@@ -123,6 +124,10 @@ Player roster from Central (active event), normalized to MCS fields. Optional `p
 ### `GET /players/{player_id}` — Bearer required
 
 Single player record. Returns `404` if not found.
+
+### `GET /device/players/by-pin/{pin}` — Bearer required
+
+The player a PDN stores, by four-digit code. Central's protobuf body is passed on **byte for byte**, never decoded or normalized, because the PDN reads those bytes itself. Returns `404` when no player has the code and `422` when it is not four digits. Registration uses it to write a PDN.
 
 ### `POST /players` — Bearer required
 
@@ -323,6 +328,7 @@ Apps/Master_Control_Server/
 │       ├── conftest.py
 │       ├── test_health.py
 │       ├── test_players.py
+│       ├── test_device_player.py
 │       ├── test_events.py
 │       ├── test_event_details.py
 │       ├── test_device_logs.py

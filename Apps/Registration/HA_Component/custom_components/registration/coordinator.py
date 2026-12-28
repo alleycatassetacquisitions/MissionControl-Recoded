@@ -23,7 +23,7 @@ from .const import DOMAIN, KEY_MCS, UPDATE_INTERVAL
 _LOGGER = logging.getLogger(__name__)
 
 # MCS may spend up to ~20s trying Central primary then secondary before answering.
-_MCS_TIMEOUT = ClientTimeout(total=25)
+MCS_TIMEOUT = ClientTimeout(total=25)
 
 
 class McsDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -52,7 +52,7 @@ class McsDataUpdateCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "GET",
             "/players",
             token=token,
-            timeout=_MCS_TIMEOUT,
+            timeout=MCS_TIMEOUT,
         )
         if response is None:
             raise UpdateFailed(

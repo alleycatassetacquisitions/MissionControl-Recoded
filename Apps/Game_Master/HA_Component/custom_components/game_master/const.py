@@ -3,7 +3,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-DOMAIN = "game_master"
+from custom_components.shared_libraries.active_event import (
+    GAME_MASTER_ACTIVE_CHANGED,
+    GAME_MASTER_ACTIVE_EVENT_ID,
+    GAME_MASTER_DOMAIN,
+)
+
+DOMAIN = GAME_MASTER_DOMAIN
 
 KEY_MCS = "master_control_server"
 EXTRA_MCS_TOKEN = "token"
@@ -32,10 +38,11 @@ AFFILIATION_DEFAULTS_VERSION = 1
 # hass.data keys for event cache + active-event persistence.
 EVENT_CACHE_KEY = "event_cache"
 EVENT_STORE = "event_store"
-ACTIVE_EVENT_ID_KEY = "active_event_id"
+# Other apps read these through shared_libraries.active_event.
+ACTIVE_EVENT_ID_KEY = GAME_MASTER_ACTIVE_EVENT_ID
 
 # Fired on the HA bus when the active event id is set or loaded.
-EVENT_ACTIVE_CHANGED = f"{DOMAIN}_active_event_changed"
+EVENT_ACTIVE_CHANGED = GAME_MASTER_ACTIVE_CHANGED
 # Fired when scoring ("game live") is switched here: {"enabled": bool, "event_id": str}
 EVENT_SCORING_CHANGED = f"{DOMAIN}_scoring_changed"
 

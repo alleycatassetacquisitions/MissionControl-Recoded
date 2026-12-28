@@ -42,10 +42,13 @@ jobs:
             --cov=custom_components/shared_libraries \
             --cov-report=term-missing
 
+      # Servers are not Home Assistant code. Its plugin fails a test when a web
+      # server's worker thread is still stopping, so the server steps turn it off.
       - name: Run Master Control Server tests
         working-directory: Apps/Master_Control_Server/Server_Component
         run: |
           pytest tests/ \
+            -p no:homeassistant \
             -v \
             --tb=short \
             --cov=. \
@@ -58,6 +61,7 @@ jobs:
         working-directory: Apps/Net_Time/Server_Component
         run: |
           pytest tests/ \
+            -p no:homeassistant \
             -v \
             --tb=short \
             --cov=. \
@@ -106,6 +110,7 @@ jobs:
         working-directory: Apps/Galactic_Bounty_Network/Server_Component
         run: |
           pytest tests/ \
+            -p no:homeassistant \
             -v \
             --tb=short \
             --cov=app \

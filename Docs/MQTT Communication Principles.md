@@ -11,7 +11,7 @@ Topics are **not** hardcoded per device at flash time. Each device builds its ow
 - Apps use Home Assistant’s `mqtt` integration (`async_subscribe` / `async_publish`). Do not open a second broker client inside Data Node Nexus, AlleycatTV, or Bug Buster.
 - Status and LWT create a Home Assistant device and a presence entity (`online` / `offline` / `unknown`). Status topics are retained; retiring a device requires clearing that retain (Broadcast Group Controller **Remove from fabric** / `remove_device` on offline devices only).
 - Commands target this device, `all`, or a Broadcast Group. Membership comes from Broadcast Group Controller, not from firmware flash and not from a scrape of another app. Membership assign topics are also retained; remove clears them. Delivery policy (D8): (1) retain on assign, (2) republish on offline→online, (3) operator `force_republish_membership` with tv status-JSON ack — no silent periodic watchdog.
-- Data Node Nexus owns FDN payloads (LED, haptic, page, protobuf) reads RDN status reports and publishes RDN settings. AlleycatTV owns playback payloads. The MQTT fabric owns presence and routing.
+- Data Node Nexus owns FDN payloads (LED, haptic, page, protobuf) reads RDN and LDN status reports and publishes their settings. AlleycatTV owns playback payloads. The MQTT fabric owns presence and routing.
 
 Bug Buster’s MQTT spy is debug-only. It does not become a second command path.
 
@@ -70,6 +70,35 @@ RDN hardware uses its own `rdn` topic namespace. Data Node Nexus tracks it besid
 - **Removal:** removing an offline RDN from the fabric clears its status, report, settings and membership topics.
 
 **Open: command topics differ.** Mission Control publishes on `mc/rdn/cmd/device/{id}/…`, as for every other kind. As of pdn `01baddf` the firmware subscribes to the flat `mc/rdn/cmd/{id}/#` and ignores retained commands, so neither a per-node command nor the retained `membership` reaches it. To follow its group it must subscribe to `mc/rdn/cmd/device/{id}/#`, accept the retained `membership` message, and then subscribe to `mc/rdn/cmd/broadcast/{group}/#`.
+
+## Linking Data Nodes (LDNs)
+
+An LDN is a registration station. It runs the RDN firmware in the same tree, but uses its own `ldn` topic namespace. Data Node Nexus tracks it beside `rdn`.
+
+| What | Topic | Retained | Payload |
+| --- | --- | --- | --- |
+| Presence | `mc/ldn/status/{id}` | yes | plain `online`; Last Will `offline` |
+| Status report | `mc/ldn/status/{id}/pb` | yes | `RdnStatus` protobuf, as for RDNs |
+| Settings | `mc/ldn/desired/device/{id}/config` | yes | `RdnConfig` protobuf, published by Data Node Nexus |
+
+- **Node IDs are written to the device** when it is flashed. RDNs and LDNs share one set of IDs because they share one tree. The Data Node Nexus overview warns when an ID appears as both.
+- **Settings:** the rules are the RDN's. Mission Control never freezes an LDN, so `frozen` is not sent. Without an `event_id` the station refuses to write a band.
+- **Commands** are on `mc/ldn/cmd/device/{id}/#` and `mc/ldn/cmd/all/#`. A command to `mc/rdn/cmd/all` does not reach an LDN.
+- **Broadcast Groups and removal** work as for RDNs. LDN firmware does not act on groups yet.
+
+Registration owns what a station scans and writes. Presence stays with Data Node Nexus: Registration follows its fabric tracker and does not subscribe to `mc/ldn/status` itself. All are QoS 1, plain protobuf with no `MC\x01` prefix. Schema copy: [`rdn_registration.proto`](../Apps/Registration/docs/rdn_registration.proto).
+
+| What | Topic | Direction | Payload |
+| --- | --- | --- | --- |
+| Band on the reader, PDN on the cable | `mc/ldn/registration/{id}/scan` | station → MC | `BandScan`, on every change and after a reconnect |
+| Write a player code | `mc/ldn/cmd/device/{id}/registration` | MC → station | `RegistrationApply`, **never retained** |
+| How a write went | `mc/ldn/registration/{id}/result` | station → MC | `RegistrationResult` |
+
+- `scan_id` names one placement of a band. The station writes nothing for any other placement. A scan repeated with the same `scan_id` means the PDN changed, not the band.
+- With `write_pdn` the station writes the band, then the PDN, and sends one result after both. That takes up to about 4 seconds. The message must then carry `player`, the server's protobuf body for that code, byte for byte (at most 1024 bytes). Without it the station answers `bad_request` and writes nothing. `pdn_removed` and `pdn_write_failed` mean the band, if there was one, was written.
+- With `write_pdn` and no band on the reader, the station writes only the PDN (pdn `dff23f96` or later).
+- **Asked of the firmware:** publish `scan` retained, so Home Assistant sees a band that is already there after it restarts. Mission Control accepts it either way and clears the topic when the station is removed.
+- Desk sessions exist only in Mission Control. Stations are not told about them.
 
 ## AlleycatTV devices
 

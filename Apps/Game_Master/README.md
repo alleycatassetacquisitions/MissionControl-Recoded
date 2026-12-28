@@ -4,7 +4,7 @@ Sidebar panel for **event management** and **gameplay** controls: create / edit 
 
 **Registration** is read-only for the active event (roster-gating only). Game Master owns event CRUD so registration-desk staff cannot accidentally change the active event.
 
-Game Master also owns the **affiliation catalog** (create/rename categories and choices) and **HA-only default choice per category** (`game_master.set_default_affiliation`). Defaults prefill Registration's create-player form only; they are not written to Central.
+Game Master also owns the **affiliation catalog** (create/rename categories and choices) and **HA-only default choice per category** (`game_master.set_default_affiliation`). Defaults prefill Registration's create-player form only; they are not written to Central. The catalog and defaults are for the active event as `async_resolve_active_event_id` in Shared HA Helpers finds it: MCS's, else the one Game Master stored.
 
 ## Architecture
 

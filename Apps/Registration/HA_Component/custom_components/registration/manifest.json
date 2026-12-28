@@ -4,7 +4,7 @@
   "documentation": "https://github.com/DLightmedia/MissionControl",
   "requirements": [],
   "dependencies": ["http", "mqtt", "core_configurator", "shared_libraries"],
-  "after_dependencies": ["game_master"],
+  "after_dependencies": ["game_master", "data_node_nexus"],
   "codeowners": [],
   "version": "1.1.0",
   "iot_class": "local_polling",
