@@ -53,6 +53,10 @@ def _player_url(base_or_full: str, player_id: str) -> str:
     return f"{_players_url(base_or_full).rstrip('/')}/{player_id}"
 
 
+def _device_player_url(base_or_full: str, pin: str) -> str:
+    return f"{_service_base(base_or_full)}/device/players/by-pin/{pin}"
+
+
 def _events_url(base_or_full: str) -> str:
     return _service_base(base_or_full) + "/events"
 
@@ -353,6 +357,35 @@ async def deactivate_player(
     return await update_player(
         primary_url, secondary_url, player_id, {"active": False}
     )
+
+
+async def fetch_device_player(
+    primary_url: str,
+    secondary_url: str,
+    pin: str,
+) -> tuple[int, bytes]:
+    """GET /device/players/by-pin/{pin} → Central, as protobuf.
+
+    Returns (status, body exactly as Central sent it). A PDN gets these bytes, so
+    they are never decoded here. Status is 0 when no Central URL answered.
+    """
+    last_status = 0
+    last_body = b""
+    for base in _iter_central_bases(primary_url, secondary_url):
+        url = _device_player_url(base, pin)
+        try:
+            async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
+                resp = await client.get(
+                    url, headers={"Accept": "application/protobuf"}
+                )
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.warning("central_client: GET %s failed: %s", url, exc)
+            last_status, last_body = 0, b""
+            continue
+        last_status, last_body = resp.status_code, resp.content
+        if last_status < 500:
+            break
+    return last_status, last_body
 
 
 # ---------------------------------------------------------------------------

@@ -18,6 +18,8 @@
  *  - registration.register_player (name + email + affiliations)
  *  - registration.update_player / delete_player (soft-deactivate)
  *
+ * Reading and writing bands is its own component: ../shared/band-desk.
+ *
  * Event management (create / edit / set-active) lives on Game Master so
  * registration-desk staff cannot mis-click set-active.
  *
@@ -26,6 +28,7 @@
  * Categories/choices/defaults are managed in Game Master (HA-only defaults).
  */
 
+import { StaySynced } from "../shared/stay-synced";
 import {
   AffCatalog,
   AffCategory,
@@ -39,6 +42,8 @@ import {
   isFactionCategory,
   playerAssignmentForCategory,
 } from "../shared/affiliations";
+import { assignBlocker, type DeskSession } from "../shared/band-desk";
+import { comboStyles } from "../shared/combo";
 import { options, withLayout } from "../shared/layout";
 import { playerRole } from "../shared/players";
 
@@ -80,6 +85,8 @@ type RegPoster = {
   video_url?: string;
 };
 
+const ROSTER_ERROR = "Could not load roster: ";
+
 class RegistrationPanel extends window.McPanel.Base {
   static get properties() {
     return {
@@ -100,6 +107,8 @@ class RegistrationPanel extends window.McPanel.Base {
       _editId: { state: true },
       _editTeamId: { state: true },
       _editActive: { state: true },
+      _blockers: { state: true },
+      _saving: { state: true },
     };
   }
 
@@ -119,10 +128,22 @@ class RegistrationPanel extends window.McPanel.Base {
   declare _editId: string;
   declare _editTeamId: string;
   declare _editActive: boolean;
+  /**
+   * This desk's session, as the band station shows it. Not reactive: it changes
+   * with every scan, and only `_blockers` shows on this panel.
+   */
+  private _desk: DeskSession | null = null;
+  /** Why a new player cannot be written now: with a band, and to a PDN alone. */
+  declare _blockers: [string, string];
+  declare _saving: boolean;
 
   private _checkTimer: ReturnType<typeof setTimeout> | null = null;
   private _factionBlurTimer: ReturnType<typeof setTimeout> | null = null;
   private _editPrevAff: Record<string, string> = {};
+  private _sync = new StaySynced(() => this._loadAll());
+  private _rosterUnsub: (() => void) | null = null;
+  /** Moves on each roster subscribe, so an answer to an older one is dropped. */
+  private _rosterTurn = 0;
 
   constructor() {
     super();
@@ -142,6 +163,8 @@ class RegistrationPanel extends window.McPanel.Base {
     this._editId = "";
     this._editTeamId = "";
     this._editActive = true;
+    this._blockers = [assignBlocker(null, true), assignBlocker(null, false)];
+    this._saving = false;
   }
 
   static get styles() {
@@ -180,39 +203,20 @@ class RegistrationPanel extends window.McPanel.Base {
         .name-status.taken {
           color: var(--mc-color-err);
         }
-        .combo {
-          position: relative;
+        ${comboStyles()}
+        /* Create player across the top, the two assign buttons side by side. */
+        .create {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 8px;
+          width: 100%;
         }
-        .combo-menu {
-          position: absolute;
-          z-index: 5;
-          left: 0;
-          right: 0;
-          top: calc(100% + 2px);
-          max-height: 220px;
-          overflow-y: auto;
-          margin: 0;
-          padding: 4px 0;
-          list-style: none;
-          background: var(--mc-bg-secondary);
-          border: 1px solid var(--mc-border-input);
-          border-radius: var(--mc-radius-input);
-          box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+        .create-main {
+          grid-column: 1 / -1;
         }
-        .combo-menu li {
-          padding: 8px 12px;
-          font-size: 14px;
-          cursor: pointer;
-        }
-        .combo-menu li:hover,
-        .combo-menu li.active {
-          background: color-mix(in srgb, var(--mc-accent) 14%, transparent);
-        }
-        .combo-menu li.note {
-          color: var(--mc-text-secondary);
-          font-size: 12px;
-          cursor: default;
-          background: transparent;
+        .create button {
+          width: 100%;
+          white-space: nowrap;
         }
         .stats {
           display: grid;
@@ -245,13 +249,40 @@ class RegistrationPanel extends window.McPanel.Base {
           margin-right: 6px;
           border-radius: 2px;
         }
+        /* Each side drifts through its own colours: bounties blue and green,
+           hunters red and orange. */
         .swatch.bounty,
         .seg.bounty {
-          background: var(--mc-magenta);
+          background: linear-gradient(90deg, #1e90ff, #00d68f, #1e90ff);
         }
         .swatch.hunter,
         .seg.hunter {
-          background: var(--mc-accent);
+          background: linear-gradient(90deg, #ff3b30, #ff9500, #ff3b30);
+        }
+        .swatch.bounty,
+        .seg.bounty,
+        .swatch.hunter,
+        .seg.hunter {
+          background-size: 200% 100%;
+          animation: side-shift 6s linear infinite;
+        }
+        .seg.hunter,
+        .swatch.hunter {
+          animation-direction: reverse;
+        }
+        @keyframes side-shift {
+          from {
+            background-position: 0% 0;
+          }
+          to {
+            background-position: 200% 0;
+          }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .swatch,
+          .seg {
+            animation: none;
+          }
         }
         .meter {
           position: relative;
@@ -340,7 +371,16 @@ class RegistrationPanel extends window.McPanel.Base {
     );
   }
 
+  override connectedCallback(): void {
+    super.connectedCallback();
+    // Put back on the page: boot now, not at the next change of hass.
+    if (this.hasUpdated) this.requestUpdate("hass", null);
+  }
+
   override disconnectedCallback(): void {
+    this._sync.stop();
+    this._rosterTurn += 1;
+    this._dropRoster();
     if (this._checkTimer) {
       clearTimeout(this._checkTimer);
       this._checkTimer = null;
@@ -502,17 +542,19 @@ class RegistrationPanel extends window.McPanel.Base {
   }
 
   override async _boot() {
-    await this._loadAll();
+    await this._sync.start(this.hass);
   }
 
-  async _loadAll() {
-    await Promise.all([
-      this._loadRoster(),
+  /** True when the roster loaded. What does not load keeps what it had. */
+  async _loadAll(): Promise<boolean> {
+    const [loaded] = await Promise.all([
+      this._followRoster(),
       this._loadActiveEvent(),
       this._loadPosters(),
     ]);
     await this._loadTeams();
     await this._loadCatalog();
+    return loaded;
   }
 
   async _loadTeams() {
@@ -526,7 +568,7 @@ class RegistrationPanel extends window.McPanel.Base {
       });
       this._teams = result?.teams ?? [];
     } catch (_) {
-      this._teams = [];
+      // Keep the teams already shown.
     }
   }
 
@@ -552,12 +594,11 @@ class RegistrationPanel extends window.McPanel.Base {
         this._applyCreateDefaults();
       }
     } catch (_) {
-      this._catalog = emptyCatalog();
+      // Keep the categories already shown; someone may be filling in the form.
     }
   }
 
   async _loadPosters() {
-    this._postersByPlayer = {};
     try {
       const headers: Record<string, string> = { "cache-control": "no-store" };
       if (this._token()) headers.Authorization = `Bearer ${this._token()}`;
@@ -583,16 +624,55 @@ class RegistrationPanel extends window.McPanel.Base {
     }
   }
 
-  async _loadRoster() {
+  /**
+   * Follow the roster Home Assistant refreshes from MCS, so players created or
+   * changed anywhere else show here too. Run again on every return to the page.
+   */
+  async _followRoster(): Promise<boolean> {
+    const turn = ++this._rosterTurn;
+    this._dropRoster();
     try {
-      const result = await this.hass!.callWS<{ players?: RegPlayer[] }>({
-        type: "registration/get_roster",
-      });
-      this._roster = result?.players ?? [];
-      if (this._fName.trim()) this._checkName(this._fName);
+      const unsub = await this.hass!.connection.subscribeMessage(
+        (msg) => {
+          if (turn === this._rosterTurn) this._showRoster(msg as { players?: RegPlayer[] });
+        },
+        { type: "registration/subscribe_roster" }
+      );
+      if (turn === this._rosterTurn) this._rosterUnsub = unsub;
+      else unsub();
+      return true;
     } catch (err) {
-      this._roster = [];
-      this._feedback("Could not load roster: " + this._formatErr(err), "err");
+      // An older try: the newer one answers for both.
+      if (turn !== this._rosterTurn) return true;
+      this._feedback(ROSTER_ERROR + this._formatErr(err), "err");
+      return false;
+    }
+  }
+
+  /** Leave the roster subscription. The connection it was on may be gone already. */
+  _dropRoster() {
+    const unsub = this._rosterUnsub;
+    this._rosterUnsub = null;
+    void (async () => unsub?.())().catch(() => {});
+  }
+
+  _showRoster(result: { players?: RegPlayer[] } | null) {
+    this._roster = result?.players ?? [];
+    if (this._fName.trim()) this._checkName(this._fName);
+    if (this._feedbackMsg.startsWith(ROSTER_ERROR)) this._clearFeedback();
+  }
+
+  async _loadRoster(): Promise<boolean> {
+    try {
+      this._showRoster(
+        await this.hass!.callWS<{ players?: RegPlayer[] }>({
+          type: "registration/get_roster",
+        })
+      );
+      return true;
+    } catch (err) {
+      this._feedback(ROSTER_ERROR + this._formatErr(err), "err");
+      return false;
     }
   }
 
@@ -605,8 +685,7 @@ class RegistrationPanel extends window.McPanel.Base {
       this._activeEventId = result?.active_event_id ?? null;
       this._activeEvent = result?.event ?? null;
     } catch (_) {
-      this._activeEventId = null;
-      this._activeEvent = null;
+      // Keep the event already shown.
     }
   }
 
@@ -854,7 +933,18 @@ class RegistrationPanel extends window.McPanel.Base {
     }
   }
 
-  async _savePlayer() {
+  /** Create the player; `assign` also writes them to what is on the desk. */
+  async _savePlayer(assign: "" | "PDN" | "band and PDN" = "") {
+    if (this._saving) return;
+    this._saving = true;
+    try {
+      await this._createPlayer(assign ? this._desk : null, assign);
+    } finally {
+      this._saving = false;
+    }
+  }
+
+  async _createPlayer(desk: DeskSession | null, target: string) {
     const payload = this._formPayload();
     if (!payload.name) {
       this._feedback("Enter a name", "warn");
@@ -876,12 +966,48 @@ class RegistrationPanel extends window.McPanel.Base {
       );
       return;
     }
+    const held = desk?.scan?.current_event ? desk.scan.player_code : "";
+    if (held) {
+      const holder = this._livePlayers().find((p) => p.pdn_code === held)?.name;
+      const who = holder ? `${holder} (${held})` : `player ${held}`;
+      if (!window.confirm(`This band is registered to ${who}. Replace it?`)) return;
+    }
     try {
       const affiliations = await this._resolveAffiliationsPayload({
         ...this._fAffByCat,
       });
       if (Object.keys(affiliations).length) {
         payload.affiliations = affiliations;
+      }
+      if (desk?.scan) {
+        const made = await this.hass!.callWS<{
+          name: string;
+          pdn_code: string;
+          error: string;
+        }>({
+          type: "registration/create_and_write",
+          session_id: desk.id,
+          scan_id: desk.scan.scan_id,
+          player: payload,
+          write_band: target !== "PDN",
+        });
+        this._highlightName = made.name;
+        this._clearForm();
+        const who = `Registered ${made.name} — PDN ${made.pdn_code || "unknown"}`;
+        if (made.error) {
+          this._feedback(
+            `${who}, but not written to the ${target}: ${made.error}. Write the code from Band station.`,
+            "warn"
+          );
+          const station = this.renderRoot.querySelector("mc-band-desk") as
+            | (Element & { offer(code: string): void })
+            | null;
+          station?.offer(made.pdn_code);
+        } else {
+          this._feedback(`${who}. Writing the ${target}.`, "ok");
+        }
+        await this._loadRoster();
+        return;
       }
       await this.hass!.callService("registration", "register_player", payload);
       this._highlightName = payload.name;
@@ -912,6 +1038,7 @@ class RegistrationPanel extends window.McPanel.Base {
     const html = window.McPanel.html;
     const cats = this._catalog.categories || [];
     const editing = Boolean(this._editId);
+    const [blocker, pdnBlocker] = this._blockers;
     return html`<section class="card side" aria-label="Player form">
       <div class="event">
         <div class="card-header">Active event</div>
@@ -999,10 +1126,43 @@ class RegistrationPanel extends window.McPanel.Base {
               <button class="btn-ghost" @click=${() => this._cancelEdit()}>
                 Cancel
               </button>`
-          : html`<button class="btn-primary" @click=${() => this._savePlayer()}>
-              Create player
-            </button>`}
+          : html`<div class="create">
+              <button
+                class="btn-primary create-main"
+                ?disabled=${this._saving}
+                @click=${() => this._savePlayer()}
+              >
+                Create player
+              </button>
+              <button
+                class="btn-secondary"
+                title="Create the player and write them to the band and PDN on the band station"
+                ?disabled=${this._saving || Boolean(blocker)}
+                @click=${() => this._savePlayer("band and PDN")}
+              >
+                + Band &amp; PDN
+              </button>
+              <button
+                class="btn-secondary"
+                title="Create the player and write them to the PDN alone"
+                ?disabled=${this._saving || Boolean(pdnBlocker)}
+                @click=${() => this._savePlayer("PDN")}
+              >
+                + PDN only
+              </button>
+            </div>`}
       </div>
+      ${editing
+        ? ""
+        : html`<p class="hint">
+            ${blocker && blocker === pdnBlocker
+              ? `To assign: ${blocker}`
+              : !blocker
+                ? "The band and PDN are ready. For the PDN only, lift the band."
+                : pdnBlocker
+                  ? `For a band and PDN: ${blocker} For a PDN only: ${pdnBlocker}`
+                  : `The PDN is ready. For a band too: ${blocker}`}
+          </p>`}
     </section>`;
   }
 
@@ -1045,6 +1205,17 @@ class RegistrationPanel extends window.McPanel.Base {
         </div>
       </td>
     </tr>`;
+  }
+
+  /** Keep the band station's session; redraw only when a blocker changes. */
+  _onDesk(desk: DeskSession | null) {
+    this._desk = desk;
+    const blockers: [string, string] = [
+      assignBlocker(desk, true),
+      assignBlocker(desk, false),
+    ];
+    // Redraw the panel only when what it shows changes, not on every scan.
+    if (blockers.some((b, i) => b !== this._blockers[i])) this._blockers = blockers;
   }
 
   /** Active players in the active event (every event when none is set). */
@@ -1113,7 +1284,7 @@ class RegistrationPanel extends window.McPanel.Base {
     const loadFailed =
       !this.hass ||
       (this._feedbackKind === "err" &&
-        String(this._feedbackMsg).includes("Could not load roster"));
+        this._feedbackMsg.startsWith(ROSTER_ERROR));
 
     return html`
       <div class="wrap">
@@ -1127,6 +1298,11 @@ class RegistrationPanel extends window.McPanel.Base {
           </div>
         </header>
         ${this._statsRow()}
+        <mc-band-desk
+          .hass=${this.hass}
+          .players=${this._livePlayers()}
+          @mc-desk=${(e: CustomEvent<DeskSession | null>) => this._onDesk(e.detail)}
+        ></mc-band-desk>
         <div class="layout">
           ${this._formCard()}
           <main class="main">

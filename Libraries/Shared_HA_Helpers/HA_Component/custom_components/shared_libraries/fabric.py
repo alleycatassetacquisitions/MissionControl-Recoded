@@ -1,6 +1,6 @@
 """MQTT fabric presence — status/LWT → HA devices and presence entities.
 
-Reusable by Data Node Nexus (``dnn`` FDNs, ``rdn`` RDNs) and AlleycatTV (``tv``).
+Reusable by Data Node Nexus (``dnn`` FDNs, ``rdn`` RDNs, ``ldn`` LDNs) and AlleycatTV (``tv``).
 
 Design contracts
 ----------------
@@ -39,13 +39,15 @@ _VALID_PRESENCE = frozenset({PRESENCE_ONLINE, PRESENCE_OFFLINE, PRESENCE_UNKNOWN
 
 # hass.data[DOMAIN]["presence"][kind] → PresenceTracker
 DATA_PRESENCE = "presence"
+# hass.data[DOMAIN]["presence_listeners"][kind] → listeners, kept across trackers
+DATA_PRESENCE_LISTENERS = "presence_listeners"
 
 # Telemetry sits beside presence: mc/{kind}/status/{device_id}/pb
 TELEMETRY_SEGMENT = "pb"
 
 # Kinds that share an HA domain with another kind. Their ids are prefixed in HA
 # so RDN "07" and an FDN "07" (both data_node_nexus) stay separate devices.
-_PREFIXED_KINDS = frozenset({"rdn"})
+_PREFIXED_KINDS = frozenset({"rdn", "ldn"})
 
 # payload -> normalised report, or None when it cannot be read
 TelemetryParser = Callable[[bytes | str], dict[str, Any] | None]
@@ -275,8 +277,7 @@ class PresenceTracker:
                 qos=1,
                 retain=True,
             )
-        if self._on_presence is not None:
-            self._on_presence(device_id, None)
+        self._announce(device_id, None)
         _LOGGER.info(
             "fabric presence: forgot device %s/%s (domain %s)",
             self.kind,
@@ -416,8 +417,14 @@ class PresenceTracker:
         tracked.presence = presence
         tracked.attributes = attributes
         self._write_device(tracked)
+        self._announce(device_id, presence)
+
+    @callback
+    def _announce(self, device_id: str, presence: str | None) -> None:
+        """Tell the owner, then every other app following this kind."""
         if self._on_presence is not None:
             self._on_presence(device_id, presence)
+        _tell_listeners(self.hass, self.kind, device_id, presence)
 
     @callback
     def _write_device(self, tracked: PresenceDevice) -> None:
@@ -504,6 +511,44 @@ def async_stop_presence_tracking(hass: HomeAssistant, kind: str) -> None:
     tracker = by_kind.pop(kind, None)
     if tracker is not None:
         tracker.async_stop()
+        # Nobody tracks the kind now, so followers stop seeing it online.
+        for device_id in tracker.devices:
+            _tell_listeners(hass, kind, device_id, PRESENCE_UNKNOWN)
+
+
+def _presence_listeners(hass: HomeAssistant, kind: str) -> set[PresenceListener]:
+    from .const import DOMAIN
+
+    store = hass.data.setdefault(DOMAIN, {})
+    return store.setdefault(DATA_PRESENCE_LISTENERS, {}).setdefault(kind, set())
+
+
+@callback
+def _tell_listeners(
+    hass: HomeAssistant, kind: str, device_id: str, presence: str | None
+) -> None:
+    # Another app's mistake must not stop the owner or the other followers.
+    for listener in list(_presence_listeners(hass, kind)):
+        try:
+            listener(device_id, presence)
+        except Exception:  # noqa: BLE001
+            _LOGGER.exception("fabric presence: a %s listener failed", kind)
+
+
+@callback
+def async_listen_presence(
+    hass: HomeAssistant, kind: str, listener: PresenceListener
+) -> Callable[[], None]:
+    """Follow presence of ``kind`` without owning it; returns the unsubscribe.
+
+    ``listener`` gets what ``on_presence`` gets, and ``unknown`` for every device
+    when the owner stops tracking. It keeps working when the owner reloads and its
+    tracker is replaced. Read the current presence with
+    ``get_presence_tracker``.
+    """
+    listeners = _presence_listeners(hass, kind)
+    listeners.add(listener)
+    return lambda: listeners.discard(listener)
 
 
 def get_presence_tracker(hass: HomeAssistant, kind: str) -> PresenceTracker | None:

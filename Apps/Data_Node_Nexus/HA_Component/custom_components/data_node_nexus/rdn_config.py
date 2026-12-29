@@ -1,6 +1,6 @@
-"""RDN settings → one retained RdnConfig per node.
+"""RDN and LDN settings → one retained RdnConfig per node.
 
-Published on ``mc/rdn/desired/device/{id}/config`` as plain protobuf (no fabric
+Published on ``mc/{kind}/desired/device/{id}/config`` as plain protobuf (no fabric
 prefix), as defined by docs/rdn_config.proto. Each message is the whole truth: the
 fleet's settings, then the node's own, then the values Mission Control fills in
 itself (Net Time address, active event). The node keeps nothing from the message
@@ -12,7 +12,6 @@ import asyncio
 import ipaddress
 import logging
 import re
-import uuid
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlsplit
@@ -25,6 +24,10 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from custom_components.core_configurator.helpers import get_url
+from custom_components.shared_libraries.active_event import (
+    GAME_MASTER_ACTIVE_CHANGED,
+    active_event_hex,
+)
 from custom_components.shared_libraries.fabric import PRESENCE_ONLINE
 from custom_components.shared_libraries.mc_codec import WIRE_MAGIC, encode_message
 from custom_components.shared_libraries.mqtt import async_publish
@@ -32,10 +35,9 @@ from custom_components.shared_libraries.mqtt import async_publish
 from .const import (
     CORE_CONFIGURATOR_UPDATED,
     DOMAIN,
-    GAME_MASTER_ACTIVE_CHANGED,
-    GAME_MASTER_ACTIVE_EVENT_ID,
-    GAME_MASTER_DOMAIN,
     KEY_NET_TIME,
+    LDN_CONFIG_STORE,
+    MQTT_KIND_LDN,
     MQTT_KIND_RDN,
     RDN_CONFIG_STORE,
     RDN_CONFIG_STORE_VERSION,
@@ -60,23 +62,33 @@ SETTINGS_SCHEMA = vol.Schema(
 )
 
 
-def _current_settings(stored: dict[str, Any] | None) -> dict[str, Any]:
-    """Drop stored settings that RdnConfig no longer has."""
-    return {key: val for key, val in (stored or {}).items() if key in SETTINGS_SCHEMA.schema}
+# Which of those each kind has. LDNs are not frozen.
+_KIND_SETTINGS = {
+    MQTT_KIND_RDN: frozenset({"frozen", "pinned_parent"}),
+    MQTT_KIND_LDN: frozenset({"pinned_parent"}),
+}
+_KIND_STORES = {
+    MQTT_KIND_RDN: RDN_CONFIG_STORE,
+    MQTT_KIND_LDN: LDN_CONFIG_STORE,
+}
 
 
-def get_rdn_config_manager(hass: HomeAssistant) -> RdnConfigManager | None:
-    """Return the running manager, if Data Node Nexus is loaded."""
-    return hass.data.get(DOMAIN, {}).get("rdn_config")
+def get_rdn_config_manager(
+    hass: HomeAssistant, kind: str = MQTT_KIND_RDN
+) -> RdnConfigManager | None:
+    """Return the running manager for ``kind``, if Data Node Nexus is loaded."""
+    return hass.data.get(DOMAIN, {}).get("node_config", {}).get(kind)
 
 
 class RdnConfigManager:
-    """Holds fleet and per-node settings and keeps each node's topic current."""
+    """Holds one kind's fleet and per-node settings and keeps its topics current."""
 
-    def __init__(self, hass: HomeAssistant) -> None:
+    def __init__(self, hass: HomeAssistant, kind: str = MQTT_KIND_RDN) -> None:
         self.hass = hass
+        self.kind = kind
+        self._label = kind.upper()
         self._store: Store[dict[str, Any]] = Store(
-            hass, RDN_CONFIG_STORE_VERSION, RDN_CONFIG_STORE
+            hass, RDN_CONFIG_STORE_VERSION, _KIND_STORES[kind]
         )
         self._fleet: dict[str, Any] = {}
         # id -> {"label", "settings", "published": {"version", "fields"}}
@@ -89,10 +101,15 @@ class RdnConfigManager:
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
-        self._fleet = _current_settings(data.get("fleet"))
+        self._fleet = self._current_settings(data.get("fleet"))
         self._nodes = data.get("nodes") or {}
         for node in self._nodes.values():
-            node["settings"] = _current_settings(node.get("settings"))
+            node["settings"] = self._current_settings(node.get("settings"))
+
+    def _current_settings(self, stored: dict[str, Any] | None) -> dict[str, Any]:
+        """Drop stored settings that this kind no longer has."""
+        allowed = _KIND_SETTINGS[self.kind]
+        return {key: val for key, val in (stored or {}).items() if key in allowed}
 
     async def _async_save(self) -> None:
         await self._store.async_save({"fleet": self._fleet, "nodes": self._nodes})
@@ -137,7 +154,7 @@ class RdnConfigManager:
         )
 
     def _schedule(self, coro: Any) -> None:
-        self.hass.async_create_task(coro, "data_node_nexus RDN config")
+        self.hass.async_create_task(coro, f"data_node_nexus {self._label} config")
 
     # --- Settings -----------------------------------------------------------
 
@@ -149,18 +166,23 @@ class RdnConfigManager:
         label: str | None = None,
     ) -> None:
         """Merge ``settings`` into the fleet or one node, then publish."""
+        unsupported = settings.keys() - _KIND_SETTINGS[self.kind]
+        if unsupported:
+            raise ValueError(f"{self._label}s have no setting {min(unsupported)}")
         if device_id is None:
             if label is not None or settings.get("pinned_parent") is not None:
-                raise ValueError("Labels and pinned parents are set per RDN")
+                raise ValueError(
+                    f"Labels and pinned parents are set per {self._label}"
+                )
             self._merge(self._fleet, settings)
             await self._async_save()
             await self._async_publish_all()
             return
 
         if device_id not in self._known:
-            raise ValueError(f"RDN {device_id} is not known")
+            raise ValueError(f"{self._label} {device_id} is not known")
         if settings.get("pinned_parent") == int(device_id):
-            raise ValueError("An RDN cannot be its own parent")
+            raise ValueError("A node cannot be its own parent")
         node = self._nodes.setdefault(device_id, {})
         self._merge(node.setdefault("settings", {}), settings)
         if label is not None:
@@ -188,7 +210,7 @@ class RdnConfigManager:
         return {
             "settings": self._fleet,
             "time_server": self._time_server(),
-            "event_id": self._event_id(),
+            "event_id": active_event_hex(self.hass),
         }
 
     # --- Automatic values ---------------------------------------------------
@@ -201,16 +223,6 @@ class RdnConfigManager:
         except ValueError:
             return None
 
-    def _event_id(self) -> str | None:
-        """The active event as 32 hex digits."""
-        event_id = self.hass.data.get(GAME_MASTER_DOMAIN, {}).get(
-            GAME_MASTER_ACTIVE_EVENT_ID
-        )
-        try:
-            return uuid.UUID(str(event_id)).hex if event_id else None
-        except ValueError:
-            return None
-
     # --- Publishing ---------------------------------------------------------
 
     def _fields_for(self, device_id: str) -> dict[str, Any]:
@@ -218,7 +230,7 @@ class RdnConfigManager:
         fields = {**self._fleet, **(node.get("settings") or {})}
         for key, value in (
             ("time_server", self._time_server()),
-            ("event_id", self._event_id()),
+            ("event_id", active_event_hex(self.hass)),
         ):
             if value is not None:
                 fields[key] = value
@@ -267,7 +279,7 @@ class RdnConfigManager:
         try:
             await async_publish(
                 self.hass,
-                MQTT_KIND_RDN,
+                self.kind,
                 "desired",
                 "device",
                 device_id,
@@ -278,6 +290,8 @@ class RdnConfigManager:
             )
         except HomeAssistantError as err:
             # Sent again when the node next connects or its config changes.
-            _LOGGER.warning("RDN %s config not published: %s", device_id, err)
+            _LOGGER.warning(
+                "%s %s config not published: %s", self._label, device_id, err
+            )
             return False
         return True

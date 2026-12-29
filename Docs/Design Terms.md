@@ -51,6 +51,12 @@ A device that extends the network. RDNs form a wireless tree whose root is on Et
 
 - **Communication:** ESP-Now, MQTT
 
+### LDN — Linking Data Node
+
+The registration station. It reads and writes players' NFC bands. It runs the RDN firmware and joins the RDN tree, but Mission Control treats it as its own device. An RDN and an LDN never share a node ID.
+
+- **Communication:** ESP-Now, MQTT
+
 ### Core Configurator
 
 The Mission Control app that stores service URLs **and** shared API tokens/auth in one place. Other integrations read `get_url` / `get_extra` instead of keeping their own IPs or credentials.

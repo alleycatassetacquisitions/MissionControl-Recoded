@@ -98,10 +98,11 @@ async def feed(hass):
         assert await hass.config_entries.async_setup(entry.entry_id)
         await hass.async_block_till_done()
     calls = {c.args[1]: c for c in subscribe.await_args_list}
-    assert set(calls) == {"dnn", "rdn"}
+    assert set(calls) == {"dnn", "rdn", "ldn"}
     assert calls["rdn"].args[2:] == ("status", "#")
     # HA would drop binary reports if it tried to decode them as UTF-8.
     assert calls["rdn"].kwargs["encoding"] is None
+    assert calls["ldn"].kwargs["encoding"] is None
 
     def _feed(suffix, payload, *, retain=False, kind="rdn"):
         calls[kind].kwargs["callback"](
@@ -211,8 +212,26 @@ async def test_websocket_lists_rdns_apart_from_fdns(hass, feed, hass_ws_client):
     assert result["rdns"][0]["telemetry"]["records"]["forwarded"] == 9
 
 
-async def test_unload_stops_both_trackers(hass, feed):
+async def test_ldn_onboards_as_its_own_device(hass, feed, hass_ws_client):
+    feed("07", b"online")
+    feed("07", b"offline", kind="ldn")
+    feed("07/pb", CHILD, kind="ldn")
+    entity = hass.states.get("sensor.data_node_nexus_ldn_07_presence")
+    assert (entity.state, entity.attributes["role"]) == ("offline", "child")
+    assert hass.states.get(ENTITY).state == "online"
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, "ldn_07")})
+    assert (device.name, device.model) == ("LDN 07", "LDN")
+
+    client = await hass_ws_client(hass)
+    await client.send_json({"id": 1, "type": WS_GET_DEVICES})
+    result = (await client.receive_json())["result"]
+    assert result["rdns"][0]["telemetry"] is None
+    assert result["ldns"][0]["telemetry"]["node_id"] == 7
+
+
+async def test_unload_stops_every_tracker(hass, feed):
     entry = hass.config_entries.async_entries(DOMAIN)[0]
     assert await hass.config_entries.async_unload(entry.entry_id)
     assert get_presence_tracker(hass, "dnn") is None
     assert get_presence_tracker(hass, "rdn") is None
+    assert get_presence_tracker(hass, "ldn") is None

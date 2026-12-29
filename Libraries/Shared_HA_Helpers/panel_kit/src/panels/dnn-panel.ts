@@ -1,6 +1,6 @@
 /// <reference path="../mc-panel/globals.d.ts" />
 /**
- * Data Node Nexus panel — FDNs, RDNs and their Broadcast Groups.
+ * Data Node Nexus panel — FDNs, RDNs, LDNs and their Broadcast Groups.
  *
  * Sidebar picks one thing; the main area shows it. Commands (page / LED /
  * haptic) go to FDNs only.
@@ -13,8 +13,8 @@
  *    edits them only through its services, and works without it.
  *
  * Websocket:
- *  - data_node_nexus/get_devices → `devices` (FDNs), `rdns` and `rdn_config`
- *  - data_node_nexus/set_rdn_config → RDN settings and labels (admins)
+ *  - data_node_nexus/get_devices → `devices` (FDNs), `rdns`, `ldns` and `rdn_config`
+ *  - data_node_nexus/set_rdn_config → RDN and LDN settings and labels (admins)
  *  - registration/get_roster → player roster (Registration SoR)
  *  - broadcast_group_controller/list_devices | list_areas | list_broadcast_groups
  */
@@ -61,6 +61,7 @@ type RdnTelemetry = {
   utc_ms?: number;
 };
 type Settings = { frozen?: boolean; pinned_parent?: number };
+/** An RDN or an LDN: both run the RDN firmware and share one tree. */
 type Rdn = Presence & {
   telemetry?: RdnTelemetry | null;
   last_report_at?: string | null;
@@ -82,7 +83,8 @@ type Placement = {
 type Area = { area_id: string; name?: string };
 type Group = { broadcast_group_id: string; name?: string };
 /** MQTT kinds this panel manages. */
-type Kind = "dnn" | "rdn";
+type Kind = "dnn" | "rdn" | "ldn";
+type TreeKind = Exclude<Kind, "dnn">;
 type NavTarget =
   | { type: "overview" }
   | { type: "all"; kind: Kind }
@@ -91,7 +93,8 @@ type NavTarget =
 
 const POLL_MS = 5000;
 const NEW_GROUP = ":new";
-const KIND_LABEL: Record<Kind, string> = { dnn: "FDN", rdn: "RDN" };
+const KINDS: Kind[] = ["dnn", "rdn", "ldn"];
+const KIND_LABEL: Record<Kind, string> = { dnn: "FDN", rdn: "RDN", ldn: "LDN" };
 const TREE: Array<[string, string]> = [
   ["false", "Free to move"],
   ["true", "Frozen"],
@@ -105,6 +108,7 @@ class DnnPanel extends window.McPanel.Base {
       ...super.properties,
       _fdns: { state: true },
       _rdns: { state: true },
+      _ldns: { state: true },
       _fleet: { state: true },
       _cfgDraft: { state: true },
       _cfgSaving: { state: true },
@@ -140,6 +144,7 @@ class DnnPanel extends window.McPanel.Base {
 
   declare _fdns: Fdn[];
   declare _rdns: Rdn[];
+  declare _ldns: Rdn[];
   declare _fleet: Fleet | null;
   /** Unsaved settings edits only, so polling never overwrites typing. */
   declare _cfgDraft: Record<string, string>;
@@ -177,6 +182,7 @@ class DnnPanel extends window.McPanel.Base {
     super();
     this._fdns = [];
     this._rdns = [];
+    this._ldns = [];
     this._fleet = null;
     this._cfgDraft = {};
     this._cfgSaving = false;
@@ -250,10 +256,12 @@ class DnnPanel extends window.McPanel.Base {
       const result = await this.hass!.callWS<{
         devices?: Fdn[];
         rdns?: Rdn[];
+        ldns?: Rdn[];
         rdn_config?: Fleet;
       }>({ type: "data_node_nexus/get_devices" });
       this._fdns = result?.devices || [];
       this._rdns = result?.rdns || [];
+      this._ldns = result?.ldns || [];
       this._fleet = result?.rdn_config || null;
     } catch (err) {
       this._feedback("Devices: " + this._formatErr(err), "err");
@@ -304,14 +312,31 @@ class DnnPanel extends window.McPanel.Base {
   // --- Lookups ------------------------------------------------------------
 
   _devicesOf(kind: Kind): Presence[] {
-    return kind === "dnn" ? this._fdns : this._rdns;
+    return kind === "dnn" ? this._fdns : this._treeNodes(kind);
+  }
+
+  _treeNodes(kind: TreeKind): Rdn[] {
+    return kind === "rdn" ? this._rdns : this._ldns;
+  }
+
+  /** The node a tree position names. RDNs and LDNs share one set of ids. */
+  _nodeName(nodeId: number): string {
+    const id = String(nodeId).padStart(2, "0");
+    const has = (nodes: Rdn[]) => nodes.some((d) => d.device_id === id);
+    return this._name(has(this._ldns) && !has(this._rdns) ? "ldn" : "rdn", id);
+  }
+
+  /** Ids listed as both an RDN and an LDN. */
+  _sharedIds(): string[] {
+    const ldns = new Set(this._ldns.map((d) => d.device_id));
+    return this._rdns.map((d) => d.device_id).filter((id) => ldns.has(id));
   }
 
   /** "RDN 07 · Gate A": the label is kept in Mission Control. */
   _name(kind: Kind, id: string): string {
     const label =
-      kind === "rdn" &&
-      this._rdns.find((d) => d.device_id === id)?.config?.label;
+      kind !== "dnn" &&
+      this._treeNodes(kind).find((d) => d.device_id === id)?.config?.label;
     return `${KIND_LABEL[kind]} ${id}${label ? ` · ${label}` : ""}`;
   }
 
@@ -435,8 +460,8 @@ class DnnPanel extends window.McPanel.Base {
     );
   }
 
-  /** Save the settings edits for one RDN, or for all of them without an id. */
-  async _saveConfig(id?: string) {
+  /** Save the settings edits for one node, or for all RDNs without an id. */
+  async _saveConfig(kind: TreeKind, id?: string) {
     const { label, ...draft } = this._cfgDraft;
     const settings: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(draft)) {
@@ -450,6 +475,7 @@ class DnnPanel extends window.McPanel.Base {
     try {
       await this.hass!.callWS({
         type: "data_node_nexus/set_rdn_config",
+        kind,
         ...(id ? { device_id: id } : {}),
         ...(label === undefined ? {} : { label }),
         settings,
@@ -555,8 +581,8 @@ class DnnPanel extends window.McPanel.Base {
 
   _parent(t: RdnTelemetry): string {
     if (!t.parent_id) return "None";
-    const id = String(t.parent_id).padStart(2, "0");
-    return t.parent_rssi ? `RDN ${id} (${t.parent_rssi} dBm)` : `RDN ${id}`;
+    const name = this._nodeName(t.parent_id);
+    return t.parent_rssi ? `${name} (${t.parent_rssi} dBm)` : name;
   }
 
   /** A replayed retained report carries no arrival time, so say so. */
@@ -671,12 +697,14 @@ class DnnPanel extends window.McPanel.Base {
         : html`<div style="margin-top:8px">
             ${this._nav("Overview", { type: "overview" })}
           </div>`}
-      ${deviceSection("dnn")} ${deviceSection("rdn")}
+      ${KINDS.map(deviceSection)}
       <div class="side-title"><span>Broadcast Groups</span></div>
       ${groups.map((g) => {
         const id = g.broadcast_group_id;
-        const count =
-          this._members("dnn", id).length + this._members("rdn", id).length;
+        const count = KINDS.reduce(
+          (n, kind) => n + this._members(kind, id).length,
+          0
+        );
         return this._nav(
           this._groupName(id),
           { type: "group", id },
@@ -699,7 +727,8 @@ class DnnPanel extends window.McPanel.Base {
 
   _overview() {
     const html = window.McPanel.html;
-    const down = (["dnn", "rdn"] as Kind[]).flatMap((kind) =>
+    const shared = this._sharedIds();
+    const down = KINDS.flatMap((kind) =>
       this._devicesOf(kind)
         .filter((d) => d.presence !== "online")
         .map((d) => ({ kind, id: d.device_id, presence: d.presence }))
@@ -715,7 +744,7 @@ class DnnPanel extends window.McPanel.Base {
       </button>`;
     return html`${heading("Overview")}
       <div class="tiles">
-        ${tile("dnn")} ${tile("rdn")}
+        ${KINDS.map(tile)}
         <div class="card tile">
           Broadcast Groups<b>${this._groups.length}</b>
         </div>
@@ -723,12 +752,19 @@ class DnnPanel extends window.McPanel.Base {
       <section class="card">
         <div class="card-header">Needs attention</div>
         <div class="card-body">
-          ${down.length
+          ${shared.map(
+            (id) => html`<p class="hint">
+              RDN ${id} and LDN ${id} have the same node ID. If one is an old
+              entry, remove it in Broadcast Groups. Otherwise give one of them a
+              new ID.
+            </p>`
+          )}
+          ${down.length || shared.length
             ? down.map((d) =>
                 this._memberRow(d.kind, d.id, d.presence || "unknown")
               )
             : html`<span class="hint">
-                ${this._fdns.length + this._rdns.length
+                ${KINDS.some((kind) => this._devicesOf(kind).length)
                   ? "Every known device is online."
                   : "No devices yet. They appear here when they first connect."}
               </span>`}
@@ -836,8 +872,8 @@ class DnnPanel extends window.McPanel.Base {
     </section>`;
   }
 
-  /** Settings for one RDN, or for the whole fleet without `rdn`. */
-  _settingsCard(rdn?: Rdn) {
+  /** Settings for one node, or for every RDN without `rdn`. LDNs are not frozen. */
+  _settingsCard(kind: TreeKind, rdn?: Rdn) {
     const html = window.McPanel.html;
     const fleet = this._fleet;
     if (!fleet) return "";
@@ -877,7 +913,7 @@ class DnnPanel extends window.McPanel.Base {
     const changed = Object.keys(this._cfgDraft).length > 0;
     return html`<section class="card">
       <div class="card-header">
-        ${rdn ? "Settings for this RDN" : "Settings for all RDNs"}
+        ${rdn ? `Settings for this ${KIND_LABEL[kind]}` : "Settings for all RDNs"}
       </div>
       <div class="card-body">
         <div class="form">
@@ -898,18 +934,20 @@ class DnnPanel extends window.McPanel.Base {
               </div>`
             : ""}
           ${rdn
-            ? html`${field("frozen", "Tree", [
-                [
-                  "",
-                  `Same as all RDNs (${fleet.settings?.frozen ? "Frozen" : "Free to move"})`,
-                ],
-                ...TREE,
-              ])}
+            ? html`${kind === "rdn"
+                ? field("frozen", "Tree", [
+                    [
+                      "",
+                      `Same as all RDNs (${fleet.settings?.frozen ? "Frozen" : "Free to move"})`,
+                    ],
+                    ...TREE,
+                  ])
+                : ""}
               ${field("pinned_parent", "Pinned parent", [
                 ["", "Not pinned"],
                 ...[...parents].map((id): [string, string] => [
                   id,
-                  this._name("rdn", id.padStart(2, "0")),
+                  this._nodeName(Number(id)),
                 ]),
               ])}`
             : field("frozen", "Tree", TREE, "false")}
@@ -917,7 +955,7 @@ class DnnPanel extends window.McPanel.Base {
         ${rdn
           ? ""
           : html`<p class="hint">
-              Also sent to every RDN: time server
+              Also sent to every RDN and LDN: time server
               ${fleet.time_server ||
               "not set, so they use the one built into their firmware, if any (Net Time needs an IP address in Core Configurator)"},
               active event ${fleet.event_id ? "set" : "none"}.
@@ -928,7 +966,7 @@ class DnnPanel extends window.McPanel.Base {
                 type="button"
                 class="btn-primary"
                 ?disabled=${!changed || this._cfgSaving}
-                @click=${() => this._saveConfig(rdn?.device_id)}
+                @click=${() => this._saveConfig(kind, rdn?.device_id)}
               >
                 Save settings
               </button>
@@ -957,12 +995,12 @@ class DnnPanel extends window.McPanel.Base {
       ${this._controls()}`;
   }
 
-  _rdnView(rdn: Rdn) {
+  _nodeView(kind: TreeKind, rdn: Rdn) {
     const html = window.McPanel.html;
     const t = rdn.telemetry;
     const id = rdn.device_id;
     const head = heading(
-      this._name("rdn", id),
+      this._name(kind, id),
       rdn.presence || "unknown",
       this._lastReport(rdn)
     );
@@ -972,12 +1010,13 @@ class DnnPanel extends window.McPanel.Base {
           <section class="card">
             <div class="card-header">Status</div>
             <div class="card-body hint">
-              This RDN has connected but has not sent a readable status report.
+              This ${KIND_LABEL[kind]} has connected but has not sent a readable
+              status report.
             </div>
           </section>
-          ${this._placementCard("rdn", id)}
+          ${this._placementCard(kind, id)}
         </div>
-        ${this._settingsCard(rdn)}`;
+        ${this._settingsCard(kind, rdn)}`;
     }
     const causes = t.loss_causes || {};
     return html`${head}
@@ -992,12 +1031,14 @@ class DnnPanel extends window.McPanel.Base {
           ["Uplink", this._uplink(t)],
           ["Parent", this._parent(t)],
           ["Path from root", t.path?.join(" → ")],
-          ["RDNs below it", t.child_count],
+          ["Nodes below it", t.child_count],
           [
             "Pinned parent",
-            t.pinned_parent ? `RDN ${t.pinned_parent}` : "None",
+            t.pinned_parent ? this._nodeName(t.pinned_parent) : "None",
           ],
-          ["Tree frozen", t.frozen ? "Yes" : "No"],
+          ...(kind === "rdn"
+            ? [["Tree frozen", t.frozen ? "Yes" : "No"] as [string, unknown]]
+            : []),
           ["Settings in use", this._configState(rdn)],
         ])}
         ${this._facts("Health", [
@@ -1026,19 +1067,19 @@ class DnnPanel extends window.McPanel.Base {
           ["Dropped, unknown sender", t.records?.dropped_unknown_sender],
           ["Dropped, offline", t.records?.dropped_offline],
         ])}
-        ${this._placementCard("rdn", id)}
+        ${this._placementCard(kind, id)}
       </div>
-      ${this._settingsCard(rdn)}`;
+      ${this._settingsCard(kind, rdn)}`;
   }
 
-  _rdnTable() {
+  _nodeTable(kind: TreeKind) {
     const html = window.McPanel.html;
-    return html`${heading("All RDNs")}
+    return html`${heading(`All ${KIND_LABEL[kind]}s`)}
       <section class="card scroll">
         <table>
           <thead>
             <tr>
-              <th>RDN</th>
+              <th>${KIND_LABEL[kind]}</th>
               <th>Role</th>
               <th>Uplink</th>
               <th>Parent</th>
@@ -1050,7 +1091,7 @@ class DnnPanel extends window.McPanel.Base {
             </tr>
           </thead>
           <tbody>
-            ${this._rdns.map((r) => {
+            ${this._treeNodes(kind).map((r) => {
               const t = r.telemetry || {};
               return html`<tr>
                 <td>
@@ -1060,12 +1101,12 @@ class DnnPanel extends window.McPanel.Base {
                     @click=${() =>
                       this._select({
                         type: "device",
-                        kind: "rdn",
+                        kind,
                         id: r.device_id,
                       })}
                   >
                     <span class="dot ${r.presence || "unknown"}"></span
-                    >${this._name("rdn", r.device_id)}
+                    >${this._name(kind, r.device_id)}
                   </button>
                 </td>
                 <td>${t.role ?? "—"}</td>
@@ -1081,7 +1122,7 @@ class DnnPanel extends window.McPanel.Base {
           </tbody>
         </table>
       </section>
-      ${this._settingsCard()}`;
+      ${kind === "rdn" ? this._settingsCard(kind) : ""}`;
   }
 
   _groupView(group: string) {
@@ -1104,7 +1145,7 @@ class DnnPanel extends window.McPanel.Base {
         </div>
       </section>`;
     };
-    const candidates = (["dnn", "rdn"] as Kind[]).flatMap((kind) =>
+    const candidates = KINDS.flatMap((kind) =>
       this._devicesOf(kind)
         .filter((d) => this._groupOf(kind, d.device_id) !== group)
         .map((d): [string, string] => {
@@ -1122,7 +1163,7 @@ class DnnPanel extends window.McPanel.Base {
         "",
         tvs ? `Also has ${tvs} AlleycatTV ${tvs === 1 ? "screen" : "screens"}` : ""
       )}
-      <div class="cols">${list("dnn")} ${list("rdn")}</div>
+      <div class="cols">${KINDS.map(list)}</div>
       <section class="card">
         <div class="card-header">Add a device</div>
         <div class="card-body">
@@ -1155,8 +1196,8 @@ class DnnPanel extends window.McPanel.Base {
             </button>
           </div>
           <p class="hint">
-            RDN firmware does not act on groups yet, so for RDNs this only
-            organises them here.
+            RDN and LDN firmware does not act on groups yet, so for those this
+            only organises them here.
           </p>
         </div>
       </section>
@@ -1436,13 +1477,14 @@ class DnnPanel extends window.McPanel.Base {
     if (s.type === "overview") return this._overview();
     if (s.type === "group") return this._groupView(s.id);
     if (s.type === "all") {
-      return s.kind === "rdn"
-        ? this._rdnTable()
+      return s.kind !== "dnn"
+        ? this._nodeTable(s.kind)
         : html`${heading("All FDNs")} ${this._controls()}`;
     }
-    const rdn =
-      s.kind === "rdn" && this._rdns.find((d) => d.device_id === s.id);
-    if (rdn) return this._rdnView(rdn);
+    if (s.kind !== "dnn") {
+      const node = this._treeNodes(s.kind).find((d) => d.device_id === s.id);
+      if (node) return this._nodeView(s.kind, node);
+    }
     const fdn =
       s.kind === "dnn" && this._fdns.find((d) => d.device_id === s.id);
     if (fdn) return this._fdnView(fdn);

@@ -1,4 +1,4 @@
-"""RdnConfig: settings → retained mc/rdn/desired/device/{id}/config."""
+"""RdnConfig: settings → retained mc/{kind}/desired/device/{id}/config."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -10,7 +10,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.data_node_nexus.const import (
     DOMAIN,
-    GAME_MASTER_ACTIVE_CHANGED,
     RDN_CONFIG_STORE,
     WS_GET_DEVICES,
     WS_SET_RDN_CONFIG,
@@ -19,6 +18,7 @@ from custom_components.data_node_nexus.rdn_config import (
     RdnConfigManager,
     get_rdn_config_manager,
 )
+from custom_components.shared_libraries.active_event import GAME_MASTER_ACTIVE_CHANGED
 from custom_components.shared_libraries.fabric import get_presence_tracker
 from custom_components.shared_libraries.mc_codec import (
     WIRE_MAGIC,
@@ -51,16 +51,16 @@ def test_encoding():
 
 @pytest.fixture
 async def rdn(hass, hass_storage):
-    """Set up DNN with a fake broker; ``sent`` holds (device id, config, kwargs)."""
+    """Set up DNN with a fake broker; ``sent`` holds (device id, config)."""
     hass.data["core_configurator"] = {"services": NET_TIME}
     hass.data["game_master"] = {"active_event_id": EVENT}
-    sent = []
+    sent = {"rdn": [], "ldn": []}
 
     async def _publish(_hass, *topic, payload, **kwargs):
-        assert topic[:3] == ("rdn", "desired", "device") and topic[4] == "config"
+        assert topic[1:3] == ("desired", "device") and topic[4] == "config"
         assert kwargs == {"qos": 1, "retain": True}
         config = decode_message(WIRE_MAGIC + payload, "RdnConfig") if payload else None
-        sent.append((topic[3], config))
+        sent[topic[0]].append((topic[3], config))
 
     entry = MockConfigEntry(domain=DOMAIN, data={}, unique_id=DOMAIN)
     entry.add_to_hass(hass)
@@ -83,16 +83,17 @@ async def rdn(hass, hass_storage):
         await hass.async_block_till_done()
         calls = {c.args[1]: c for c in subscribe.await_args_list}
 
-        async def presence(device_id, state):
-            calls["rdn"].kwargs["callback"](
+        async def presence(device_id, state, kind="rdn"):
+            calls[kind].kwargs["callback"](
                 SimpleNamespace(
-                    topic=f"mc/rdn/status/{device_id}", payload=state, retain=False
+                    topic=f"mc/{kind}/status/{device_id}", payload=state, retain=False
                 )
             )
             await hass.async_block_till_done()
 
         yield SimpleNamespace(
-            sent=sent,
+            sent=sent["rdn"],
+            sent_ldn=sent["ldn"],
             presence=presence,
             publish=publish,
             manager=get_rdn_config_manager(hass),
@@ -239,6 +240,47 @@ async def test_websocket_round_trip(hass, rdn, hass_ws_client):
     config = result["rdns"][0]["config"]
     assert config["label"] == "Gate A"
     assert config["version"] == rdn.sent[-1][1]["version"]
+
+
+async def test_ldn_gets_its_own_config_and_is_never_frozen(
+    hass, rdn, hass_ws_client
+):
+    await rdn.presence("07", b"online")
+    await rdn.presence("08", b"online", kind="ldn")
+    ((device_id, config),) = rdn.sent_ldn
+    assert device_id == "08"
+    assert config.pop("version")
+    # Without the event a station refuses to write a band.
+    assert config == {
+        "time_server": "10.10.50.203",
+        "event_id": EVENT.replace("-", ""),
+    }
+
+    client = await hass_ws_client(hass)
+
+    async def call(**msg):
+        await client.send_json_auto_id(msg)
+        return await client.receive_json()
+
+    set_cmd = {"type": WS_SET_RDN_CONFIG}
+    assert (await call(**set_cmd, settings={"frozen": True}))["success"]
+    assert len(rdn.sent_ldn) == 1  # freezing the RDNs leaves LDNs alone
+    ldn = {**set_cmd, "kind": "ldn", "device_id": "08"}
+    assert not (await call(**ldn, settings={"frozen": True}))["success"]
+    assert (await call(**ldn, label="Desk 1", settings={"pinned_parent": 7}))["success"]
+    assert rdn.sent_ldn[-1][1]["pinned_parent"] == 7
+
+    result = (await call(type=WS_GET_DEVICES))["result"]
+    assert result["ldns"][0]["config"]["label"] == "Desk 1"
+    assert result["rdns"][0]["config"]["label"] == ""
+
+
+async def test_active_event_change_reaches_ldns(hass, rdn):
+    await rdn.presence("08", b"online", kind="ldn")
+    hass.data["game_master"]["active_event_id"] = None
+    hass.bus.async_fire(GAME_MASTER_ACTIVE_CHANGED)
+    await hass.async_block_till_done()
+    assert "event_id" not in rdn.sent_ldn[-1][1]
 
 
 async def test_only_admins_can_change_settings(hass, rdn, hass_ws_client, hass_read_only_access_token):

@@ -21,7 +21,16 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, Security, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    Security,
+    status,
+)
 from fastapi.responses import Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import ValidationError
@@ -30,6 +39,7 @@ import event_details
 from event_details import DetailsError
 from mcs_pb import pb
 from mcs_wire import (
+    PROTOBUF,
     details_patch_from_json,
     event_pb,
     from_dict,
@@ -50,6 +60,7 @@ from central_client import (
     deactivate_player,
     detail_from_body,
     fetch_device_logs,
+    fetch_device_player,
     fetch_game_state,
     fetch_normalized_players,
     list_affiliation_categories,
@@ -523,6 +534,23 @@ async def get_player(
         status_code=status.HTTP_404_NOT_FOUND,
         detail=f"Player {player_id!r} not found.",
     )
+
+
+@app.get("/device/players/by-pin/{pin}", tags=["players"])
+async def get_device_player(
+    pin: Annotated[str, Path(pattern=r"^[0-9]{4}$")],
+    _token: Annotated[str, Depends(_verify_token)],
+) -> Response:
+    """The player as a PDN takes it: Central's protobuf body, byte for byte."""
+    _require_central()
+    status_code, body = await fetch_device_player(
+        _config["central_primary"], _config["central_secondary"], pin
+    )
+    if status_code == status.HTTP_404_NOT_FOUND:
+        raise HTTPException(status_code, f"No player has the code {pin}.")
+    if status_code != status.HTTP_200_OK:
+        raise _central_error(status_code, "device player lookup")
+    return Response(body, media_type=PROTOBUF)
 
 
 def _validate_player_name(name: str, *, required: bool) -> str:
