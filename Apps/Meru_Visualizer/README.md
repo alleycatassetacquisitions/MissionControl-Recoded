@@ -24,7 +24,8 @@ py -3 visualizer.py --rehearse
 ```
 
 Add `--ip <curtain-ip>` if the curtain isn't found. `--full-at` (default 50) sets how many posters
-light every bulb. `--preview growth.png` draws the stages without a curtain.
+light every bulb. `--turn` (default 3) moves the countdown numbers that many strands around the cylinder (negative for the
+other way). `--preview growth.png` draws the stages without a curtain.
 
 ## Behavior
 
@@ -46,7 +47,9 @@ light every bulb. `--preview growth.png` draws the stages without a curtain.
 The script must be running with `--server` before 11:59:30 PM on December 31. It uses that computer's clock.
 
 - 11:59:30: poster checks pause.
-- 11:59:50: counts down from 10, with each number on the front and back of the cylinder.
+- 11:59:50: counts down from 10, with each number on the front of the cylinder and mirrored
+  on the back, so the two line up when seen through it. From behind it reads backwards. `--turn 13` swaps
+  front and back.
 - 12:00: white flash, rings, then a full rainbow with extra sparkle.
 - 12:05: back to posters, including any made during the show.
 

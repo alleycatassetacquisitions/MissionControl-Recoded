@@ -49,15 +49,16 @@ def _seal(data: bytes) -> bytes:
     return data + bytes([check])
 
 
-def packets(*frames: Picture) -> list[bytes]:
+def packets(*frames: Picture, ms: int = 500) -> list[bytes]:
     """One still picture, or several that the curtain then loops through by itself without blinking.
 
-    Looping needs show type 1 and rising priorities. A duration of 50 instead of 500 was ignored.
+    Looping needs show type 1 and rising priorities. `ms` is the time per picture, as far as we can tell.
+    Loops of 6 or more pictures made an H70B1 restart, so stay at 5 or fewer.
     """
     body = struct.pack("<6B", 0, 0, 0, 100, 1 if len(frames) > 1 else 0, len(frames))
     for priority, frame in enumerate(frames, 1):
         png = encode_png(frame, COLS, ROWS)
-        layer = struct.pack("<BH", 0, len(png)) + png + struct.pack("<BBBBH", 0, 0, 100, priority, 500)
+        layer = struct.pack("<BH", 0, len(png)) + png + struct.pack("<BBBBH", 0, 0, 100, priority, ms)
         body += struct.pack("<H", len(layer)) + layer
     rest = [body[i:i + 17] for i in range(14, len(body), 17)]
     if len(rest) > 254:
@@ -99,17 +100,17 @@ class Curtain:
             sock.bind(("", REPLY_PORT))
             sock.settimeout(timeout)
             # Ask from the reply port so a firewall sees the answer as solicited.
-            sock.sendto(b'{"msg":{"cmd":"devStatus","data":{}}}', (self.ip, CMD_PORT))
             try:
+                sock.sendto(b'{"msg":{"cmd":"devStatus","data":{}}}', (self.ip, CMD_PORT))
                 while True:
                     data, addr = sock.recvfrom(4096)
                     if addr[0] == self.ip:
                         return json.loads(data)["msg"]["data"]["brightness"]
-            except (TimeoutError, ValueError, KeyError):
+            except (OSError, ValueError, KeyError):
                 return None
 
-    def show(self, *frames: Picture) -> None:
-        pk = [base64.b64encode(p).decode() for p in packets(*frames)]
+    def show(self, *frames: Picture, ms: int = 500) -> None:
+        pk = [base64.b64encode(p).decode() for p in packets(*frames, ms=ms)]
         for i in range(0, len(pk), 12):
             self._send("ptReal", {"command": pk[i:i + 12]})
             time.sleep(SEND_GAP_S)

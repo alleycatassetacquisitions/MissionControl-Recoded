@@ -104,6 +104,7 @@ def main() -> None:
     ap.add_argument("--full-at", type=int, default=50, help="posters needed to light every bulb")
     ap.add_argument("--demo", action="store_true", help="pretend posters arrive until the curtain is full, then stop")
     ap.add_argument("--rehearse", action="store_true", help="play a short midnight show now")
+    ap.add_argument("--turn", type=int, default=3, help="strands to move the countdown numbers around the cylinder (default 3)")
     ap.add_argument("--preview", metavar="PNG", help="write a picture of the growth stages and exit")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
@@ -141,7 +142,7 @@ def main() -> None:
     while True:
         if time.time() >= midnight - HOLD_S:
             _LOGGER.info("Midnight show: posters paused")
-            play(show_safely, midnight, finale_s)
+            play(show_safely, midnight, finale_s, turn=args.turn)
             _LOGGER.info("Midnight show finished")
             if not (args.server or args.demo):
                 return

@@ -32,18 +32,21 @@ GLYPHS = {
 GLYPH_SCALE = 3
 
 
-def number(n: int) -> Picture:
-    """`n` in big digits, once on each half of the curtain."""
+def number(n: int, turn: int = 0) -> Picture:
+    """`n` in big digits on the front, mirrored on the back, moved `turn` strands around the cylinder.
+
+    The back shows through the front, so mirroring it makes the two line up as one number.
+    """
     glyph, half = GLYPHS[n], COLS // 2
     left, top = (half - len(glyph[0])) // 2, (ROWS - len(glyph) * GLYPH_SCALE) // 2
+    out: Picture = [BLACK] * (COLS * ROWS)
     r, g, b = colorsys.hsv_to_rgb(n / COUNT_FROM, 1, 1)
     colour = (int(r * 255), int(g * 255), int(b * 255))
-    out: Picture = [BLACK] * (COLS * ROWS)
     for y in range(len(glyph) * GLYPH_SCALE):
         for x, cell in enumerate(glyph[y // GLYPH_SCALE]):
             if cell == "#":
-                for side in (0, half):
-                    out[(top + y) * COLS + side + left + x] = colour
+                for strand in (left + x, half + left + len(glyph[0]) - 1 - x):
+                    out[(top + y) * COLS + (strand + turn) % COLS] = colour
     return out
 
 
@@ -52,7 +55,7 @@ def next_new_year(now: float) -> float:
 
 
 def play(show: Callable[..., None], midnight: float, finale_s: float = FINALE_S,
-         clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep) -> None:
+         clock: Callable[[], float] = time.time, sleep: Callable[[float], None] = time.sleep, turn: int = 0) -> None:
     """Run the whole show, timed against `midnight`. A late start skips the numbers it missed."""
     def wait_until(at: float) -> None:
         sleep(max(0.0, at - clock()))
@@ -60,7 +63,7 @@ def play(show: Callable[..., None], midnight: float, finale_s: float = FINALE_S,
     for n in range(COUNT_FROM, 0, -1):
         if clock() < midnight - n + 1:
             wait_until(midnight - n)
-            show(number(n))
+            show(number(n, turn))
     wait_until(midnight)
     for frame in [[WHITE] * (COLS * ROWS), *burst(picture(1, 1))]:
         show(frame)

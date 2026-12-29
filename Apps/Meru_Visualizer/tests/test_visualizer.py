@@ -103,11 +103,21 @@ def test_late_start_skips_missed_numbers():
     assert run_show(1010.0)[0][0][0] == 1010.0
 
 
-def test_numbers_repeat_on_both_halves_and_differ():
+def test_numbers_differ_and_the_back_is_a_mirror_image():
     pics = [number(n) for n in range(1, COUNT_FROM + 1)]
     assert len({frozenset(lit(p)) for p in pics}) == COUNT_FROM
     for p in pics:
-        assert all(p[y * COLS:y * COLS + 10] == p[y * COLS + 10:(y + 1) * COLS] for y in range(ROWS))
+        rows = [p[y * COLS:(y + 1) * COLS] for y in range(ROWS)]
+        used = [x for x in range(COLS // 2) if any(row[x] != BLACK for row in rows)]
+        middle = used[0] + used[-1]
+        assert all(row[x] == row[COLS // 2 + middle - x] for row in rows for x in used)
+
+
+def test_turned_numbers_wrap_around_the_edge():
+    for turn in (3, -3):
+        for n in range(1, COUNT_FROM + 1):
+            moved = {i // COLS * COLS + (i + turn) % COLS for i in lit(number(n))}
+            assert lit(number(n, turn)) == moved
 
 
 def test_finale_fits_and_new_year_is_next_january_first():
