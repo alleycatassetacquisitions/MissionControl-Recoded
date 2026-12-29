@@ -35,6 +35,18 @@ GBN does **not** expose `/api/players`. Use MCS / Registration.
 
 ---
 
+## For other apps
+
+| What | Where |
+|---|---|
+| Posters in the active Event | `sensor.gbn_posters` (attribute `event_id`) |
+| A poster was created | HA event `gbn_poster_created`: `event_id`, `count`, `posters` (`id`, `player_id`, `name`, `role`) |
+
+Posters made in the panel are announced right away, others within 30 seconds. A retake is not a new poster.
+Neon Grid uses both. Other apps should too, instead of calling the poster server.
+
+---
+
 ## Poster templates
 
 Chrome (headline, optional subtitle, amount label, list label) is selected at intake:

@@ -43,6 +43,8 @@ ACTIVE_EVENT_ID_KEY = GAME_MASTER_ACTIVE_EVENT_ID
 
 # Fired on the HA bus when the active event id is set or loaded.
 EVENT_ACTIVE_CHANGED = GAME_MASTER_ACTIVE_CHANGED
+# Fired when scoring ("game live") is switched here: {"enabled": bool, "event_id": str}
+EVENT_SCORING_CHANGED = f"{DOMAIN}_scoring_changed"
 
 # Persist known events + last active across HA restarts.
 STORAGE_VERSION = 1

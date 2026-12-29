@@ -1,0 +1,47 @@
+set_mode:
+  name: Set Mode
+  description: Switch every light that follows Neon Grid to a mode. Manual leaves the lights alone.
+  fields:
+    mode:
+      name: Mode
+      required: true
+      example: "poster"
+      selector:
+        select:
+          options:
+            - "manual"
+            - "off"
+            - "standby"
+            - "normal"
+            - "poster"
+            - "game"
+
+play_cue:
+  name: Play Cue
+  description: >
+    Play a short reaction over the current mode, then go back to it. Does nothing when the
+    current mode does not use the cue; the response field "played" says which happened.
+  fields:
+    cue:
+      name: Cue
+      description: Cue id from the Neon Grid panel.
+      required: true
+      example: "poster_created"
+      selector:
+        text:
+    area_id:
+      name: Area
+      description: Only play on the strips in this Area. Leaves the curtain out.
+      required: false
+      selector:
+        area:
+    force:
+      name: Force
+      description: Play even if the current mode does not use the cue. Never plays in manual mode.
+      required: false
+      selector:
+        boolean:
+
+rehearse_midnight:
+  name: Rehearse Midnight Show
+  description: Play a one-minute version of the curtain's New Year show now.

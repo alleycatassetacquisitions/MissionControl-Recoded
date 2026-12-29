@@ -119,6 +119,12 @@ MissionControl\
 │   │   └── HA_Component\
 │   │       ├── custom_components\net_time\
 │   │       └── tests\
+│   ├── Neon_Grid\
+│   │   ├── README.md
+│   │   └── HA_Component\
+│   │       ├── www\neon_grid\
+│   │       ├── custom_components\neon_grid\
+│   │       └── tests\
 │   └── Broadcast_Group_Controller\
 │       └── HA_Component\
 │           ├── www\
@@ -169,6 +175,8 @@ After deploy, Mission Control lives under HAOS **`/config/`** (SSH as `root` to 
 | `Apps\Data_Node_Nexus\HA_Component\custom_components\data_node_nexus\` | `/config/custom_components/data_node_nexus/` |
 | `Apps\Data_Node_Nexus\HA_Component\www\data_node_nexus\` | `/config/www/data_node_nexus/` |
 | `Apps\Net_Time\HA_Component\custom_components\net_time\` | `/config/custom_components/net_time/` |
+| `Apps\Neon_Grid\HA_Component\custom_components\neon_grid\` | `/config/custom_components/neon_grid/` |
+| `Apps\Neon_Grid\HA_Component\www\neon_grid\` | `/config/www/neon_grid/` |
 | `Libraries\Shared_HA_Helpers\HA_Component\custom_components\shared_libraries\` | `/config/custom_components/shared_libraries/` |
 | `Libraries\Shared_HA_Helpers\HA_Component\www\shared_libraries\` | `/config/www/shared_libraries/` |
 | `HomeAssist\configuration.yaml` (merge sections) | `/config/configuration.yaml` |
@@ -319,6 +327,14 @@ LAN NTP authority (chrony) plus management API for Attempt Online Sync, timezone
 Talks to Meru, our local LLM agent. Meru is a story component in the overall event narrative.
 
 **Path:** `Apps\Meru\`
+
+### Neon Grid
+
+LED lighting: WLED strips (through Home Assistant's own WLED integration) and the Govee H70B1 curtain. Operator modes, and cues that other apps trigger.
+
+**Path:** `Apps\Neon_Grid\`  
+**On HA:** `/config/custom_components/neon_grid/` + `/config/www/neon_grid/`  
+**App README:** [`Apps/Neon_Grid/README.md`](../Apps/Neon_Grid/README.md)
 
 ### Broadcast Group Controller
 

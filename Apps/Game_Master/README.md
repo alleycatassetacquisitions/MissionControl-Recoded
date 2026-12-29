@@ -40,7 +40,7 @@ Game Master panel → HA websocket/services → MCS → Alleycat Central
 |---|---|
 | `game_master/get_events` | MCS event list (`ready: true` when Central list is up) |
 | `game_master/get_game_state` | Active event, scoring, server time from MCS |
-| `game_master/set_scoring` | Toggle scoring on/off |
+| `game_master/set_scoring` | Toggle scoring on/off. Fires the HA event `game_master_scoring_changed` (`enabled`, `event_id`) |
 | `game_master/set_delayed_scores` | Toggle delayed-scores acceptance |
 | `game_master/get_affiliation_catalog` | Event-keyed catalog with HA-only defaults |
 | `game_master/get_event_details` | MCS event details (protobuf `GET /events/{id}/details`); with `starts_on`, moved there for the "Start from" preview. `details: null` when none |

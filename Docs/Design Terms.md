@@ -20,6 +20,7 @@ Write the product name in prose. In code, use the snake_case form in the table. 
 | Net Time | `net_time` | NTP Server (as product name) |
 | Broadcast Group | `broadcast_group` | Zone |
 | Broadcast Group Controller | `broadcast_group_controller` | Zone Controller, `zone_controller`, `alleycat_zone` |
+| Neon Grid | `neon_grid` | Meru Visualizer |
 | Meru | `meru` | — |
 | Shared HA Helpers | `shared_libraries` | — |
 
@@ -137,6 +138,12 @@ The Mission Control ops tools for Proxmox console (termproxy), companion `/healt
 Controls Broadcast Group membership for devices across apps, including AlleycatTV endpoints, FDNs, and lighting. It also writes the Home Assistant Area for physical placement, and can remove inactive fabric devices so a device id can be reused or retired.
 
 - **Code:** `broadcast_group_controller`
+
+### Neon Grid
+
+Controls LED lighting: WLED light strips and the Govee curtain. A **mode** is what the lights do until told otherwise. A **look** is what strips show in a mode. A **cue** is a short reaction over the current mode. WLED controllers are Home Assistant devices owned by its WLED integration.
+
+- **Code:** `neon_grid`
 
 ### Endpoint
 

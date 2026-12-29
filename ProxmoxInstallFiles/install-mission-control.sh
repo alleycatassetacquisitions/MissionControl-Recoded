@@ -421,6 +421,7 @@ else:
         "bug_buster",
         "game_master",
         "net_time",
+        "neon_grid",
     ):
         if re.search(rf"(?m)^{re.escape(domain)}\s*:", text):
             continue

@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from custom_components.shared_libraries.proxy import async_proxy_lan, proxy_request_parts
 
 from .const import KEY_GBN
+from .posters import async_refresh_posters
 
 CHUNK_MAX = 100 * 1024 * 1024  # poster video uploads
 
@@ -49,7 +50,7 @@ class GbnProxyView(HomeAssistantView):
         api_path, body, headers = await proxy_request_parts(
             request, path, method, max_client_size=CHUNK_MAX
         )
-        return await async_proxy_lan(
+        response = await async_proxy_lan(
             hass,
             service_key=KEY_GBN,
             method=method,
@@ -61,3 +62,10 @@ class GbnProxyView(HomeAssistantView):
             unreachable_error="Cannot reach GBN server",
             passthrough_content_disposition=True,
         )
+        if (
+            method != "GET"
+            and response.status < 400
+            and path.strip("/").startswith(("api/posters", "api/events"))
+        ):
+            hass.async_create_task(async_refresh_posters(hass))
+        return response
