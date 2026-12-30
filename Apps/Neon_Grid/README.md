@@ -82,8 +82,11 @@ running, Find may not work; type the IP address instead.
   "all lights" groups.
 - Pictures are sent slowly (`SEND_GAP_S`). Sent faster, the curtain ignores large ones while still answering.
 - It blinks briefly on every upload, but not while it plays its own loop.
-- **New Year countdown** (off by default) runs from 11:59:50 PM on December 31 in Home Assistant's time zone,
-  with a five-minute finale. It does not run in manual or off. Changing the mode stops it.
+- **New Year countdown** (off by default) starts at 11:59:30 PM on December 31 in Home Assistant's time zone,
+  when other pictures pause. It counts down from 10 at 11:59:50, flashes white at exactly 12:00:00, then plays a
+  five-minute finale. It does not run in manual or off. Changing the mode stops it.
+- Countdown numbers are mirrored on the back so they line up when seen through the curtain. From behind they
+  read backwards. If they don't face the room, change `TURN` in `midnight.py`.
 
 ## Files
 

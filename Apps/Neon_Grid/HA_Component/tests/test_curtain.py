@@ -73,11 +73,21 @@ async def test_late_start_skips_missed_numbers():
     assert (await run_show(1010.0))[0][0][0] == 1010.0
 
 
-def test_numbers_repeat_on_both_halves_and_differ():
-    pics = [number(n) for n in range(1, COUNT_FROM + 1)]
+def test_numbers_differ_and_the_back_is_a_mirror_image():
+    pics = [number(n, turn=0) for n in range(1, COUNT_FROM + 1)]
     assert len({frozenset(lit(p)) for p in pics}) == COUNT_FROM
     for p in pics:
-        assert all(p[y * COLS:y * COLS + 10] == p[y * COLS + 10:(y + 1) * COLS] for y in range(ROWS))
+        rows = [p[y * COLS:(y + 1) * COLS] for y in range(ROWS)]
+        used = [x for x in range(COLS // 2) if any(row[x] != BLACK for row in rows)]
+        middle = used[0] + used[-1]
+        assert all(row[x] == row[COLS // 2 + middle - x] for row in rows for x in used)
+
+
+def test_turned_numbers_wrap_around_the_edge():
+    for turn in (3, -3):
+        for n in range(1, COUNT_FROM + 1):
+            moved = {i // COLS * COLS + (i + turn) % COLS for i in lit(number(n, turn=0))}
+            assert lit(number(n, turn)) == moved
 
 
 def test_finale_fits_and_new_year_is_next_january_first():
@@ -203,6 +213,28 @@ async def test_midnight_show_plays_on_time_in_local_time_only_when_wanted():
     runner, device, now = make(start, midnight_show=False)
     await runner.step()
     assert device.take() == [3]
+
+
+async def test_show_starts_30_s_early_and_reaches_zero_at_midnight():
+    tz = ZoneInfo("America/Chicago")
+    runner, device, now = make(datetime(2026, 12, 31, 23, 58, tzinfo=tz), midnight_show=True)
+    midnight, shown, show = 120.0, [], device.show
+
+    def timed_show(*frames):
+        shown.append((now[0], frames))
+        show(*frames)
+
+    device.show = timed_show
+    assert await runner.step() == midnight - 30
+    shown.clear()
+    now[0] = midnight - 30
+    device.calls.clear()
+    turned_on = []
+    device.turn = lambda on: turned_on.append(now[0])
+    await runner.step()
+    assert turned_on[0] == midnight - 30
+    assert shown[:10] == [(midnight - n, (number(n),)) for n in range(10, 0, -1)]
+    assert shown[10] == (midnight, ([(255, 255, 255)] * (COLS * ROWS),))
 
 
 async def test_mode_change_stops_the_show():

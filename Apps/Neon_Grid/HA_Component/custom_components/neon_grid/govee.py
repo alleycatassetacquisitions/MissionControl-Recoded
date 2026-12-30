@@ -54,6 +54,7 @@ def packets(*frames: Picture) -> list[bytes]:
     """One still picture, or several that the curtain then loops through by itself without blinking.
 
     Looping needs show type 1 and rising priorities. A duration of 50 instead of 500 was ignored.
+    Loops of 6 or more pictures made an H70B1 restart, so stay at 5 or fewer.
     """
     body = struct.pack("<6B", 0, 0, 0, 100, 1 if len(frames) > 1 else 0, len(frames))
     for priority, frame in enumerate(frames, 1):

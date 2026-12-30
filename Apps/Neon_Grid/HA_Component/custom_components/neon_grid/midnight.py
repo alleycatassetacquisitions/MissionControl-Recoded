@@ -29,10 +29,14 @@ GLYPHS = {
     1: ("..##..", "####..", "..##..", "..##..", "######"),
 }
 GLYPH_SCALE = 3
+TURN = 3  # strands the numbers move around the cylinder to face the room; 13 swaps front and back
 
 
-def number(n: int) -> Picture:
-    """`n` in big digits, once on each half of the curtain."""
+def number(n: int, turn: int = TURN) -> Picture:
+    """`n` in big digits on the front, mirrored on the back, moved `turn` strands around the cylinder.
+
+    The back shows through the front, so mirroring it makes the two line up as one number.
+    """
     glyph, half = GLYPHS[n], COLS // 2
     left, top = (half - len(glyph[0])) // 2, (ROWS - len(glyph) * GLYPH_SCALE) // 2
     r, g, b = colorsys.hsv_to_rgb(n / COUNT_FROM, 1, 1)
@@ -41,8 +45,8 @@ def number(n: int) -> Picture:
     for y in range(len(glyph) * GLYPH_SCALE):
         for x, cell in enumerate(glyph[y // GLYPH_SCALE]):
             if cell == "#":
-                for side in (0, half):
-                    out[(top + y) * COLS + side + left + x] = colour
+                for strand in (left + x, half + left + len(glyph[0]) - 1 - x):
+                    out[(top + y) * COLS + (strand + turn) % COLS] = colour
     return out
 
 
