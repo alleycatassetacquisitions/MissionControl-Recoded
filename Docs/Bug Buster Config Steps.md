@@ -66,7 +66,7 @@ Restart Home Assistant. Settings → Devices & services → Add **Bug Buster** i
 
 1. Core Proxmox VE entities update for MCS / AlleycatTV / GBN / HAOS guests.
 2. Sidebar **Bug Buster**: guests load under **Consoles**; select one and **Connect** opens the xterm console.
-3. **MQTT messages** defaults to `mc/#`; use AlleycatTV / FDN filter buttons to slice the live stream (debug only — not a command path).
+3. **MQTT messages** defaults to `mc/#`; use AlleycatTV / FDN filter buttons to slice the live stream (debug only — not a command path). Protobuf messages are shown decoded, with their raw hex; **Hide status reports** hides the reports RDNs and LDNs repeat every 5 seconds.
 4. **Overview** shows MCS / AlleycatTV / GBN `/health`.
 5. **Device crash logs** loads (or a clear MCS token/URL error). Refresh / Previous / Next page Central crash rows. Bug Buster never POSTs logs — devices do.
 6. With a console connected, open another page and come back: the session is still connected. Selecting a different guest closes it.

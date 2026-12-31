@@ -19,6 +19,8 @@ class BugBusterPanel extends window.McPanel.Base {
     this._selected = null;
     this._mqtt = [];
     this._mqttPaused = false;
+    this._mqttHideReports = false;
+    this._mqttSeq = 0;
     this._mqttFilter = "";
     this._mqttTopic = "mc/#";
     this._mqttCount = 0;
@@ -82,6 +84,18 @@ class BugBusterPanel extends window.McPanel.Base {
         }
         .mqtt-row.binary .kind {
           color: var(--mc-magenta);
+        }
+        .mqtt-row .warn {
+          grid-column: 1 / -1;
+          color: var(--mc-magenta);
+          overflow-wrap: anywhere;
+        }
+        .mqtt-row details {
+          grid-column: 1 / -1;
+        }
+        .mqtt-row summary {
+          color: var(--mc-text-secondary);
+          cursor: pointer;
         }
         .mqtt-row .payload {
           grid-column: 1 / -1;
@@ -209,7 +223,7 @@ class BugBusterPanel extends window.McPanel.Base {
   async _loadMqtt() {
     try {
       const res = await this._ws("bug_buster/mqtt_snapshot");
-      this._mqtt = res.messages || [];
+      this._mqtt = (res.messages || []).map((m) => ({ ...m, seq: ++this._mqttSeq }));
       this._mqttCount = res.received || this._mqtt.length;
       if (res.topic) this._mqttTopic = res.topic;
       this._paintMqtt(true);
@@ -236,18 +250,18 @@ class BugBusterPanel extends window.McPanel.Base {
       console.warn("[Bug Buster] hosts subscribe failed", err);
     }
     try {
-      this._unsubs.push(await this.hass.connection.subscribeEvents((ev) => {
-        const item = ev.data;
+      this._unsubs.push(await this.hass.connection.subscribeMessage((item) => {
         if (!item || !item.topic) return;
         this._mqttCount += 1;
         this._mqttWindow.push(Date.now());
         if (!this._mqttPaused) {
+          item.seq = ++this._mqttSeq;
           this._mqtt.push(item);
-          if (this._mqtt.length > 200) this._mqtt.shift();
+          this._trimMqtt(item.report);
           this._appendMqtt(item);
         }
         this._paintHeader();
-      }, "bug_buster_mqtt_message"));
+      }, { type: "bug_buster/mqtt_subscribe" }));
     } catch (err) {
       console.warn("[Bug Buster] mqtt subscribe failed", err);
     }
@@ -270,6 +284,12 @@ class BugBusterPanel extends window.McPanel.Base {
     on("mqtt-pause", (ev) => {
       this._mqttPaused = !this._mqttPaused;
       ev.currentTarget.textContent = this._mqttPaused ? "Resume" : "Pause";
+    });
+    on("mqtt-reports", (ev) => {
+      this._mqttHideReports = !this._mqttHideReports;
+      ev.currentTarget.classList.toggle("is-active", this._mqttHideReports);
+      ev.currentTarget.setAttribute("aria-pressed", String(this._mqttHideReports));
+      this._paintMqtt(true);
     });
     on("mqtt-clear", () => {
       this._mqtt = [];
@@ -690,14 +710,27 @@ class BugBusterPanel extends window.McPanel.Base {
     });
   }
 
+  // Status reports have their own limit, so they cannot push other messages out.
+  // The limits match the buffers in bug_buster/const.py.
+  _trimMqtt(report) {
+    const same = this._mqtt.filter((m) => Boolean(m.report) === Boolean(report));
+    if (same.length <= (report ? 100 : 200)) return;
+    const oldest = same[0];
+    this._mqtt.splice(this._mqtt.indexOf(oldest), 1);
+    this.shadowRoot.getElementById("mqtt-log")
+      .querySelector(`[data-seq="${oldest.seq}"]`)?.remove();
+  }
+
   _mqttMatch(item) {
+    if (this._mqttHideReports && item.report) return false;
     if (!this._mqttFilter) return true;
     const q = this._mqttFilter.toLowerCase();
     const topic = String(item.topic || "").toLowerCase();
     if (q.endsWith("/") || q.includes("/")) {
       return topic.startsWith(q) || topic.includes(q);
     }
-    return topic.includes(q) || String(item.text || "").toLowerCase().includes(q);
+    return topic.includes(q) || String(item.message || "").toLowerCase().includes(q)
+      || String(item.text || "").toLowerCase().includes(q);
   }
 
   _paintMqtt(rebuild) {
@@ -715,7 +748,6 @@ class BugBusterPanel extends window.McPanel.Base {
     const log = this.shadowRoot.getElementById("mqtt-log");
     log.querySelector(".empty")?.remove();
     log.insertAdjacentHTML("beforeend", this._mqttRow(item));
-    while (log.children.length > 200) log.removeChild(log.firstChild);
     // Live feed: always pin to newest while receiving (pause stops appends).
     log.scrollTop = log.scrollHeight;
   }
@@ -723,12 +755,24 @@ class BugBusterPanel extends window.McPanel.Base {
   _mqttRow(item) {
     const ts = item.ts ? new Date(item.ts * 1000).toLocaleTimeString() : "";
     const kind = item.kind || "text";
-    const extra = item.hex ? `\n${item.hex}` : "";
-    return `<div class="mqtt-row ${kind}">
+    const cut = item.hex && item.hex.length / 2 < item.size
+      ? ` (first ${item.hex.length / 2} of ${item.size} bytes)` : "";
+    const label = [item.message, kind, item.retain ? "retained" : ""].filter(Boolean).join(", ");
+    const warnings = [];
+    if (item.error) warnings.push(`Could not decode as ${item.message}: ${item.error}`);
+    if (item.unknown?.length) {
+      warnings.push(`Fields not in Mission Control's schema: ${item.unknown.join("; ")}`);
+    }
+    return `<div class="mqtt-row ${kind}" data-seq="${item.seq}">
       <span class="ts">${this._esc(ts)}</span>
       <span class="topic">${this._esc(item.topic)}</span>
-      <span class="kind">${this._esc(kind)}${item.retain ? ", retained" : ""}</span>
-      <pre class="payload">${this._esc(item.text || "")}${this._esc(extra)}</pre>
+      <span class="kind">${this._esc(label)}</span>
+      ${warnings.map((w) => `<div class="warn">${this._esc(w)}</div>`).join("")}
+      <pre class="payload">${this._esc(item.text || "")}</pre>
+      ${item.hex ? `<details${kind === "protobuf" ? "" : " open"}>
+        <summary>Raw hex${cut}</summary>
+        <pre class="payload">${this._esc(item.hex)}</pre>
+      </details>` : ""}
     </div>`;
   }
 
@@ -798,6 +842,7 @@ class BugBusterPanel extends window.McPanel.Base {
                     ).join("")}
                   </div>
                   <input id="mqtt-filter" type="search" placeholder="Filter by topic or text" aria-label="Filter messages" />
+                  <button type="button" class="btn-ghost preset" id="mqtt-reports" aria-pressed="false">Hide status reports</button>
                   <button type="button" class="btn-ghost" id="mqtt-pause">Pause</button>
                   <button type="button" class="btn-ghost" id="mqtt-clear">Clear</button>
                 </div>

@@ -16,9 +16,21 @@ integration.
 |---|---|
 | Guest list (console picker) | Thin Proxmox API poll — vmid / node / kind / status |
 | Termproxy console | xterm.js via HA websocket; select a guest in the sidebar; the session stays open while you view other pages |
-| MQTT spy | Debug-only subscribe (default `mc/#`); topic filter presets |
+| MQTT spy | Debug-only subscribe (default `mc/#`); topic filter presets; decodes protobuf (below) |
 | Companion health | `GET /health` on MCS, AlleycatTV, GBN via `shared_libraries.http` |
 | Device logs | WS `bug_buster/device_logs` → MCS `GET /device-logs` (Central crash logs; read-only) |
+
+## Protobuf decoding
+
+Fabric protobuf mostly has no type marker, so `mqtt_decode.py` picks the message from the topic: RDN and LDN status and settings, LDN registration messages, and FDN / AlleycatTV commands sent with the `MC\x01` prefix. Schemas come from `shared_libraries/mc_codec.py`. For a new protobuf topic, add the schema there and the topic to `mqtt_decode.py`.
+
+- Fields missing from the payload show as zero, as proto3 defines.
+- Fields that are not in our schema are listed with their numbers. That usually means the firmware is newer than our copy of its `.proto`.
+- A payload that does not decode shows the error and its hex.
+- The `player` bytes in `RegistrationApply` are the server's own message and are not decoded.
+- Match and crash records are raw radio frames, not protobuf, and show as hex.
+
+RDN and LDN status reports arrive every 5 s per node. They have their own buffer, and **Hide status reports** hides them. Messages reach the panel over an admin-only websocket subscription, not the event bus, so the recorder does not store them.
 
 ## Credentials
 
@@ -62,7 +74,8 @@ When you rename an identity string, update this section and `const.py` in the sa
 | HA domain | `bug_buster` | `DOMAIN` in `const.py` |
 | CC key (MCS) | `master_control_server` | `KEY_MCS` in `const.py` |
 | MQTT spy default | `mc/#` | `DEFAULT_MQTT_TOPIC` in `const.py` |
-| MQTT buffer size | 200 messages | `MQTT_BUFFER_SIZE` in `const.py` |
+| MQTT buffer size | 200 messages, plus 100 status reports | `MQTT_BUFFER_SIZE`, `MQTT_REPORT_BUFFER_SIZE` in `const.py`; also `_trimMqtt` in `bug-buster-panel.ts` |
+| WS (live MQTT) | `bug_buster/mqtt_subscribe` | `WS_MQTT_SUBSCRIBE` in `const.py` |
 | WS (device logs) | `bug_buster/device_logs` | `WS_DEVICE_LOGS` in `const.py` |
 | Health probe keys | `master_control_server`, `alleycattv`, `gbn`, `net_time` | `HEALTH_KEYS` tuple in `const.py` |
 | Panel url_path | `bug-buster` | bare literal in `HomeAssist/configuration.yaml` |
