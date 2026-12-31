@@ -16,7 +16,8 @@ POLL_INTERVAL = timedelta(seconds=30)
 MQTT_BUFFER_SIZE = 200
 # RDN and LDN status reports have their own buffer so they cannot push the rest out.
 MQTT_REPORT_BUFFER_SIZE = 100
-MQTT_PREVIEW_CHARS = 2000
+# JSON cut off here cannot be shown as collapsible fields.
+MQTT_PREVIEW_CHARS = 16000
 MQTT_HEX_BYTES = 2048
 TERM_PING_INTERVAL = 30
 

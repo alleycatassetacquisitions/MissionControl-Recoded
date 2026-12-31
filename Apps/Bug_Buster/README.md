@@ -30,6 +30,8 @@ Fabric protobuf mostly has no type marker, so `mqtt_decode.py` picks the message
 - The `player` bytes in `RegistrationApply` are the server's own message and are not decoded.
 - Match and crash records are raw radio frames, not protobuf, and show as hex.
 
+Each message is one line with its main values. Open it to see every field; objects and lists inside it open separately. Open messages are the last to drop out of the list, and the list follows new messages only while it is scrolled to the bottom.
+
 RDN and LDN status reports arrive every 5 s per node. They have their own buffer, and **Hide status reports** hides them. Messages reach the panel over an admin-only websocket subscription, not the event bus, so the recorder does not store them.
 
 ## Credentials
