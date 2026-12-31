@@ -71,7 +71,7 @@ DEFAULTS: dict[str, Any] = {
     "curtain": {
         "ip": "",
         "enabled": False,
-        "full_at": 50,
+        "full_at": 15,
         "brightness": 100,
         "midnight_show": False,
     },

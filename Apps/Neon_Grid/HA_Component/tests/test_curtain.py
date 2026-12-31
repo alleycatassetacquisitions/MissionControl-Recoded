@@ -135,7 +135,7 @@ def make(start=datetime(2026, 6, 1, tzinfo=ZoneInfo("America/Chicago")), **setti
         device, run, lambda: (start + timedelta(seconds=now[0])).astimezone(start.tzinfo),
         clock=lambda: now[0], sleep=sleep,
     )
-    runner.update(**{"mode": "poster", "posters": 3, **settings})
+    runner.update(**{"mode": "poster", "posters": 3, "full_at": 50, **settings})
     return runner, device, now
 
 
@@ -150,8 +150,27 @@ async def test_new_poster_bursts_then_shows_the_new_count():
     now[0] += MIN_GAP_S
     await runner.step()
     burst_calls = device.calls.copy()
-    assert device.take() == [1, 1, 1, 3]
+    assert device.take() == [1] * 9 + [3]
     assert set.union(*map(lit, burst_calls[-1][1])) == lit(picture(4, 50))
+
+
+async def test_mode_change_cuts_a_burst_short():
+    runner, device, now = make()
+    await runner.step()
+    now[0] += MIN_GAP_S
+    device.calls.clear()
+    runner.cue((255, 255, 255))
+    show = device.show
+
+    def turn_off_at_first(*frames):
+        show(*frames)
+        runner.update(mode="off")
+
+    device.show = turn_off_at_first
+    await runner.step()
+    await runner.step()
+    assert [name for name, *_ in device.calls] == ["show", "turn"]
+    assert device.calls[-1] == ("turn", False)
 
 
 async def test_posters_close_together_share_one_burst():
@@ -165,7 +184,7 @@ async def test_posters_close_together_share_one_burst():
     now[0] += MIN_GAP_S
     await runner.step()
     await runner.step()
-    assert device.take() == [1, 1, 1, 3]
+    assert device.take() == [1] * 9 + [3]
 
 
 async def test_picture_refreshes_only_occasionally():

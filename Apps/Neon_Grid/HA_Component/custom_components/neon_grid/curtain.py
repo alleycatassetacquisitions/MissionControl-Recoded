@@ -20,6 +20,7 @@ from .pictures import burst, picture, twinkle
 _LOGGER = logging.getLogger(__name__)
 
 BURST_GAP_S = 0.6
+BURST_REPEATS = 3  # one pass is easy to miss
 MIN_GAP_S = 6.0  # cues that land closer together share one burst
 HOLD_S = 30  # no other pictures this long before midnight, so none can delay the countdown
 REFRESH_S = 300  # turns the rainbow, and repairs the picture if an upload got lost
@@ -44,7 +45,7 @@ class CurtainRunner:
         self._local_now, self._clock, self._sleep = local_now, clock, sleep
         self.mode = MODE_MANUAL
         self.posters = 0
-        self.full_at = 50
+        self.full_at = 15
         self.brightness = 100
         self.midnight_show = False
         self.answering: bool | None = None
@@ -150,9 +151,12 @@ class CurtainRunner:
         if self._settings_changed:
             await self._apply_settings()
         if cue is not None:
-            for frame in burst(self._still(self._shown_posters), cue):
+            mode, frames = self.mode, burst(self._still(self._shown_posters), cue)
+            for frame in frames * BURST_REPEATS:
                 await self._show(frame)
                 await self._sleep(BURST_GAP_S)
+                if self.mode != mode:
+                    return  # still dirty, so the next step draws the new mode right away
             self._step += 1
         posters = self.posters
         if self.mode == MODE_STANDBY:

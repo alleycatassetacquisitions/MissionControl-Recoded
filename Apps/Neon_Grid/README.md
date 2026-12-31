@@ -76,7 +76,7 @@ running, Find may not work; type the IP address instead.
 
 - **Standby** lights a few bulbs, **Normal** is a full twinkling rainbow, and **Poster** and **Game**
   grow from the middle with every poster.
-- A cue sends rings outward in the cue's color. Cues within 6 seconds of each other share one burst.
+- A cue sends rings outward from the middle three times (`BURST_REPEATS`) in the cue's color, then the twinkling comes back. Cues within 6 seconds of each other share one burst.
 - Only one thing may draw on it. An H70B1 froze and dropped off Wi-Fi after two scripts drove it at
   once for 40 minutes. Stop the old `Meru_Visualizer` script first, and keep the curtain out of
   "all lights" groups.
