@@ -1,6 +1,7 @@
 """Tests for Bug Buster — Proxmox client, MQTT spy, health, websocket gates."""
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -13,6 +14,12 @@ from custom_components.bug_buster.proxmox import (
     ProxmoxClient,
     normalize_proxmox_url,
     error_kind,
+)
+from custom_components.shared_libraries.mc_codec import (
+    _SCHEMAS,
+    WIRE_MAGIC,
+    _encode_field,
+    encode_message,
 )
 
 
@@ -66,6 +73,119 @@ class TestMqttPreview:
     async def test_binary_payload(self):
         preview = preview_payload(bytes(range(32)))
         assert preview["kind"] == "binary"
+
+
+STATUS_TOPIC = "mc/rdn/status/07/pb"
+
+
+def _status(**fields) -> bytes:
+    """An RdnStatus as firmware sends it: plain protobuf, scalars only here."""
+    names = {name: num for num, (name, _type) in _SCHEMAS["RdnStatus"].items()}
+    return b"".join(_encode_field(names[k], "uint32", v) for k, v in fields.items())
+
+
+class TestProtobufPreview:
+    @pytest.mark.parametrize("prefix", [b"", WIRE_MAGIC])
+    async def test_status_report(self, prefix):
+        raw = prefix + _status(node_id=7, role=5)
+        preview = preview_payload(raw, STATUS_TOPIC)
+        assert (preview["kind"], preview["message"]) == ("protobuf", "RdnStatus")
+        fields = json.loads(preview["text"])
+        assert (fields["node_id"], fields["role"], fields["depth"]) == (7, "child", 0)
+        assert preview["hex"] == raw.hex()
+        assert preview["unknown"] == []
+
+    @pytest.mark.parametrize(
+        ("topic", "message", "fields"),
+        [
+            ("mc/rdn/desired/device/07/config", "RdnConfig", {"time_server": "192.168.1.20"}),
+            ("mc/ldn/desired/device/08/config", "RdnConfig", {"pinned_parent": 7}),
+            ("mc/ldn/cmd/device/08/registration", "RegistrationApply", {"player_code": "1234"}),
+        ],
+    )
+    async def test_topic_picks_message(self, topic, message, fields):
+        raw = encode_message(message, fields, wire="protobuf").removeprefix(WIRE_MAGIC)
+        preview = preview_payload(raw, topic)
+        assert preview["message"] == message
+        assert json.loads(preview["text"]).items() >= fields.items()
+
+    async def test_registration_from_station(self):
+        scan = preview_payload(b"\x08\x03\x28\x02", "mc/ldn/registration/08/scan")
+        assert json.loads(scan["text"])["pdn_state"] == "has_player"
+        result = preview_payload(b"\x08\x03\x10\x01", "mc/ldn/registration/08/result")
+        assert json.loads(result["text"])["outcome"] == "done"
+
+    async def test_command_is_protobuf_only_with_prefix(self):
+        topic = "mc/dnn/cmd/broadcast/lobby/page"
+        binary = encode_message("PageCmd", {"text": "Hello"}, wire="protobuf")
+        assert json.loads(preview_payload(binary, topic)["text"])["text"] == "Hello"
+        as_json = encode_message("PageCmd", {"text": "Hello"})
+        assert preview_payload(as_json, topic)["kind"] == "json"
+
+    async def test_unknown_fields_are_listed(self):
+        nested = _encode_field(9, "uint32", 4)
+        raw = (
+            _status(node_id=7)
+            + _encode_field(99, "string", "hi")
+            + _encode_field(51, "bytes", nested.hex())
+        )
+        preview = preview_payload(raw, STATUS_TOPIC)
+        assert preview["kind"] == "protobuf"
+        assert preview["unknown"] == ["99 = 2 bytes 6869", "records.9 = 4"]
+
+    @pytest.mark.parametrize("raw", [b"\x08", b"\x1a\x05ab", b"\x1a\x01\xff", b"\x0b\x01"])
+    async def test_undecodable_shows_error_and_hex(self, raw):
+        preview = preview_payload(raw, STATUS_TOPIC)
+        assert preview["kind"] == "binary"
+        assert preview["message"] == "RdnStatus"
+        assert preview["error"]
+        assert preview["hex"] == raw.hex()
+
+    async def test_long_bytes_field_is_cut(self):
+        raw = encode_message("RegistrationApply", {"player": "ab" * 500}, wire="protobuf")
+        preview = preview_payload(raw, "mc/ldn/cmd/device/08/registration")
+        assert "(500 bytes)" in json.loads(preview["text"])["player"]
+        assert preview["hex"] == raw.hex()
+
+    async def test_other_payloads_on_protobuf_topics(self):
+        assert preview_payload(b"", STATUS_TOPIC)["kind"] == "empty"
+        assert preview_payload(b'{"node_id": 7}', STATUS_TOPIC)["kind"] == "json"
+        assert preview_payload(b"online", "mc/rdn/status/07")["kind"] == "text"
+
+
+async def test_spy_streams_to_admins_and_keeps_reports_apart(hass: HomeAssistant):
+    from custom_components import bug_buster as bb
+    from custom_components.bug_buster import mqtt_spy
+
+    with patch.object(mqtt_spy.mqtt, "async_subscribe", new_callable=AsyncMock) as subscribe:
+        spy = mqtt_spy.MqttSpy(hass, "mc/#")
+        await spy.start()
+    on_message = subscribe.await_args.args[2]
+
+    admin = MagicMock(user=MagicMock(is_admin=True), subscriptions={})
+    guest = MagicMock(user=MagicMock(is_admin=False), subscriptions={})
+    msg = {"id": 5, "type": f"{DOMAIN}/mqtt_subscribe"}
+    bb.ws_mqtt_subscribe(hass, admin, msg)
+    bb.ws_mqtt_subscribe(hass, guest, msg)
+    assert guest.send_error.call_args[0][1] == "unauthorized"
+    assert not guest.subscriptions
+
+    on_message(MagicMock(topic="mc/rdn/status/07", payload=b"online", qos=1, retain=True))
+    for _ in range(300):
+        on_message(MagicMock(topic=STATUS_TOPIC, payload=_status(node_id=7), qos=0, retain=True))
+    await hass.async_block_till_done()
+
+    assert admin.send_message.call_count == 301
+    assert admin.send_message.call_args[0][0]["event"]["message"] == "RdnStatus"
+    guest.send_message.assert_not_called()
+    snapshot = spy.snapshot()
+    assert snapshot[0]["text"] == "online"
+    assert len(snapshot) == 101
+
+    admin.subscriptions[5]()
+    on_message(MagicMock(topic="mc/rdn/status/07", payload=b"offline", qos=1, retain=True))
+    await hass.async_block_till_done()
+    assert admin.send_message.call_count == 301
 
 
 @pytest.mark.asyncio

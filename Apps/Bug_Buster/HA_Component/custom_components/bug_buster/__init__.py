@@ -19,6 +19,7 @@ from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.components import websocket_api
 
@@ -32,7 +33,9 @@ from .const import (
     EVENT_HEALTH_UPDATE,
     EVENT_HOSTS_UPDATE,
     POLL_INTERVAL,
+    SIGNAL_MQTT_MESSAGE,
     WS_DEVICE_LOGS,
+    WS_MQTT_SUBSCRIBE,
 )
 from .device_logs import fetch_device_logs
 from .health import probe_companions
@@ -157,6 +160,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     websocket_api.async_register_command(hass, ws_list_hosts)
     websocket_api.async_register_command(hass, ws_mqtt_snapshot)
+    websocket_api.async_register_command(hass, ws_mqtt_subscribe)
     websocket_api.async_register_command(hass, ws_health)
     websocket_api.async_register_command(hass, ws_device_logs)
     websocket_api.async_register_command(hass, ws_term_open)
@@ -339,6 +343,23 @@ async def ws_mqtt_snapshot(hass: HomeAssistant, connection, msg) -> None:
             "topic": getattr(spy, "topic", DEFAULT_MQTT_TOPIC),
         },
     )
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_MQTT_SUBSCRIBE})
+@callback
+def ws_mqtt_subscribe(hass: HomeAssistant, connection, msg) -> None:
+    """Stream each MQTT message the spy sees. Admin only."""
+    if not _require_admin(connection, msg):
+        return
+
+    @callback
+    def _forward(item: dict) -> None:
+        connection.send_message(websocket_api.event_message(msg["id"], item))
+
+    connection.subscriptions[msg["id"]] = async_dispatcher_connect(
+        hass, SIGNAL_MQTT_MESSAGE, _forward
+    )
+    connection.send_result(msg["id"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/health"})

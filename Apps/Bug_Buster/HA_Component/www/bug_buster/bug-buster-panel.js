@@ -411,6 +411,8 @@
       this._selected = null;
       this._mqtt = [];
       this._mqttPaused = false;
+      this._mqttHideReports = false;
+      this._mqttSeq = 0;
       this._mqttFilter = "";
       this._mqttTopic = "mc/#";
       this._mqttCount = 0;
@@ -457,29 +459,123 @@
           font-size: 13px;
         }
         .mqtt-row {
-          display: grid;
-          grid-template-columns: 90px 1fr auto;
-          gap: 4px 10px;
-          padding: 6px 0;
           border-bottom: 1px solid var(--mc-border-subtle);
         }
-        .mqtt-row .ts,
-        .mqtt-row .kind {
+        .mqtt-row summary {
+          cursor: pointer;
+        }
+        .mqtt-row summary:hover {
+          background: color-mix(in srgb, var(--mc-accent) 8%, transparent);
+        }
+        .mqtt-row summary:focus-visible {
+          outline: 1px solid var(--mc-accent);
+          outline-offset: -1px;
+        }
+        /* The info strip: one line per message. */
+        .strip {
+          display: flex;
+          align-items: baseline;
+          gap: 10px;
+          padding: 7px 6px;
+          list-style: none;
+        }
+        .strip::-webkit-details-marker {
+          display: none;
+        }
+        .strip::before {
+          content: "▸";
           color: var(--mc-text-secondary);
         }
-        .mqtt-row .topic {
-          color: var(--mc-accent);
-          overflow-wrap: anywhere;
+        .mqtt-row[open] > .strip::before {
+          content: "▾";
         }
-        .mqtt-row.binary .kind {
+        .strip .ts,
+        .strip .kind {
+          flex: none;
+          color: var(--mc-text-secondary);
+        }
+        .strip .topic {
+          flex: 0 1 auto;
+          max-width: 45%;
+          color: var(--mc-accent);
+        }
+        .strip .facts {
+          flex: 1 1 0;
+          min-width: 0;
+        }
+        .strip .topic,
+        .strip .facts {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .strip .flag {
+          flex: none;
           color: var(--mc-magenta);
         }
-        .mqtt-row .payload {
-          grid-column: 1 / -1;
+        .mqtt-body {
+          padding: 2px 6px 12px 26px;
+        }
+        .mqtt-body .warn {
+          margin-bottom: 6px;
+          color: var(--mc-magenta);
+          overflow-wrap: anywhere;
+        }
+        .mqtt-body .payload {
           margin: 0;
           font: inherit;
           white-space: pre-wrap;
           overflow-wrap: anywhere;
+        }
+        .fields {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr));
+          gap: 3px 24px;
+        }
+        .field {
+          display: flex;
+          justify-content: space-between;
+          gap: 12px;
+        }
+        .field.long {
+          grid-column: 1 / -1;
+          justify-content: flex-start;
+        }
+        .field .name,
+        .node > summary {
+          color: var(--mc-text-secondary);
+        }
+        .field .value {
+          min-width: 0;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+        .node {
+          margin-top: 6px;
+        }
+        .node > summary {
+          padding: 3px 0;
+        }
+        .node > summary b {
+          color: var(--mc-accent);
+          font-weight: normal;
+        }
+        .node > .inner {
+          margin-left: 5px;
+          padding: 2px 0 2px 14px;
+          border-left: 1px solid var(--mc-border-input);
+        }
+        @media (max-width: 700px) {
+          .strip {
+            flex-wrap: wrap;
+            gap: 2px 10px;
+          }
+          .strip .topic {
+            max-width: 100%;
+          }
+          .strip .facts {
+            flex-basis: 100%;
+          }
         }
         #mqtt-filter {
           flex: 1;
@@ -594,7 +690,7 @@
     async _loadMqtt() {
       try {
         const res = await this._ws("bug_buster/mqtt_snapshot");
-        this._mqtt = res.messages || [];
+        this._mqtt = (res.messages || []).map((m) => ({ ...m, seq: ++this._mqttSeq }));
         this._mqttCount = res.received || this._mqtt.length;
         if (res.topic) this._mqttTopic = res.topic;
         this._paintMqtt(true);
@@ -620,18 +716,18 @@
         console.warn("[Bug Buster] hosts subscribe failed", err);
       }
       try {
-        this._unsubs.push(await this.hass.connection.subscribeEvents((ev) => {
-          const item = ev.data;
+        this._unsubs.push(await this.hass.connection.subscribeMessage((item) => {
           if (!item || !item.topic) return;
           this._mqttCount += 1;
           this._mqttWindow.push(Date.now());
           if (!this._mqttPaused) {
+            item.seq = ++this._mqttSeq;
             this._mqtt.push(item);
-            if (this._mqtt.length > 200) this._mqtt.shift();
+            this._trimMqtt(item.report);
             this._appendMqtt(item);
           }
           this._paintHeader();
-        }, "bug_buster_mqtt_message"));
+        }, { type: "bug_buster/mqtt_subscribe" }));
       } catch (err) {
         console.warn("[Bug Buster] mqtt subscribe failed", err);
       }
@@ -652,6 +748,15 @@
         this._mqttPaused = !this._mqttPaused;
         ev.currentTarget.textContent = this._mqttPaused ? "Resume" : "Pause";
       });
+      on("mqtt-reports", (ev) => {
+        this._mqttHideReports = !this._mqttHideReports;
+        ev.currentTarget.classList.toggle("is-active", this._mqttHideReports);
+        ev.currentTarget.setAttribute("aria-pressed", String(this._mqttHideReports));
+        this._paintMqtt(true);
+      });
+      on("mqtt-expand", () => this._setMqttOpen(true));
+      on("mqtt-collapse", () => this._setMqttOpen(false));
+      root.getElementById("mqtt-log").addEventListener("toggle", (ev) => this._onMqttToggle(ev), true);
       on("mqtt-clear", () => {
         this._mqtt = [];
         this._paintMqtt(true);
@@ -1029,14 +1134,24 @@
         btn.setAttribute("aria-pressed", String(active));
       });
     }
+    // Status reports have their own limit, so they cannot push other messages out.
+    // The limits match the buffers in bug_buster/const.py.
+    _trimMqtt(report) {
+      const same = this._mqtt.filter((m) => Boolean(m.report) === Boolean(report));
+      if (same.length <= (report ? 100 : 200)) return;
+      const oldest = same.find((m) => !m.open) || same[0];
+      this._mqtt.splice(this._mqtt.indexOf(oldest), 1);
+      this.shadowRoot.getElementById("mqtt-log").querySelector(`[data-seq="${oldest.seq}"]`)?.remove();
+    }
     _mqttMatch(item) {
+      if (this._mqttHideReports && item.report) return false;
       if (!this._mqttFilter) return true;
       const q = this._mqttFilter.toLowerCase();
       const topic = String(item.topic || "").toLowerCase();
       if (q.endsWith("/") || q.includes("/")) {
         return topic.startsWith(q) || topic.includes(q);
       }
-      return topic.includes(q) || String(item.text || "").toLowerCase().includes(q);
+      return topic.includes(q) || String(item.message || "").toLowerCase().includes(q) || String(item.text || "").toLowerCase().includes(q);
     }
     _paintMqtt(rebuild) {
       if (!rebuild) return;
@@ -1049,21 +1164,114 @@
       if (!this._mqttMatch(item)) return;
       const log = this.shadowRoot.getElementById("mqtt-log");
       log.querySelector(".empty")?.remove();
+      const following = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
       log.insertAdjacentHTML("beforeend", this._mqttRow(item));
-      while (log.children.length > 200) log.removeChild(log.firstChild);
-      log.scrollTop = log.scrollHeight;
+      if (following) log.scrollTop = log.scrollHeight;
     }
     _mqttRow(item) {
       const ts = item.ts ? new Date(item.ts * 1e3).toLocaleTimeString() : "";
       const kind = item.kind || "text";
-      const extra = item.hex ? `
-${item.hex}` : "";
-      return `<div class="mqtt-row ${kind}">
-      <span class="ts">${this._esc(ts)}</span>
-      <span class="topic">${this._esc(item.topic)}</span>
-      <span class="kind">${this._esc(kind)}${item.retain ? ", retained" : ""}</span>
-      <pre class="payload">${this._esc(item.text || "")}${this._esc(extra)}</pre>
-    </div>`;
+      const label = [item.message || kind, item.retain ? "retained" : ""].filter(Boolean).join(", ");
+      const flag = item.error ? "Not decoded" : item.unknown?.length ? `${item.unknown.length} unknown` : "";
+      return `<details class="mqtt-row ${kind}" data-seq="${item.seq}"${item.open ? " open" : ""}>
+      <summary class="strip">
+        <span class="ts">${this._esc(ts)}</span>
+        <span class="topic" title="${this._esc(item.topic)}">${this._esc(item.topic)}</span>
+        <span class="facts">${this._esc(this._mqttFacts(item))}</span>
+        ${flag ? `<span class="flag">${this._esc(flag)}</span>` : ""}
+        <span class="kind">${this._esc(label)}</span>
+      </summary>
+      <div class="mqtt-body">${item.open ? this._mqttBody(item) : ""}</div>
+    </details>`;
+    }
+    // The payload as an object or list, or null when it is not structured.
+    _mqttData(item) {
+      if (item.kind !== "protobuf" && item.kind !== "json") return null;
+      try {
+        const data = JSON.parse(item.text);
+        return data && typeof data === "object" ? data : null;
+      } catch (_) {
+        return null;
+      }
+    }
+    // What the info strip says about a message without opening it.
+    _mqttFacts(item) {
+      const data = this._mqttData(item);
+      if (!data) return String(item.text || (item.kind === "empty" ? "Empty (clears a retained message)" : "")).split("\n")[0];
+      if (item.message === "RdnStatus") {
+        const facts = [data.role];
+        if (data.parent_id) facts.push(`parent ${String(data.parent_id).padStart(2, "0")}`, `${data.parent_rssi} dBm`);
+        if (!data.has_route) facts.push("no route");
+        facts.push(`${data.child_count} joined`, `up ${this._fmtUptime(data.uptime_s)}`);
+        return facts.join(" \xB7 ");
+      }
+      if (Array.isArray(data)) return `${data.length} items`;
+      const set = Object.entries(data).filter(([, v]) => v !== null && v !== "" && v !== 0 && v !== false && typeof v !== "object");
+      return set.length ? set.slice(0, 4).map(([k, v]) => `${k}: ${v}`).join(" \xB7 ") : "No values set";
+    }
+    _mqttBody(item) {
+      const warnings = [];
+      if (item.error) warnings.push(`Could not decode as ${item.message}: ${item.error}`);
+      if (item.unknown?.length) {
+        warnings.push(`Fields not in Mission Control's schema: ${item.unknown.join("; ")}`);
+      }
+      const data = this._mqttData(item);
+      const cut = item.hex && item.hex.length / 2 < item.size ? `first ${item.hex.length / 2} of ${item.size} bytes` : `${item.size} bytes`;
+      return warnings.map((w) => `<div class="warn">${this._esc(w)}</div>`).join("") + (data ? this._mqttTree(item, data, "") : `<pre class="payload">${this._esc(item.text || "")}</pre>`) + (item.hex ? this._mqttNode(
+        item,
+        "hex",
+        "Raw hex",
+        cut,
+        `<pre class="payload">${this._esc(item.hex)}</pre>`,
+        !data
+      ) : "");
+    }
+    // Plain values as a grid, then each object or list as its own collapsible part.
+    _mqttTree(item, data, path) {
+      const entries = Object.entries(data);
+      const isList = (v) => Array.isArray(v) && v.length > 0 && v.every((x) => x === null || typeof x !== "object");
+      const nested = (v) => v !== null && typeof v === "object" && Object.keys(v).length > 0 && !isList(v);
+      const plain = entries.filter(([, v]) => !nested(v)).map(([k, v]) => {
+        const shown = v === null ? "not sent" : isList(v) ? v.join(", ") : typeof v === "object" ? "empty" : v === "" ? "empty" : String(v);
+        return `<div class="field${shown.length > 28 ? " long" : ""}"><span class="name">${this._esc(k)}</span><span class="value">${this._esc(shown)}</span></div>`;
+      }).join("");
+      return (plain ? `<div class="fields">${plain}</div>` : "") + entries.map(([k, v], i) => {
+        if (!nested(v)) return "";
+        const size = Object.keys(v).length;
+        const note = Array.isArray(v) ? `${size} item${size === 1 ? "" : "s"}` : `${size} field${size === 1 ? "" : "s"}`;
+        const at = `${path}.${i}`;
+        return this._mqttNode(item, at, k, note, this._mqttTree(item, v, at));
+      }).join("");
+    }
+    _mqttNode(item, path, name, note, inner, open = false) {
+      const isOpen = item.nodes?.[path] ?? open;
+      return `<details class="node" data-path="${path}"${isOpen ? " open" : ""}>
+      <summary><b>${this._esc(name)}</b> ${this._esc(note)}</summary>
+      <div class="inner">${inner}</div>
+    </details>`;
+    }
+    // Remember what is open, so filtering does not close it. Bodies are built on first open.
+    _onMqttToggle(ev) {
+      const el = ev.target;
+      const seq = Number(el.closest(".mqtt-row")?.dataset.seq);
+      const item = this._mqtt.find((m) => m.seq === seq);
+      if (!item) return;
+      if (el.dataset.path) {
+        (item.nodes ||= {})[el.dataset.path] = el.open;
+        return;
+      }
+      item.open = el.open;
+      const body = el.querySelector(".mqtt-body");
+      if (el.open && !body.childElementCount) body.innerHTML = this._mqttBody(item);
+    }
+    _setMqttOpen(open) {
+      for (const item of this._mqtt) {
+        if (this._mqttMatch(item)) item.open = open;
+      }
+      const log = this.shadowRoot.getElementById("mqtt-log");
+      const top = log.scrollTop;
+      this._paintMqtt(true);
+      log.scrollTop = open ? top : log.scrollHeight;
     }
     _fmtUptime(sec) {
       let s = Math.max(0, Number(sec) || 0);
@@ -1132,6 +1340,9 @@ ${item.hex}` : "";
       ).join("")}
                   </div>
                   <input id="mqtt-filter" type="search" placeholder="Filter by topic or text" aria-label="Filter messages" />
+                  <button type="button" class="btn-ghost preset" id="mqtt-reports" aria-pressed="false">Hide status reports</button>
+                  <button type="button" class="btn-ghost" id="mqtt-expand">Expand all</button>
+                  <button type="button" class="btn-ghost" id="mqtt-collapse">Collapse all</button>
                   <button type="button" class="btn-ghost" id="mqtt-pause">Pause</button>
                   <button type="button" class="btn-ghost" id="mqtt-clear">Clear</button>
                 </div>
