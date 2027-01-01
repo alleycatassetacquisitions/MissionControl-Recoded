@@ -241,10 +241,27 @@ curl http://192.168.1.173/health
 
 Empty playlist / “Zone playlist has no playable items” is normal until Part E / Phase 7 assigns a broadcast group.
 
+### Wi-Fi watchdog and saved logs
+
+The installer also sets up two things on every Pi:
+
+- **Saved logs:** the journal is kept across restarts, up to 200 MB. Raspberry Pi OS normally keeps it in memory only. Use `journalctl -b -1` for the logs from before the last restart.
+- **Wi-Fi watchdog:** each minute it pings the router and the MQTT broker. If neither answers, it reconnects Wi-Fi after about 3 minutes, turns the radio off and on after 6, and restarts the Pi after 10, at most once every 6 hours.
+
+To see what the watchdog did: `journalctl -u wifi-watchdog --since yesterday`.
+
+To add both to a Pi that is already running (from `Apps/AlleycatTV/Client_Component`, replace `<pi-ip>`):
+
+```powershell
+scp -r system alleycat@<pi-ip>:/tmp/mc-system
+ssh alleycat@<pi-ip> "cd /tmp/mc-system && sed -i 's/\r$//' * && sudo install -D -m 644 50-keep-logs.conf /etc/systemd/journald.conf.d/50-keep-logs.conf && sudo install -m 755 wifi-watchdog.sh /usr/local/sbin/wifi-watchdog && sudo install -m 644 wifi-watchdog.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl restart systemd-journald && sudo journalctl --flush && sudo systemctl enable wifi-watchdog && sudo systemctl restart wifi-watchdog"
+```
+
 ### Troubleshooting
 
 | Symptom | Likely cause | Fix |
 | --- | --- | --- |
+| Pi drops offline, or needs a restart to come back | Wi-Fi got stuck, or weak signal | `journalctl -u wifi-watchdog`; use Ethernet if the drops continue |
 | Setup wizard on first boot | Missing / ignored cloud-init user | Full reflash with current `flash.py` (Trixie needs `user-data`, not only `userconf.txt`) |
 | Online but IP `127.0.1.1` | Wi‑Fi never applied | Trixie ignores `wpa_supplicant.conf`; need `network-config` **before** first boot, or `nmcli` on console |
 | Host key verification failed | Reflashed Pi, new SSH host key | `ssh-keygen -R <ip>` then reconnect |

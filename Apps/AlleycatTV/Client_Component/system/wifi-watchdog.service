@@ -1,0 +1,11 @@
+[Unit]
+Description=Reconnect Wi-Fi when the network is lost
+After=NetworkManager.service
+
+[Service]
+ExecStart=/usr/local/sbin/wifi-watchdog
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

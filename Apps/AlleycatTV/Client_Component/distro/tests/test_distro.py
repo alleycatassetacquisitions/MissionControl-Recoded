@@ -12,6 +12,21 @@ from config_render import UnitConfig
 from drives import DriveInfo, is_safe_flash_target
 
 
+def test_bundle_has_every_system_file_the_installer_needs(tmp_path):
+    import re
+    import tarfile
+
+    from flash import _client_component_root, _pack_client_bundle
+
+    installer = (_client_component_root() / "install.sh").read_text(encoding="utf-8")
+    needed = set(re.findall(r"^install_system_file (\S+)", installer, re.MULTILINE))
+    _pack_client_bundle(tmp_path)
+    with tarfile.open(tmp_path / "alleycattv-client.tgz") as tar:
+        bundled = set(tar.getnames())
+    assert needed
+    assert {f"system/{name}" for name in needed} <= bundled
+
+
 def test_env_file_contains_pi_and_mqtt():
     unit = UnitConfig(
         pi_id="pi-lobby-1",

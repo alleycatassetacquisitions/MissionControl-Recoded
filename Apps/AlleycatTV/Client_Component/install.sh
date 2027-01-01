@@ -106,6 +106,20 @@ else
   echo ""
 fi
 
+# A Windows checkout can give these files CRLF line endings, which break scripts.
+install_system_file() { # name in system/, mode, destination
+  mkdir -p "$(dirname "$3")"
+  tr -d '\r' < "$SCRIPT_DIR/system/$1" > "$3"
+  chmod "$2" "$3"
+}
+
+# ── Keep logs across restarts ────────────────────────────────────────────────
+# First, so that a failed install can be read after a restart too.
+install_system_file 50-keep-logs.conf 644 /etc/systemd/journald.conf.d/50-keep-logs.conf
+mkdir -p /var/log/journal
+systemctl restart systemd-journald
+journalctl --flush || true
+
 render_unit() {
   local src="$1"
   local dest="$2"
@@ -195,11 +209,14 @@ if ! grep -q 'alleycattv.env' /etc/systemd/system/alleycattv-player.service; the
   sed -i '/\[Service\]/a EnvironmentFile=/etc/alleycattv.env' \
     /etc/systemd/system/alleycattv-player.service
 fi
+install_system_file wifi-watchdog.sh 755 /usr/local/sbin/wifi-watchdog
+install_system_file wifi-watchdog.service 644 /etc/systemd/system/wifi-watchdog.service
 systemctl daemon-reload
-systemctl enable alleycattv-kiosk alleycattv-player
+systemctl enable alleycattv-kiosk alleycattv-player wifi-watchdog
 systemctl restart alleycattv-kiosk
 sleep 2
 systemctl restart alleycattv-player
+systemctl restart wifi-watchdog
 
 echo ""
 echo "============================================"
@@ -208,6 +225,7 @@ echo "============================================"
 echo "Kiosk:   systemctl status alleycattv-kiosk"
 echo "Player:  systemctl status alleycattv-player"
 echo "Logs:    journalctl -u alleycattv-kiosk -u alleycattv-player -f"
+echo "Wi-Fi:   journalctl -u wifi-watchdog"
 echo "Env:     /etc/alleycattv.env"
 echo ""
 echo "HDMI needs the labwc kiosk (no desktop). SSH and Pi Connect are unchanged."
